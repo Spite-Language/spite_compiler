@@ -5401,6 +5401,30 @@ frames; when several would crash, the one reported may be another than the first
 (`` a loop over the positions of a `List<Shape>` runs in order: it writes into a `List<Integer>` it does not own (in
 `List_of_Integer._reserve`, reached from `Worker.tallied`) ``). Only loops of this shape that weigh enough for bands are listed.
 
+## A fixed-point loop revisits only the passes whose inputs changed
+
+Not built yet (spite_compiler#421): the compiler proves when a loop could run this way and reports it, and every
+loop still runs every pass each round. A loop that repeats one pass over a list until no pass changes anything
+
+```spite
+changed = true
+while changed {
+    changed = false
+    studied.each(read_item)
+}
+```
+
+would run, after the first round, only the passes that are new or whose own entries, or the entries of a callee
+they listed, changed since they last ran (D2270: the compiler builds who lists whom once before the loop). The
+program writes the loop; the compiler proves from the code, on every compilation, that a skipped pass would read
+the same values and write nothing new ([the five obligations](PROOFS.md#a-pass-whose-inputs-did-not-change-is-skipped-in-a-fixed-point-loop)).
+
+**What a program can observe:** today nothing. `--optimization-report` lists each such loop under "Fixed-point
+loops that run every pass", with the first refusal of each obligation that fails
+(`` a fixed-point loop over `studied` runs every pass each round: (5) `CalleeFacts.read_item` may take a
+`fallback`, which the fallback ring records ``), or says that every obligation holds and the worklist itself is not
+built yet. Not for the standard library.
+
 ## A band that finishes early takes the next chunk
 
 The passes of a banded loop are rarely even: the compiler's per-function passes over a list of functions spend most of
