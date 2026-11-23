@@ -2290,6 +2290,21 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
   function that lists its parameter on every way out lists the argument for its caller, and a key listed at every
   call of a function is listed in it. A text key whose own item is told apart from another's only by the separator
   after it (`"{key}|{slot}"`) is refused too: no proof shows a key never holds the separator.
+  - **What a function cannot show its callers show.** A read under a key a function names only through its
+    parameters (`lists_a_return(key, slot)` reading `returned[key]`) is a requirement on the function, checked at
+    every call inside the passes with the arguments put in (a call from outside the passes runs outside the loop);
+    a parameter passed `null` meets any requirement about it.
+  - **Two walks of one tree.** A call `walk(value)` of a pass function leaves the fact that `walk` ran on `value`.
+    For a walker that tests its parameter's class (a `switch`), the facts it leaves on every way out where the
+    parameter is of class `C` are its summary for `C` (an arm's facts survive the join of the chain as facts that
+    hold where the value is of that class). Where a value's class is known (its parameter's class, or a class test
+    around it), that it was walked gives the summary for its class, so `look(value)` before `roots(value)` lists
+    the key of every call `roots` meets: `look` lists `call.function.key()` for a `Call` and walks its receiver and
+    each argument, and `each(look_present)` walks every element of a list. A requirement a function meets only for
+    one class of its parameter is passed to its callers for that class only; one that grows through a recursion is
+    widened to "this parameter was walked", which is what the walk's summary repeats.
+  - A local assigned again, or whose value has no symbol, is its own symbol, and what was listed of it is
+    dropped when it is assigned and at the start of a loop that assigns it.
 - **Falls back**: the loop runs every pass. **Lives in**: `proofs/fixpoint_loops/listed_keys.spite`,
   `state_uses.spite`. **Checked by**: tests/fixpoint_loops_reported.
 

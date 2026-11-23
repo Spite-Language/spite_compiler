@@ -27,7 +27,16 @@ var next_post = Dictionary<String, List<String>>()
 var relations = List<String>()
 var else_facts = List<String>()
 var separated = List<String>()
+var requires = Dictionary<String, List<String>>()
+var next_requires = Dictionary<String, List<String>>()
+var classes = Dictionary<String, Dictionary<String, List<String>>>()
+var next_classes = Dictionary<String, Dictionary<String, List<String>>>()
+var exits = List<List<String>>()
+var each_taken = List<String>()
+var forgotten = ""
 var _rounds_at_most = 64
+var _facts_at_most = 4000
+var _requirements_at_most = 64
 var is_judged = false
 var current_key = ""
 var reason_one = ""
@@ -85,6 +94,8 @@ func study(written: List<String>) {
         not_once = List<String>()
         next_pre = Dictionary<String, List<String>>()
         next_post = Dictionary<String, List<String>>()
+        next_requires = Dictionary<String, List<String>>()
+        next_classes = Dictionary<String, Dictionary<String, List<String>>>()
         group.keys.each(enter_with_nothing)
         group.keys.each(walk_a_function)
         var before = once_functions.count()
@@ -92,9 +103,13 @@ func study(written: List<String>) {
         is_settled = once_functions.count() == before and same_summaries()
         pre = next_pre
         post = next_post
+        requires = next_requires
+        classes = next_classes
         rounds = rounds + 1
     }
     is_judged = true
+    next_requires = Dictionary<String, List<String>>()
+    next_classes = Dictionary<String, Dictionary<String, List<String>>>()
     reason_one = ""
     reason_two = ""
     reason_four = ""
@@ -119,6 +134,24 @@ func same_summaries(): Boolean {
         var key = group.keys[index]
         fallback same_facts(pre[key], next_pre[key])
         fallback same_facts(post[key], next_post[key])
+        fallback same_facts(requires[key], next_requires[key])
+        fallback same_classes(classes[key], next_classes[key])
+        index = index + 1
+    }
+    return true
+}
+
+func same_classes(before: Dictionary<String, List<String>>?, after: Dictionary<String, List<String>>?): Boolean {
+    if not before {
+        return not after
+    }
+    fallback after
+    var named = before.keys()
+    fallback named.count() == after.keys().count()
+    var index = 0
+    while index < named.count() {
+        var name = named[index]
+        fallback same_facts(before[name], after[name])
         index = index + 1
     }
     return true
@@ -197,6 +230,7 @@ func walk_a_function(key: String) {
     is_once = once_functions.contains(key)
     keys.enter(built, local_values)
     listed = List<String>()
+    exits = List<List<String>>()
     var entered = pre[key]
     if entered {
         listed = entered.copy()
@@ -205,19 +239,177 @@ func walk_a_function(key: String) {
     if not block_ends(built.body) {
         note_an_exit()
     }
+    sum_the_exits(built)
 }
 
 func note_an_exit() {
-    var exits = next_post[current_key]
-    if not exits {
-        next_post[current_key] = listed.copy()
-        return
-    }
-    exits.remove_where(is_not_listed)
+    var kept = listed.copy()
+    exits.append(kept)
 }
 
-func is_not_listed(fact: String): Boolean {
-    return not listed.contains(fact)
+# ../../PROOFS.md#a-key-a-pass-reads-under-is-one-it-listed
+func sum_the_exits(built: HighIntermediaryRepresentation.HighFunction) {
+    fallback not exits.is_empty()
+    var first = exits[0]
+    var kept = List<String>()
+    var index = 0
+    while index < first.count() {
+        var fact = first[index]
+        if is_plain(fact) and is_at_every_exit(fact) {
+            kept.append(fact)
+        }
+        index = index + 1
+    }
+    next_post[current_key] = kept
+    fallback not built.function.parameters.is_empty()
+    var parameter = built.function.parameters[0]
+    var target = "$p:{parameter.name}$"
+    var named = classes_named(target)
+    fallback not named.is_empty()
+    var by_class = Dictionary<String, List<String>>()
+    index = 0
+    while index < named.count() {
+        var name = named[index]
+        var summary = class_summary(target, name)
+        if summary {
+            by_class[name] = summary
+        }
+        index = index + 1
+    }
+    next_classes[current_key] = by_class
+}
+
+func is_at_every_exit(fact: String): Boolean {
+    var index = 0
+    while index < exits.count() {
+        var exit = exits[index]
+        fallback exit.contains(fact)
+        index = index + 1
+    }
+    return true
+}
+
+func is_plain(fact: String): Boolean {
+    var is_a_test = fact.starts_with("CLASS:") or fact.starts_with("NOTCLASS:") or fact.starts_with("NULL:")
+    return not is_a_test and not fact.starts_with("IF|") and not fact.contains("$l:")
+}
+
+func classes_named(target: String): List<String> {
+    var found = List<String>()
+    var tested = "CLASS:{target}|"
+    var index = 0
+    while index < exits.count() {
+        var exit = exits[index]
+        var place = 0
+        while place < exit.count() {
+            var fact = exit[place]
+            var name = tested_class(fact, tested, target)
+            if not name.is_empty() and not found.contains(name) {
+                found.append(name)
+            }
+            place = place + 1
+        }
+        index = index + 1
+    }
+    return found
+}
+
+func tested_class(fact: String, tested: String, target: String): String {
+    var end = fact.length()
+    if fact.starts_with(tested) {
+        var start = tested.length()
+        var name = fact.slice(start, end)
+        crash name
+        return name
+    }
+    var parts = condition_parts(fact)
+    fallback parts.count() == 3
+    fallback parts[1] == target
+    return parts[0]
+}
+
+func class_summary(target: String, name: String): List<String>? {
+    var summary = List<String>()
+    var is_met = false
+    var index = 0
+    while index < exits.count() {
+        var exit = exits[index]
+        if is_consistent(exit, target, name) {
+            var facts = facts_for_a_class(exit, target, name)
+            if is_met {
+                else_facts = facts
+                summary.remove_where(is_not_in_the_else)
+            } else {
+                summary = facts
+                is_met = true
+            }
+        }
+        index = index + 1
+    }
+    fallback is_met
+    return summary
+}
+
+func is_consistent(exit: List<String>, target: String, name: String): Boolean {
+    fallback not exit.contains("NULL:{target}")
+    fallback not exit.contains("NOTCLASS:{target}|{name}")
+    var tested = "CLASS:{target}|"
+    var index = 0
+    while index < exit.count() {
+        var fact = exit[index]
+        fallback not fact.starts_with(tested) or fact == "{tested}{name}"
+        index = index + 1
+    }
+    return true
+}
+
+func facts_for_a_class(exit: List<String>, target: String, name: String): List<String> {
+    var found = List<String>()
+    var prefix = "IF|{name}|{target}|"
+    var index = 0
+    while index < exit.count() {
+        var fact = exit[index]
+        if is_plain(fact) {
+            found.append(fact)
+        }
+        if fact.starts_with(prefix) {
+            var start = prefix.length()
+            var end = fact.length()
+            var inner = fact.slice(start, end)
+            crash inner
+            found.append(inner)
+        }
+        index = index + 1
+    }
+    return found
+}
+
+func condition_parts(fact: String): List<String> {
+    var found = List<String>()
+    fallback fact.starts_with("IF|")
+    var end = fact.length()
+    var body = fact.slice(3, end)
+    crash body
+    var first_cut = body.index_of("|")
+    fallback first_cut
+    var name = body.slice(0, first_cut)
+    crash name
+    var after = first_cut + 1
+    var body_end = body.length()
+    var tail = body.slice(after, body_end)
+    crash tail
+    var second_cut = tail.index_of("|")
+    fallback second_cut
+    var target = tail.slice(0, second_cut)
+    crash target
+    var inner_start = second_cut + 1
+    var inner_end = tail.length()
+    var inner = tail.slice(inner_start, inner_end)
+    crash inner
+    found.append(name)
+    found.append(target)
+    found.append(inner)
+    return found
 }
 
 func block_ends(block: HighIntermediaryRepresentation.Statements.Block?): Boolean {
@@ -260,6 +452,8 @@ func walk_a_statement(statement: SpiteCompiler.Statement) {
         note_the_guards(statement.condition, statement.then_branch)
     }
     var own = walk.values_of(statement)
+    each_taken = List<String>()
+    own.each(note_an_each)
     own.each(read_a_value)
     count_the_mentions(own)
     if statement.class == HighIntermediaryRepresentation.Statements.Assign.Attribute {
@@ -269,6 +463,8 @@ func walk_a_statement(statement: SpiteCompiler.Statement) {
         walk_branches(statement)
     }
     if statement.class == HighIntermediaryRepresentation.Statements.While {
+        var changed_inside = walk.statements_in(statement.body)
+        changed_inside.each(forget_a_local)
         var before = listed.copy()
         walk_a_block(statement.body)
         listed = before
@@ -280,6 +476,38 @@ func walk_a_statement(statement: SpiteCompiler.Statement) {
         note_an_exit()
     }
     own.each(take_a_callee_result)
+    forget_a_local(statement)
+}
+
+func forget_a_local(statement: SpiteCompiler.Statement) {
+    var name = ""
+    if statement.class == HighIntermediaryRepresentation.Statements.Declare {
+        name = statement.name
+    }
+    if statement.class == HighIntermediaryRepresentation.Statements.Assign {
+        name = statement.name
+    }
+    fallback not name.is_empty()
+    forgotten = "$l:{name}$"
+    listed.remove_where(mentions_the_forgotten)
+}
+
+func mentions_the_forgotten(fact: String): Boolean {
+    return fact.contains(forgotten)
+}
+
+func note_an_each(value: SpiteCompiler.Value) {
+    var taken = each_taken_function(value)
+    fallback not taken.is_empty()
+    each_taken.append(taken)
+}
+
+func each_taken_function(value: SpiteCompiler.Value): String {
+    fallback value.class == HighIntermediaryRepresentation.Values.Call
+    fallback value.function.name == "each" and value.function.owner.starts_with("List_of_")
+    fallback value.arguments.count() == 1
+    var taken = value.arguments[0]
+    return group.own_function_reached(taken)
 }
 
 func walk_branches(branch: HighIntermediaryRepresentation.Statements.If) {
@@ -287,12 +515,14 @@ func walk_branches(branch: HighIntermediaryRepresentation.Statements.If) {
     var entries_before = absent_entries.count()
     var before = listed.copy()
     add_the_conditions(branch.condition)
+    note_a_class_test(branch.condition, true)
     walk_a_block(branch.then_branch)
     var after_then = listed
     absent.truncate(absent_before)
     absent_entries.truncate(entries_before)
     listed = before.copy()
     note_a_listing_guard(branch.condition)
+    note_a_class_test(branch.condition, false)
     walk_a_block(branch.else_branch)
     var after_else = listed
     if block_ends(branch.then_branch) {
@@ -303,9 +533,92 @@ func walk_branches(branch: HighIntermediaryRepresentation.Statements.If) {
         listed = after_then
         return
     }
-    listed = after_then
+    listed = after_then.copy()
     else_facts = after_else
     listed.remove_where(is_not_in_the_else)
+    keep_the_facts_of_an_arm(branch.condition, after_then, after_else)
+}
+
+# ../../PROOFS.md#a-key-a-pass-reads-under-is-one-it-listed
+func note_a_class_test(condition: SpiteCompiler.Value?, is_then: Boolean) {
+    fallback condition
+    if condition.class == HighIntermediaryRepresentation.Values.Class.Membership {
+        note_a_membership(condition, is_then)
+        return
+    }
+    if condition.class == HighIntermediaryRepresentation.Values.PresenceTest and not is_then {
+        note_a_missing_value(condition.tested)
+        return
+    }
+    fallback condition.class == HighIntermediaryRepresentation.Values.Negation and is_then
+    fallback condition.negated
+    fallback condition.negated.class == HighIntermediaryRepresentation.Values.PresenceTest
+    note_a_missing_value(condition.negated.tested)
+}
+
+func note_a_membership(test: HighIntermediaryRepresentation.Values.Class.Membership, is_then: Boolean) {
+    var target = keys.symbol_of(test.tested)
+    fallback not target.is_empty()
+    var member = test.member
+    fallback member.kind == 'object' and not member.is_nullable
+    var fact = "NOTCLASS:{target}|{member.name}"
+    if is_then {
+        fact = "CLASS:{target}|{member.name}"
+    }
+    if not listed.contains(fact) {
+        listed.append(fact)
+    }
+}
+
+func note_a_missing_value(tested: SpiteCompiler.Value?) {
+    var target = keys.symbol_of(tested)
+    fallback not target.is_empty()
+    var fact = "NULL:{target}"
+    if not listed.contains(fact) {
+        listed.append(fact)
+    }
+}
+
+func keep_the_facts_of_an_arm(condition: SpiteCompiler.Value?, after_then: List<String>, after_else: List<String>) {
+    fallback condition
+    fallback condition.class == HighIntermediaryRepresentation.Values.Class.Membership
+    var target = keys.symbol_of(condition.tested)
+    fallback target.contains("$p:")
+    var member = condition.member
+    fallback member.kind == 'object' and not member.is_nullable
+    var prefix = "IF|{member.name}|{target}|"
+    var index = 0
+    while index < after_then.count() {
+        var fact = after_then[index]
+        if is_plain(fact) and not after_else.contains(fact) {
+            add_a_fact("{prefix}{fact}")
+        }
+        if fact.starts_with(prefix) {
+            add_a_fact(fact)
+        }
+        index = index + 1
+    }
+    index = 0
+    while index < after_else.count() {
+        var fact = after_else[index]
+        if is_of_another_arm(fact, target, prefix) {
+            add_a_fact(fact)
+        }
+        index = index + 1
+    }
+}
+
+func is_of_another_arm(fact: String, target: String, prefix: String): Boolean {
+    fallback not fact.starts_with(prefix)
+    var parts = condition_parts(fact)
+    fallback parts.count() == 3
+    return parts[1] == target
+}
+
+func add_a_fact(fact: String) {
+    if not listed.contains(fact) {
+        listed.append(fact)
+    }
 }
 
 func is_not_in_the_else(fact: String): Boolean {
@@ -330,7 +643,7 @@ func note_a_listing(call: HighIntermediaryRepresentation.Values.Call, argument: 
     var key = read_key(call)
     fallback is_the_item(key)
     var symbol = keys.symbol_of(argument)
-    fallback not symbol.is_empty()
+    fallback not symbol.is_empty() and not symbol.contains("[*]")
     if not relations.contains(root) {
         relations.append(root)
     }
@@ -603,6 +916,7 @@ func leftmost(value: SpiteCompiler.Value): SpiteCompiler.Value {
 
 func read_a_value(value: SpiteCompiler.Value) {
     if value.class == HighIntermediaryRepresentation.Values.Call {
+        read_an_each(value)
         read_a_call(value)
     }
     if value.class == HighIntermediaryRepresentation.Values.Function.Value {
@@ -640,6 +954,7 @@ func note_a_reach(value: SpiteCompiler.Value) {
 }
 
 func note_a_call_site(value: SpiteCompiler.Value, key: String) {
+    check_the_requirements(value, key)
     var built = group.bodies[key]
     crash built
     var passed = List<String>()
@@ -658,22 +973,363 @@ func note_a_call_site(value: SpiteCompiler.Value, key: String) {
 
 func take_a_callee_result(value: SpiteCompiler.Value) {
     fallback value.class == HighIntermediaryRepresentation.Values.Call
+    var each_key = each_taken_function(value)
+    if not each_key.is_empty() {
+        take_an_each_result(value, each_key)
+        return
+    }
     var key = group.own_function_reached(value)
     fallback not key.is_empty()
     var built = group.bodies[key]
     crash built
-    var leaving = post[key]
-    fallback leaving
-    var passed = keys.symbol_texts(value.arguments)
-    var taken = keys.out_of_the_callee(leaving, built.function, passed)
+    var symbols = keys.symbol_texts(value.arguments)
+    var passed = whole_symbols(symbols)
+    take_the_facts(key, built, passed)
+    fallback passed.count() == 1
+    var walked = passed[0]
+    fallback not walked.is_empty()
+    add_a_fact("WALK:{key}|{walked}")
+}
+
+func whole_symbols(symbols: List<String>): List<String> {
+    var passed = List<String>()
     var index = 0
-    while index < taken.count() {
-        var fact = taken[index]
-        if not listed.contains(fact) {
-            listed.append(fact)
+    while index < symbols.count() {
+        var symbol = symbols[index]
+        if symbol.contains("[*]") {
+            passed.append("")
+        } else {
+            passed.append(symbol)
         }
         index = index + 1
     }
+    return passed
+}
+
+func take_the_facts(key: String, built: HighIntermediaryRepresentation.HighFunction, passed: List<String>) {
+    var leaving = post[key]
+    fallback leaving
+    var taken = keys.out_of_the_callee(leaving, built.function, passed)
+    taken.each(add_a_fact)
+}
+
+func take_an_each_result(call: HighIntermediaryRepresentation.Values.Call, key: String) {
+    var built = group.bodies[key]
+    crash built
+    var receiver = keys.symbol_of(call.receiver)
+    fallback not receiver.is_empty() and not receiver.contains("[*]")
+    var element = "{receiver}[*]"
+    var passed = [element]
+    take_the_facts(key, built, passed)
+    add_a_fact("WALK:{key}|{element}")
+}
+
+# ../../PROOFS.md#a-key-a-pass-reads-under-is-one-it-listed
+func check_the_requirements(value: SpiteCompiler.Value, key: String) {
+    var needed = requires[key]
+    fallback needed
+    var built = group.bodies[key]
+    crash built
+    if value.class == HighIntermediaryRepresentation.Values.Function.Value {
+        fallback not each_taken.contains(key)
+    }
+    var passed = List<String>()
+    var arguments = List<SpiteCompiler.Value>()
+    if value.class == HighIntermediaryRepresentation.Values.Call {
+        passed = keys.symbol_texts(value.arguments)
+        arguments = value.arguments
+    }
+    var index = 0
+    while index < needed.count() {
+        var need = needed[index]
+        check_a_requirement(need, built.function, passed, arguments, key)
+        index = index + 1
+    }
+}
+
+func check_a_requirement(
+    need: String,
+    callee: Model.FunctionModel,
+    passed: List<String>,
+    arguments: List<SpiteCompiler.Value>,
+    key: String,
+) {
+    fallback not is_about_a_null(need, callee, arguments)
+    var needs = [need]
+    var moved = keys.out_of_the_callee(needs, callee, passed)
+    if moved.is_empty() {
+        refuse_one("`{current_key}` calls `{key}`, which reads under a key the call does not name")
+        return
+    }
+    var asked = moved[0]
+    fallback not holds(asked, listed)
+    fallback not require(asked)
+    refuse_one("`{current_key}` calls `{key}`, which reads under a key the call does not show listed")
+}
+
+func is_about_a_null(need: String, callee: Model.FunctionModel, arguments: List<SpiteCompiler.Value>): Boolean {
+    var index = 0
+    while index < callee.parameters.count() and index < arguments.count() {
+        var parameter = callee.parameters[index]
+        var argument = arguments[index]
+        if argument.class == HighIntermediaryRepresentation.Values.NullConstant and need.contains("$p:{parameter.name}$") {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func read_an_each(call: HighIntermediaryRepresentation.Values.Call) {
+    var key = each_taken_function(call)
+    fallback not key.is_empty()
+    var needed = requires[key]
+    fallback needed
+    var built = group.bodies[key]
+    crash built
+    var receiver = keys.symbol_of(call.receiver)
+    var element = "{receiver}[*]"
+    if receiver.is_empty() {
+        element = ""
+    }
+    var passed = [element]
+    var no_arguments = List<SpiteCompiler.Value>()
+    var index = 0
+    while index < needed.count() {
+        var need = needed[index]
+        check_a_requirement(need, built.function, passed, no_arguments, key)
+        index = index + 1
+    }
+}
+
+func closure(base: List<String>): List<String> {
+    var found = base.copy()
+    var own = requires[current_key]
+    if own {
+        add_new_facts(found, own)
+    }
+    var index = 0
+    while index < found.count() and found.count() < _facts_at_most {
+        var fact = found[index]
+        if fact.starts_with("WALK:") {
+            expand_a_walk(found, fact)
+        }
+        if fact.starts_with("IF|") {
+            expand_a_condition(found, fact)
+        }
+        index = index + 1
+    }
+    return found
+}
+
+func add_a_new_fact(found: List<String>, fact: String) {
+    if not found.contains(fact) {
+        found.append(fact)
+    }
+}
+
+func add_new_facts(found: List<String>, facts: List<String>) {
+    var index = 0
+    while index < facts.count() {
+        var fact = facts[index]
+        add_a_new_fact(found, fact)
+        index = index + 1
+    }
+}
+
+func expand_a_walk(found: List<String>, fact: String) {
+    var end = fact.length()
+    var rest = fact.slice(5, end)
+    crash rest
+    var cut = rest.index_of("|")
+    fallback cut
+    var walker = rest.slice(0, cut)
+    crash walker
+    var after = cut + 1
+    var rest_end = rest.length()
+    var target = rest.slice(after, rest_end)
+    crash target
+    var name = class_of(target, found)
+    fallback not name.is_empty()
+    var by_class = classes[walker]
+    fallback by_class
+    var summary = by_class[name]
+    fallback summary
+    var built = group.bodies[walker]
+    crash built
+    var passed = [target]
+    var moved = keys.out_of_the_callee(summary, built.function, passed)
+    add_new_facts(found, moved)
+}
+
+func expand_a_condition(found: List<String>, fact: String) {
+    var parts = condition_parts(fact)
+    fallback parts.count() == 3
+    var name = parts[0]
+    var target = parts[1]
+    var inner = parts[2]
+    var known = class_of(target, found)
+    fallback known == name
+    add_a_new_fact(found, inner)
+}
+
+func class_of(target: String, facts: List<String>): String {
+    var tested = "CLASS:{target}|"
+    var index = 0
+    while index < facts.count() {
+        var fact = facts[index]
+        if fact.starts_with(tested) {
+            var start = tested.length()
+            var end = fact.length()
+            var name = fact.slice(start, end)
+            crash name
+            return name
+        }
+        index = index + 1
+    }
+    return parameter_class_of(target)
+}
+
+func parameter_class_of(target: String): String {
+    var built = group.bodies[current_key]
+    crash built
+    var index = 0
+    while index < built.function.parameters.count() {
+        var parameter = built.function.parameters[index]
+        if target == "$p:{parameter.name}$" {
+            var held = parameter.parameter_type
+            fallback held.kind == 'object' and not held.is_nullable
+            return held.name
+        }
+        index = index + 1
+    }
+    return ""
+}
+
+func holds(need: String, base: List<String>): Boolean {
+    if need.starts_with("IF|") {
+        var parts = condition_parts(need)
+        fallback parts.count() == 3
+        var name = parts[0]
+        var target = parts[1]
+        var inner = parts[2]
+        var assumed = base.copy()
+        assumed.append("CLASS:{target}|{name}")
+        return holds(inner, assumed)
+    }
+    var facts = closure(base)
+    if need.starts_with("LISTED|") {
+        var end = need.length()
+        var symbol = need.slice(7, end)
+        crash symbol
+        return listed_in(facts, symbol)
+    }
+    return facts.contains(need)
+}
+
+func listed_in(facts: List<String>, symbol: String): Boolean {
+    fallback not symbol.is_empty()
+    if facts.contains("LISTED|{symbol}") {
+        return true
+    }
+    var index = 0
+    while index < relations.count() {
+        var relation = relations[index]
+        if facts.contains("{relation}|{symbol}") {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func require(need: String): Boolean {
+    var pass_key = group.keys[0]
+    fallback current_key != pass_key
+    fallback need.contains("$p:") and not need.contains("$l:")
+    var chosen = narrowed(need)
+    if need.starts_with("LISTED|") or is_nested(chosen) {
+        var widened = walk_that_shows(need)
+        if not widened.is_empty() {
+            chosen = narrowed(widened)
+        }
+    }
+    if not next_requires[current_key] {
+        next_requires[current_key] = List<String>()
+    }
+    var own = next_requires[current_key]
+    crash own
+    fallback not own.contains(chosen)
+    fallback own.count() < _requirements_at_most
+    own.append(chosen)
+    return true
+}
+
+func is_nested(need: String): Boolean {
+    fallback need.starts_with("IF|")
+    var end = need.length()
+    var rest = need.slice(3, end)
+    crash rest
+    return rest.contains("IF|")
+}
+
+func narrowed(need: String): String {
+    var index = 0
+    while index < listed.count() {
+        var fact = listed[index]
+        if fact.starts_with("CLASS:") {
+            var condition = condition_of_a_test(fact, need)
+            if not condition.is_empty() {
+                return "{condition}{need}"
+            }
+        }
+        index = index + 1
+    }
+    return need
+}
+
+func condition_of_a_test(fact: String, need: String): String {
+    var end = fact.length()
+    var rest = fact.slice(6, end)
+    crash rest
+    var cut = rest.index_of("|")
+    fallback cut
+    var target = rest.slice(0, cut)
+    crash target
+    fallback target.contains("$p:") and need.contains(target)
+    var after = cut + 1
+    var rest_end = rest.length()
+    var name = rest.slice(after, rest_end)
+    crash name
+    return "IF|{name}|{target}|"
+}
+
+func walk_that_shows(need: String): String {
+    var built = group.bodies[current_key]
+    crash built
+    var walkers = classes.keys()
+    var index = 0
+    while index < walkers.count() {
+        var walker = walkers[index]
+        var place = 0
+        while place < built.function.parameters.count() {
+            var parameter = built.function.parameters[place]
+            var guess = "WALK:{walker}|$p:{parameter.name}$"
+            var assumed = listed.copy()
+            assumed.append(guess)
+            if holds(need, assumed) {
+                return guess
+            }
+            place = place + 1
+        }
+        index = index + 1
+    }
+    return ""
+}
+
+func refuse_one(why: String) {
+    fallback is_judged and reason_one.is_empty()
+    reason_one = why
 }
 
 func read_a_call(call: HighIntermediaryRepresentation.Values.Call) {
@@ -721,36 +1377,25 @@ func note_a_keyed_read(call: HighIntermediaryRepresentation.Values.Call, root: S
     if not keyed.contains(root) {
         keyed.append(root)
     }
-    fallback is_judged
     var key = read_key(call)
     fallback not is_the_item(key)
     var leftmost_key = leftmost(key)
     var symbol = keys.symbol_of(leftmost_key)
-    if is_listed(symbol) {
+    var need = "LISTED|{symbol}"
+    if not symbol.is_empty() and holds(need, listed) {
         note_a_separator(call)
         return
     }
+    fallback symbol.is_empty() or not require(need)
+    fallback is_judged
     var shown = printer.value_text(leftmost_key)
     if reason_one.is_empty() {
         reason_one = "`{current_key}` reads `{root}` under `{shown}`, which is not proven to be a key the pass listed"
     }
 }
 
-func is_listed(symbol: String): Boolean {
-    fallback not symbol.is_empty()
-    var index = 0
-    while index < relations.count() {
-        var relation = relations[index]
-        var fact = "{relation}|{symbol}"
-        if listed.contains(fact) {
-            return true
-        }
-        index = index + 1
-    }
-    return false
-}
-
 func note_a_separator(call: HighIntermediaryRepresentation.Values.Call) {
+    fallback is_judged
     fallback call.receiver
     fallback call.receiver.class == HighIntermediaryRepresentation.Values.AttributeRead
     fallback call.function.name == "contains" and call.function.owner.starts_with("List_of_")
