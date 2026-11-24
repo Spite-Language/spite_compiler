@@ -9,6 +9,7 @@ var waiting_keys = List<String>()
 var written = Dictionary<String, List<String>>()
 var returned = Dictionary<String, List<String>>()
 var read = Dictionary<String, List<String>>()
+var written_through_values = Dictionary<String, Dictionary<String, List<List<String>>>>()
 var changed = false
 var starting = false
 var current_key = ""
@@ -90,8 +91,15 @@ func writes_a_singleton(function: Model.FunctionModel): Boolean {
     asked.append(key)
     study(asked)
     var found = singleton_writes[key]
-    fallback found
-    return not found.is_empty()
+    if found and not found.is_empty() {
+        return true
+    }
+    var through = slots_written_through_values(key)
+    return through.any(is_a_singleton_slot)
+}
+
+func is_a_singleton_slot(slot: String): Boolean {
+    return slot.starts_with("s:")
 }
 
 func writes(function: Model.FunctionModel, slot: String): Boolean {
@@ -99,7 +107,33 @@ func writes(function: Model.FunctionModel, slot: String): Boolean {
     var key = function.key()
     asked.append(key)
     study(asked)
-    return callee_writes(function, slot)
+    if callee_writes(function, slot) {
+        return true
+    }
+    var through = slots_written_through_values(key)
+    return through.contains(slot)
+}
+
+# ../../PROOFS.md#whether-a-function-writes-a-parameter
+func slots_written_through_values(key: String): List<String> {
+    var found = List<String>()
+    var by_parameter = written_through_values[key]
+    fallback by_parameter
+    var parameters = by_parameter.keys()
+    var index = 0
+    while index < parameters.count() {
+        var parameter = parameters[index]
+        var by_argument = by_parameter[parameter]
+        crash by_argument
+        var place = 0
+        while place < by_argument.count() {
+            var slots = by_argument[place]
+            aliases.add_all(found, slots)
+            place = place + 1
+        }
+        index = index + 1
+    }
+    return found
 }
 
 func accesses(key: String, slot: String, is_a_write: Boolean): Boolean {
@@ -114,8 +148,12 @@ func accesses(key: String, slot: String, is_a_write: Boolean): Boolean {
 }
 
 func lists_an_access(key: String, slot: String, is_a_write: Boolean): Boolean {
+    if is_a_write and lists_a_write(key, slot) {
+        return true
+    }
     if is_a_write {
-        return lists_a_write(key, slot)
+        var through = slots_written_through_values(key)
+        return through.contains(slot)
     }
     var slots = read[key]
     fallback slots
@@ -814,6 +852,114 @@ func map_the_writes(
         var written_there = singletons.copy()
         mark(written_there)
     }
+    map_the_writes_through_values(function, receiver, arguments)
+}
+
+# ../../PROOFS.md#whether-a-function-writes-a-parameter
+func map_the_writes_through_values(
+    function: Model.FunctionModel,
+    receiver: SpiteCompiler.Value?,
+    arguments: List<SpiteCompiler.Value>,
+) {
+    var key = function.key()
+    var by_parameter = written_through_values[key]
+    fallback by_parameter
+    var index = 0
+    while index < function.parameters.count() and index < arguments.count() {
+        var parameter = function.parameters[index]
+        var argument = arguments[index]
+        var by_argument = by_parameter[parameter.name]
+        if by_argument {
+            map_a_value_handed_on(function, receiver, arguments, argument, by_argument)
+        }
+        index = index + 1
+    }
+}
+
+func map_a_value_handed_on(
+    function: Model.FunctionModel,
+    receiver: SpiteCompiler.Value?,
+    arguments: List<SpiteCompiler.Value>,
+    handed: SpiteCompiler.Value,
+    by_argument: List<List<String>>,
+) {
+    var through = parameter_called(handed)
+    var place = 0
+    while place < by_argument.count() {
+        var slots = by_argument[place]
+        var mapped = slots_in_the_caller(function, receiver, arguments, slots)
+        if not through.is_empty() {
+            note_a_write_through_a_value(through, place, mapped)
+        } else if handed_function_writes(handed, place) {
+            mark(mapped)
+        }
+        place = place + 1
+    }
+}
+
+func handed_function_writes(handed: SpiteCompiler.Value, place: Integer): Boolean {
+    if handed.class == HighIntermediaryRepresentation.Values.Function.Value {
+        return taken_function_writes(handed, place)
+    }
+    if handed.class == HighIntermediaryRepresentation.Values.Conversion {
+        return converted_function_writes(handed.converted, place)
+    }
+    return true
+}
+
+func converted_function_writes(converted: SpiteCompiler.Value?, place: Integer): Boolean {
+    crash converted
+    return handed_function_writes(converted, place)
+}
+
+func taken_function_writes(taken: HighIntermediaryRepresentation.Values.Function.Value, place: Integer): Boolean {
+    var parameter = taken.function.parameters[place]
+    fallback parameter
+    if callee_writes(taken.function, "p:{parameter.name}") {
+        return true
+    }
+    var taken_key = taken.function.key()
+    var through = slots_written_through_values(taken_key)
+    return through.contains("p:{parameter.name}")
+}
+
+func slots_in_the_caller(
+    function: Model.FunctionModel,
+    receiver: SpiteCompiler.Value?,
+    arguments: List<SpiteCompiler.Value>,
+    slots: List<String>,
+): List<String> {
+    var found = List<String>()
+    var index = 0
+    while index < slots.count() {
+        var slot = slots[index]
+        if slot == "this" {
+            var reached = roots(receiver)
+            aliases.add_all(found, reached)
+        }
+        if slot.starts_with("s:") and not found.contains(slot) {
+            found.append(slot)
+        }
+        if slot.starts_with("p:") {
+            var passed = argument_named(function, arguments, slot)
+            aliases.add_all(found, passed)
+        }
+        index = index + 1
+    }
+    return found
+}
+
+func argument_named(function: Model.FunctionModel, arguments: List<SpiteCompiler.Value>, slot: String): List<String> {
+    var index = 0
+    while index < function.parameters.count() and index < arguments.count() {
+        var parameter = function.parameters[index]
+        if slot == "p:{parameter.name}" {
+            var argument = arguments[index]
+            return roots(argument)
+        }
+        index = index + 1
+    }
+    return List<String>()
 }
 
 func look_a_taken_function(taken: HighIntermediaryRepresentation.Values.Function.Value) {
@@ -853,11 +999,85 @@ func look_a_value_call(call: HighIntermediaryRepresentation.Values.Function.Valu
     }
     var reached = mentions(called)
     mark(reached)
+    var through = parameter_called(called)
     var index = 0
     while index < call.arguments.count() {
         var argument = call.arguments[index]
         var passed = mentions(argument)
-        mark(passed)
+        if through.is_empty() {
+            mark(passed)
+        } else {
+            note_a_write_through_a_value(through, index, passed)
+        }
+        index = index + 1
+    }
+}
+
+func parameter_called(called: SpiteCompiler.Value?): String {
+    fallback called
+    if called.class == HighIntermediaryRepresentation.Values.Conversion {
+        return parameter_called(called.converted)
+    }
+    fallback called.class == HighIntermediaryRepresentation.Values.LocalRead
+    fallback current_parameters.contains(called.name)
+    fallback not aliases_were_changed(called.name)
+    return called.name
+}
+
+func aliases_were_changed(name: String): Boolean {
+    var held = aliases.slots_of(name)
+    return held.count() != 1 or not held.contains("p:{name}")
+}
+
+# ../../PROOFS.md#whether-a-function-writes-a-parameter
+func note_a_write_through_a_value(parameter: String, place: Integer, slots: List<String>) {
+    fallback not slots.is_empty()
+    if not written_through_values[current_key] {
+        written_through_values[current_key] = Dictionary<String, List<List<String>>>()
+    }
+    var by_parameter = written_through_values[current_key]
+    crash by_parameter
+    if not by_parameter[parameter] {
+        by_parameter[parameter] = List<List<String>>()
+    }
+    var by_argument = by_parameter[parameter]
+    crash by_argument
+    while by_argument.count() <= place {
+        var nothing_yet = List<String>()
+        by_argument.append(nothing_yet)
+    }
+    var noted = by_argument[place]
+    crash noted
+    note_the_places(slots)
+    var index = 0
+    while index < slots.count() {
+        var slot = slots[index]
+        if not noted.contains(slot) {
+            noted.append(slot)
+            changed = true
+        }
+        index = index + 1
+    }
+}
+
+func note_the_places(slots: List<String>) {
+    if not write_paths[current_key] {
+        write_paths[current_key] = Dictionary<String, String>()
+    }
+    if not write_lines[current_key] {
+        write_lines[current_key] = Dictionary<String, Integer>()
+    }
+    var paths = write_paths[current_key]
+    var lines = write_lines[current_key]
+    crash paths
+    crash lines
+    var index = 0
+    while index < slots.count() {
+        var slot = slots[index]
+        if not paths[slot] {
+            paths[slot] = current_path
+            lines[slot] = current_line
+        }
         index = index + 1
     }
 }
