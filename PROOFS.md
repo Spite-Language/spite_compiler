@@ -990,7 +990,10 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
 - **Status**: built.
 - **Rule**: `function_writes_parameter(...)` and `.is_mutated` fold: a write is an attribute or item set, a call
   that writes, passing it to a written parameter, or storing it where a later write could reach it; reassigning,
-  copying plain values out and writing a singleton are not; where it cannot tell, true
+  copying plain values out and writing a singleton are not; a call through a function-value parameter writes what
+  it hands on only where the function a caller hands in writes that parameter (`written_through_values`, resolved
+  at each call that hands a known function, and counted as written when asked without a call); where it cannot
+  tell, true
   ([metaprogramming.md](../spite_documentation/metaprogramming.md#walking-a-programs-structure)).
 - **Buys**: generic code skips a copy a callee never writes.
 - **Falls back**: true for an unknown function value, a member template or a function with a `Spite.*` parameter.
