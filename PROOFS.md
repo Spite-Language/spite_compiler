@@ -2334,7 +2334,11 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
   `if not same.contains(value)` (or after `fallback not same.contains(value)`), a new list stored into a
   `Dictionary` entry found missing, or anything inside a block that adds the pass's own entry (keyed by its item)
   after such a test and sets the flag; that block runs once for each entry. State other passes read is changed only
-  inside such a block, so every change of what another pass reads sets the flag and names its own item. The flag is
+  inside such a block, so every change of what another pass reads sets the flag and names its own item. A new empty
+  list stored into the pass's own entry found missing belongs to the block after it, in the same block of statements
+  with no `return` between, that binds that entry and tests `if not entry.contains(value)` before appending `value`
+  and setting the flag: on the way that made the entry, the entry is empty, so the test is true and the flag is set
+  (`if not marks[current_key] { marks[current_key] = List<String>() }` before `note`'s append). The flag is
   set only there and never read by a pass, and no pass hands the loop's state to anything else.
 - **Falls back**: the loop runs every pass. **Lives in**: `proofs/fixpoint_loops/state_uses.spite`.
   **Checked by**: tests/fixpoint_loops_reported.
@@ -2359,7 +2363,8 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
   one pass to the next, so it is not loop state, when nothing after the loop reads it before writing it again.
   Proved over the pass group: every read of the attribute follows a write on every way to it, counting at the
   start of a function only what every call of it (a value taken counts as a call) has written, and no function
-  outside the passes reads it.
+  outside the passes reads it. A read that is only the object of a call whose function never uses its object (no
+  `this` in its body, like `aliases.add_all(found, slots)`) reads nothing the attribute holds.
 - **Missing**: the worklist that uses it. **Falls back**: the attribute is loop state written by every pass, so
   every pass marks every other. **Checked by**: tests/fixpoint_rounds (`visiting`, read after the loop),
   tests/fixpoint_loops_reported.
