@@ -2297,8 +2297,9 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
   - **What a function cannot show its callers show.** A read under a key a function names only through its
     parameters (`lists_a_return(key, slot)` reading `returned[key]`) is a requirement on the function, checked at
     every call inside the passes with the arguments put in (a call from outside the passes runs outside the loop);
-    a parameter passed `null` meets any requirement about it. Inside the function its own requirements hold, but a need that holds only
-    through them is required again, so the requirements of one round are those of the next. A read under the
+    a parameter passed `null` meets any requirement about it. Inside the function its own requirements hold (a recursive call is shown
+    from them), and a function that shows a need only through them keeps them for the next round, so a requirement
+    is not dropped by the round it made true. A read under the
     pass's own item needs no listing wherever the item is handed. A need that a key a parameter names is listed is
     passed to the callers as it is; only a deeper one is widened to a walk. What a function leaves for its callers
     keeps facts at most two list elements deep (`node.children[*].children[*]`), so a recursive walk's summary stops
