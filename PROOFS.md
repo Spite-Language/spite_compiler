@@ -2265,11 +2265,10 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
   5. no pass may take a `fallback`: a skipped pass would have written the fallback ring, which a later crash
      prints (D1747). A loop that fails only this one still runs as a worklist, which writes one ring line
      (`spite.skipped`) after each round that skipped a pass, so the crash report says passes were left out.
-- **Missing**: for `Facts.study` the report names (1) `roots_of_a_known_call`, which reads
-  `returned` under the key of a call `look` met earlier (that every call the walk of `roots` meets was met by `look`
-  is a fact about the two walks, not about one statement), (4) `read_function` handing on `bodies`, which the
-  [write facts](#whether-a-function-writes-a-parameter) say the passes write (so a function's body counts as loop
-  state), and (5) the `fallback`s every pass takes.
+- **Missing**: for `Facts.study` the report names (1) the bound on the search, spent by round 6, (4)
+  `read_function` handing on `bodies`, which the [write facts](#whether-a-function-writes-a-parameter) say the
+  passes write (storing a value counts as writing it, and `List.append` stores; so a function's body counts as loop
+  state), and (5) the `fallback`s every pass takes, which the worklist answers with its `spite.skipped` line.
   `ExactSums.study` (`vector_loops`) joins its arguments' facts into its callee's parameter facts, so it
   reads the callee's state to join into it; skipping is right only if `Exact.joined` absorbs a fact it has joined
   before, which a later batch proves from `Exact.joined`.
@@ -2299,7 +2298,11 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
     parameters (`lists_a_return(key, slot)` reading `returned[key]`) is a requirement on the function, checked at
     every call inside the passes with the arguments put in (a call from outside the passes runs outside the loop);
     a parameter passed `null` meets any requirement about it. Inside the function its own requirements hold, but a need that holds only
-    through them is required again, so the requirements of one round are those of the next.
+    through them is required again, so the requirements of one round are those of the next. A read under the
+    pass's own item needs no listing wherever the item is handed. A need that a key a parameter names is listed is
+    passed to the callers as it is; only a deeper one is widened to a walk. What a function leaves for its callers
+    keeps facts at most two list elements deep (`node.children[*].children[*]`), so a recursive walk's summary stops
+    growing; a deeper fact follows from the walk's summary when it is asked.
   - **Two walks of one tree.** A call `walk(value)` of a pass function leaves the fact that `walk` ran on `value`.
     For a walker that tests its parameter's class (a `switch`), the facts it leaves on every way out where the
     parameter is of class `C` are its summary for `C` (an arm's facts survive the join of the chain as facts that
