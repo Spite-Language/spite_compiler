@@ -19,6 +19,9 @@ var absent = List<String>()
 var absent_entries = List<String>()
 var guard_calls = List<String>()
 var covered_creations = List<String>()
+var first_pass_entries = List<String>()
+var round = 0
+var stopped_in_round = 0
 var is_once = false
 var listed = List<String>()
 var pre = Dictionary<String, List<String>>()
@@ -51,6 +54,7 @@ var shape: LoopShape
 var scratch: Scratch
 var drained: String
 var keys: ListedKeys
+var own_entries: OwnEntries
 
 func StateUses(
     starting_group: PassGroup,
@@ -63,6 +67,7 @@ func StateUses(
     scratch = starting_scratch
     drained = starting_drained
     keys = ListedKeys(starting_group)
+    own_entries = OwnEntries(starting_shape.flag)
 }
 
 func study(written: List<String>) {
@@ -92,8 +97,8 @@ func study(written: List<String>) {
     crash pass_key
     once_functions.remove_where(is_never_once)
     var is_settled = false
-    var rounds = 0
-    while not is_settled and rounds < _rounds_at_most {
+    round = 0
+    while not is_settled and round < _rounds_at_most {
         not_once = List<String>()
         next_pre = Dictionary<String, List<String>>()
         next_post = Dictionary<String, List<String>>()
@@ -108,7 +113,7 @@ func study(written: List<String>) {
         post = next_post
         requires = next_requires
         classes = next_classes
-        rounds = rounds + 1
+        round = round + 1
     }
     is_judged = true
     next_requires = Dictionary<String, List<String>>()
@@ -119,8 +124,11 @@ func study(written: List<String>) {
     reason_ring = ""
     group.keys.each(walk_a_function)
     judge_the_changes()
-    if reason_one.is_empty() and closures > _closures_at_most {
-        reason_one = "the proof of the keys passes read under stopped after {_closures_at_most} steps"
+    if not is_settled {
+        reason_one = "the proof of the keys passes read under did not settle in {_rounds_at_most} rounds"
+    }
+    if closures > _closures_at_most {
+        reason_one = "the proof of the keys passes read under stopped after {_closures_at_most} steps, in round {stopped_in_round}"
     }
     if reason_one.is_empty() and not separated.is_empty() {
         var reader = separated[0]
@@ -233,7 +241,13 @@ func walk_a_function(key: String) {
     local_values = Dictionary<String, SpiteCompiler.Value>()
     absent = List<String>()
     absent_entries = List<String>()
+    own_entries.local_values = local_values
     covered_creations = List<String>()
+    first_pass_entries = List<String>()
+    var pass_key = group.keys[0]
+    if key == pass_key {
+        first_pass_entries = own_entries.first_pass_entries_of(built)
+    }
     is_once = once_functions.contains(key)
     keys.enter(built, local_values)
     listed = List<String>()
@@ -445,7 +459,10 @@ func walk_a_block(block: HighIntermediaryRepresentation.Statements.Block?) {
     while index < block.statements.count() {
         var statement = block.statements[index]
         var covered_before = covered_creations.count()
-        note_a_covered_creation(block, index)
+        var created = own_entries.covered_creation(block, index)
+        if not created.is_empty() {
+            covered_creations.append(created)
+        }
         walk_a_statement(statement)
         covered_creations.truncate(covered_before)
         var next = index + 1
@@ -717,35 +734,16 @@ func add_a_condition(part: SpiteCompiler.Value) {
     if part.negated.class == HighIntermediaryRepresentation.Values.Call and part.negated.function.name == "contains" {
         var argument = part.negated.arguments[0]
         crash argument
-        var pair = pair_text(part.negated.receiver, argument)
+        var pair = own_entries.pair_text(part.negated.receiver, argument)
         absent.append(pair)
     }
     if part.negated.class == HighIntermediaryRepresentation.Values.PresenceTest {
         crash part.negated.tested
-        var place = entry_text(part.negated.tested)
+        var place = own_entries.entry_text(part.negated.tested)
         if not place.is_empty() {
             absent_entries.append(place)
         }
     }
-}
-
-func entry_text(tested: SpiteCompiler.Value): String {
-    if tested.class == HighIntermediaryRepresentation.Values.LocalRead {
-        var held = local_values[tested.name]
-        fallback held
-        return entry_text(held)
-    }
-    fallback tested.class == HighIntermediaryRepresentation.Values.Call
-    fallback tested.function.name == "get_at" and tested.function.owner.starts_with("Dictionary_of_")
-    var key = tested.arguments[0]
-    crash key
-    return pair_text(tested.receiver, key)
-}
-
-func pair_text(receiver: SpiteCompiler.Value?, value: SpiteCompiler.Value): String {
-    var receiver_text = printer.value_text(receiver)
-    var value_text = printer.value_text(value)
-    return "{receiver_text} | {value_text}"
 }
 
 func conjuncts_of(condition: SpiteCompiler.Value?): List<SpiteCompiler.Value> {
@@ -816,23 +814,12 @@ func appends_in(
     var index = from
     while index < statements.count() {
         var statement = statements[index]
-        if appends(statement, receiver_text, value_text) {
+        if own_entries.appends(statement, receiver_text, value_text) {
             return true
         }
         index = index + 1
     }
     return false
-}
-
-func appends(statement: SpiteCompiler.Statement, receiver_text: String, value_text: String): Boolean {
-    fallback statement.class == HighIntermediaryRepresentation.Statements.Evaluate
-    fallback statement.value
-    fallback statement.value.class == HighIntermediaryRepresentation.Values.Call
-    fallback statement.value.function.name == "append" and statement.value.arguments.count() == 1
-    var argument = statement.value.arguments[0]
-    var appended_to = printer.value_text(statement.value.receiver)
-    var appended = printer.value_text(argument)
-    return appended_to == receiver_text and appended == value_text
 }
 
 func note_a_sequential_guard(
@@ -852,7 +839,7 @@ func note_a_sequential_guard(
     crash argument
     guard_calls = List<String>()
     note_a_guard(statement.condition.negated, block.statements, next)
-    var pair = pair_text(tested.receiver, argument)
+    var pair = own_entries.pair_text(tested.receiver, argument)
     absent.append(pair)
     return true
 }
@@ -869,7 +856,7 @@ func opens_a_once_region(block: HighIntermediaryRepresentation.Statements.Block,
     var index = from
     while index < block.statements.count() {
         var statement = block.statements[index]
-        if sets_the_own_flag(statement) {
+        if own_entries.sets_the_own_flag(statement) {
             sets_the_flag = true
         }
         if adds_an_own_entry(statement) {
@@ -880,126 +867,6 @@ func opens_a_once_region(block: HighIntermediaryRepresentation.Statements.Block,
     return sets_the_flag and adds_its_own
 }
 
-# ../../PROOFS.md#a-pass-changes-what-others-read-only-through-its-own-entries
-func note_a_covered_creation(block: HighIntermediaryRepresentation.Statements.Block, place: Integer) {
-    var statement = block.statements[place]
-    crash statement
-    fallback statement.class == HighIntermediaryRepresentation.Statements.If
-    fallback statement.condition
-    fallback statement.condition.class == HighIntermediaryRepresentation.Values.Negation
-    fallback statement.condition.negated
-    fallback statement.condition.negated.class == HighIntermediaryRepresentation.Values.PresenceTest
-    fallback statement.condition.negated.tested
-    var entry = entry_text(statement.condition.negated.tested)
-    fallback not entry.is_empty()
-    var next = place + 1
-    fallback a_once_region_follows(block, next, entry)
-    covered_creations.append(entry)
-}
-
-func a_once_region_follows(
-    block: HighIntermediaryRepresentation.Statements.Block,
-    from: Integer,
-    entry: String,
-): Boolean {
-    var entry_names = List<String>()
-    var index = from
-    while index < block.statements.count() {
-        var statement = block.statements[index]
-        note_an_entry_name(statement, entry, entry_names)
-        if statement.class == HighIntermediaryRepresentation.Statements.Assign {
-            entry_names.remove(statement.name)
-        }
-        if opens_the_entry_region(statement, entry_names) {
-            return true
-        }
-        fallback not has_a_return(statement)
-        index = index + 1
-    }
-    return false
-}
-
-func note_an_entry_name(statement: SpiteCompiler.Statement, entry: String, entry_names: List<String>) {
-    fallback statement.class == HighIntermediaryRepresentation.Statements.Declare
-    fallback statement.value
-    fallback entry_text(statement.value) == entry
-    entry_names.append(statement.name)
-}
-
-func opens_the_entry_region(statement: SpiteCompiler.Statement, entry_names: List<String>): Boolean {
-    fallback statement.class == HighIntermediaryRepresentation.Statements.If
-    fallback statement.condition
-    fallback statement.condition.class == HighIntermediaryRepresentation.Values.Negation
-    fallback statement.condition.negated
-    fallback statement.condition.negated.class == HighIntermediaryRepresentation.Values.Call
-    fallback statement.condition.negated.function.name == "contains" and statement.condition.negated.arguments.count() == 1
-    fallback statement.condition.negated.receiver
-    fallback statement.condition.negated.receiver.class == HighIntermediaryRepresentation.Values.LocalRead
-    fallback entry_names.contains(statement.condition.negated.receiver.name)
-    var argument = statement.condition.negated.arguments[0]
-    var receiver_text = printer.value_text(statement.condition.negated.receiver)
-    var value_text = printer.value_text(argument)
-    return runs_the_region(statement.then_branch, receiver_text, value_text)
-}
-
-func runs_the_region(
-    block: HighIntermediaryRepresentation.Statements.Block,
-    receiver_text: String,
-    value_text: String,
-): Boolean {
-    var is_appended = false
-    var is_flagged = false
-    var index = 0
-    while index < block.statements.count() {
-        var statement = block.statements[index]
-        if appends(statement, receiver_text, value_text) {
-            is_appended = true
-        }
-        if sets_the_own_flag(statement) {
-            is_flagged = true
-        }
-        if is_appended and is_flagged {
-            return true
-        }
-        fallback not has_a_return(statement)
-        index = index + 1
-    }
-    return false
-}
-
-func has_a_return(statement: SpiteCompiler.Statement): Boolean {
-    if statement.class == HighIntermediaryRepresentation.Statements.Return {
-        return true
-    }
-    var inner = List<SpiteCompiler.Statement>()
-    walk.add_inner_statements(inner, statement)
-    return inner.any(is_a_return)
-}
-
-func is_a_return(statement: SpiteCompiler.Statement): Boolean {
-    return statement.class == HighIntermediaryRepresentation.Statements.Return
-}
-
-func is_a_new_empty_list(value: SpiteCompiler.Value): Boolean {
-    var made = value
-    if value.class == HighIntermediaryRepresentation.Values.LocalRead {
-        var held = local_values[value.name]
-        fallback held
-        made = held
-    }
-    fallback made.class == HighIntermediaryRepresentation.Values.MakeObject
-    fallback made.arguments.is_empty() and not made.constructor
-    return made.value_type.name.starts_with("List_of_")
-}
-
-func sets_the_own_flag(statement: SpiteCompiler.Statement): Boolean {
-    fallback statement.class == HighIntermediaryRepresentation.Statements.Assign.Attribute
-    fallback is_this(statement.object) and statement.attribute.name == shape.flag
-    fallback statement.value
-    fallback statement.value.class == HighIntermediaryRepresentation.Values.WholeNumber
-    return statement.value.number == 1
-}
-
 func adds_an_own_entry(statement: SpiteCompiler.Statement): Boolean {
     fallback statement.class == HighIntermediaryRepresentation.Statements.Evaluate
     fallback statement.value
@@ -1008,7 +875,7 @@ func adds_an_own_entry(statement: SpiteCompiler.Statement): Boolean {
     var root = state_of(statement.value.receiver)
     fallback not root.is_empty()
     var argument = statement.value.arguments[0]
-    var pair = pair_text(statement.value.receiver, argument)
+    var pair = own_entries.pair_text(statement.value.receiver, argument)
     fallback absent.contains(pair)
     var key = read_key(statement.value)
     return is_the_item(key)
@@ -1233,6 +1100,9 @@ func read_an_each(call: HighIntermediaryRepresentation.Values.Call) {
 func closure(base: List<String>): List<String> {
     var found = base.copy()
     closures = closures + 1
+    if closures == _closures_at_most {
+        stopped_in_round = round
+    }
     if closures > _closures_at_most {
         return found
     }
@@ -1591,7 +1461,7 @@ func read_key_of_entry(
 func read_an_append(call: HighIntermediaryRepresentation.Values.Call, root: String) {
     var argument = call.arguments[0]
     crash argument
-    var pair = pair_text(call.receiver, argument)
+    var pair = own_entries.pair_text(call.receiver, argument)
     if root == drained {
         var listed = pair_text_of_the_list(argument)
         if not absent.contains(listed) {
@@ -1619,14 +1489,16 @@ func read_a_set(call: HighIntermediaryRepresentation.Values.Call, root: String) 
     crash key
     var stored = call.arguments[1]
     crash stored
-    var place = pair_text(call.receiver, key)
+    var place = own_entries.pair_text(call.receiver, key)
     var is_made_here = absent_entries.contains(place) and is_made(stored)
     if not is_made_here and not is_once {
         refuse_four("`{current_key}` sets an entry of `{root}` it did not find missing")
         return
     }
     var is_own = is_the_item(key)
-    var is_covered = is_made_here and covered_creations.contains(place) and is_a_new_empty_list(stored)
+    var is_followed = covered_creations.contains(place) and own_entries.is_a_new_empty_list(stored)
+    var is_first = first_pass_entries.contains(place)
+    var is_covered = is_made_here and (is_followed or is_first)
     fallback not (is_own and is_covered)
     note_a_change(root, is_own)
 }
@@ -1650,7 +1522,7 @@ func note_a_change(root: String, is_own: Boolean) {
 func read_an_attribute_write(statement: HighIntermediaryRepresentation.Statements.Assign.Attribute) {
     fallback is_this(statement.object)
     var name = statement.attribute.name
-    if name == shape.flag and not (sets_the_own_flag(statement) and is_once) {
+    if name == shape.flag and not (own_entries.sets_the_own_flag(statement) and is_once) {
         refuse_four("`{current_key}` sets `{shape.flag}` outside a block that adds the pass's own entry")
     }
     if state.contains(name) {

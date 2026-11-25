@@ -2310,7 +2310,8 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
     dropped when it is assigned and at the start of a loop that assigns it.
   - The search is bounded: at most 400 facts follow from what a point lists, and at most 5,000 such closures are
     worked out for one loop. Past that nothing more follows, and the loop is refused under (1), so a proof that
-    would take too long only keeps the loop as written.
+    would take too long only keeps the loop as written. A proof whose summaries still change after 64 rounds is
+    refused under (1) too; the report names which bound stopped it, before any refusal found on the way.
 - **Falls back**: the loop runs every pass. **Lives in**: `proofs/fixpoint_loops/listed_keys.spite`,
   `state_uses.spite`. **Checked by**: tests/fixpoint_loops_reported.
 
@@ -2338,9 +2339,13 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
   list stored into the pass's own entry found missing belongs to the block after it, in the same block of statements
   with no `return` between, that binds that entry and tests `if not entry.contains(value)` before appending `value`
   and setting the flag: on the way that made the entry, the entry is empty, so the test is true and the flag is set
-  (`if not marks[current_key] { marks[current_key] = List<String>() }` before `note`'s append). The flag is
+  (`if not marks[current_key] { marks[current_key] = List<String>() }` before `note`'s append). A new object
+  stored into the pass's own entry found missing by an `if` of the pass function itself, with no `return` before
+  it, is made on the item's first pass, which the drain runs (2): in the loop the entry is always there, and the
+  loop's first round runs every pass after the drain. The flag is
   set only there and never read by a pass, and no pass hands the loop's state to anything else.
-- **Falls back**: the loop runs every pass. **Lives in**: `proofs/fixpoint_loops/state_uses.spite`.
+- **Falls back**: the loop runs every pass. **Lives in**: `proofs/fixpoint_loops/state_uses.spite`,
+  `own_entries.spite`.
   **Checked by**: tests/fixpoint_loops_reported.
 
 ### A one-entry memo answers by its key alone
