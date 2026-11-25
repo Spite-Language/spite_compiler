@@ -5403,8 +5403,9 @@ frames; when several would crash, the one reported may be another than the first
 
 ## A fixed-point loop revisits only the passes whose inputs changed
 
-Not built yet (spite_compiler#421): the compiler proves when a loop could run this way and reports it, and every
-loop still runs every pass each round. A loop that repeats one pass over a list until no pass changes anything
+Built in production builds (spite_compiler#421); a build that can be inspected (`--development`, `--hot-reload`,
+`--repl`) or traces fallbacks runs the loop as written, so a debugging build shows every pass. A loop that repeats one
+pass over a list until no pass changes anything
 
 ```spite
 changed = true
@@ -5414,16 +5415,33 @@ while changed {
 }
 ```
 
-would run, after the first round, only the passes that are new or whose own entries, or the entries of a callee
-they listed, changed since they last ran (D2270: the compiler builds who lists whom once before the loop). The
-program writes the loop; the compiler proves from the code, on every compilation, that a skipped pass would read
-the same values and write nothing new ([the five obligations](PROOFS.md#a-pass-whose-inputs-did-not-change-is-skipped-in-a-fixed-point-loop)).
+runs, after the first round, only the passes whose own entries, or the entries of a callee they listed, changed
+since they last ran (D2270). The program writes the loop; the compiler proves from the code, on every compilation,
+that a skipped pass would read the same values and write nothing new ([the five obligations](PROOFS.md#a-pass-whose-inputs-did-not-change-is-skipped-in-a-fixed-point-loop)).
 
-**What a program can observe:** today nothing. `--optimization-report` lists each such loop under "Fixed-point
-loops that run every pass", with the first refusal of each obligation that fails
-(`` a fixed-point loop over `studied` runs every pass each round: (5) `CalleeFacts.read_item` may take a
-`fallback`, which the fallback ring records ``), or says that every obligation holds and the worklist itself is not
-built yet. Not for the standard library.
+**What the compiler writes** (`high_optimization_passes/fixpoint_worklists`, right after the proof): in place of
+the loop, a list of stale items and a round that walks the list in order. The first round runs every pass. A pass
+runs when its item is stale; before it runs, its item leaves the stale list and the flag is cleared; when the pass
+sets the flag, its own item and every item whose entry of a relation the proof used (an attribute
+`Dictionary<item, List<item>>` the passes list callees in) holds it become stale. An item later in the list runs in
+the same round, an earlier one in the next, as it would have in the loop as written; the rounds end when nothing is
+stale, and the flag ends cleared. Who lists whom is read from the relations when a pass changes, so a callee listed
+during the loop is followed too.
+
+**Why the output is unchanged.** Every pass that runs, runs in list order, after the same passes the written loop
+ran before it, with the same values; a skipped pass is one whose item and listed callees set no flag since it last
+ran, so by obligations (1) and (4) nothing it reads changed and by (3) nothing it leaves behind is read, and it would
+have written only what is already there. The written loop ends after a round where no pass set the flag; the
+worklist ends when no pass is stale, which is that round with its no-op passes left out.
+
+**What a program can observe:** nothing but time, and one line of the fallback ring: a pass that may take a
+`fallback` (5) writes the ring when it runs, so after a round that skipped a pass the worklist adds
+`spite.skipped<TAB><file>:<line><TAB><function>`, which a crash report prints in place of the repeated fallbacks
+of the passes it skipped. `--optimization-report` lists under "Fixed-point loops that run every pass" each loop the
+proof refuses, with the first refusal of each obligation that fails
+(`` a fixed-point loop over `studied` runs every pass each round: (1) `CalleeFacts.read_callee` reads entries of
+other items told apart from its own by their separator alone, and no proof shows a key never holds it ``), and in
+a build that can be inspected each loop it would run as a worklist. Not for the standard library.
 
 ## A band that finishes early takes the next chunk
 

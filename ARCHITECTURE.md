@@ -159,6 +159,8 @@ their narrowed types, the block and the statement's place in it); `PROOFS.md` li
 Before them, the proof `fixpoint_loops` (registered through `HighOptimizationPasses.Proving`) studies each
 fixed-point loop and records, for the optimisation report, which obligation keeps its passes from being skipped
 ([PROOFS.md](PROOFS.md#a-pass-whose-inputs-did-not-change-is-skipped-in-a-fixed-point-loop)); it changes nothing.
+Then `fixpoint_worklists` replaces each loop the proof accepted in a production build with a worklist
+([OPTIMIZATIONS.md](OPTIMIZATIONS.md#a-fixed-point-loop-revisits-only-the-passes-whose-inputs-changed)).
 
 First, `unsubscribed_observers`: each `Observer` class whose `subscribe` was not built is never told, so its
    `notify` and `unsubscribe` calls are left out, with the locals only they read, its attributes nothing else touches

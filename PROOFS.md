@@ -2245,8 +2245,9 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
 
 ### A pass whose inputs did not change is skipped in a fixed-point loop
 
-- **Status**: partly built (spite_compiler#421): the five obligations below are proved, and the optimisation report
-  names the first that fails for each loop; the worklist itself is not built, so every loop still runs every pass.
+- **Status**: built (spite_compiler#421): the five obligations below are proved, the optimisation report names the
+  first that fails for each loop, and a production build runs each loop that meets them as a
+  [worklist](OPTIMIZATIONS.md#a-fixed-point-loop-revisits-only-the-passes-whose-inputs-changed).
 - **Rule**: in `changed = true; while changed { changed = false; list.each(f) }` (`f` a function of the loop's class,
   taken on `this`), the pass `f(item)` is skipped when nothing it reads has changed since its last run, and every
   other pass runs in list order, so writes and their order stay as written: a skipped pass would read the same
@@ -2262,8 +2263,9 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
   3. [what a pass writes for itself is scratch or put back](#state-every-pass-writes-before-reading-is-dead-after-a-fixed-point-loop);
   4. [a pass changes what others read only through its own entries](#a-pass-changes-what-others-read-only-through-its-own-entries);
   5. no pass may take a `fallback`: a skipped pass would have written the fallback ring, which a later crash
-     prints (D1747).
-- **Missing**: the worklist; and for `Facts.study` the report names (1) `roots_of_a_known_call`, which reads
+     prints (D1747). A loop that fails only this one still runs as a worklist, which writes one ring line
+     (`spite.skipped`) after each round that skipped a pass, so the crash report says passes were left out.
+- **Missing**: for `Facts.study` the report names (1) `roots_of_a_known_call`, which reads
   `returned` under the key of a call `look` met earlier (that every call the walk of `roots` meets was met by `look`
   is a fact about the two walks, not about one statement), (4) `read_function` handing on `bodies`, which the
   [write facts](#whether-a-function-writes-a-parameter) say the passes write (so a function's body counts as loop
