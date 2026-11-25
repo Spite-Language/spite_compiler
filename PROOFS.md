@@ -2298,7 +2298,8 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
   - **What a function cannot show its callers show.** A read under a key a function names only through its
     parameters (`lists_a_return(key, slot)` reading `returned[key]`) is a requirement on the function, checked at
     every call inside the passes with the arguments put in (a call from outside the passes runs outside the loop);
-    a parameter passed `null` meets any requirement about it.
+    a parameter passed `null` meets any requirement about it. Inside the function its own requirements hold, but a need that holds only
+    through them is required again, so the requirements of one round are those of the next.
   - **Two walks of one tree.** A call `walk(value)` of a pass function leaves the fact that `walk` ran on `value`.
     For a walker that tests its parameter's class (a `switch`), the facts it leaves on every way out where the
     parameter is of class `C` are its summary for `C` (an arm's facts survive the join of the chain as facts that
