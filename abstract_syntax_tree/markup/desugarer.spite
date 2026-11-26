@@ -7,6 +7,8 @@ var is_live = false
 var in_an_assembly = false
 var live_region = -1
 var live_owner = ""
+var passed_in_a_list = List<String>()
+var passed_as_a_literal = List<String>()
 var file: AbstractSyntaxTree.Shapes.SourceFile
 var kept: KeptRender
 var live: LivePieces
@@ -166,7 +168,7 @@ func lowers_a_live_block(statement: SpiteCompiler.WrittenStatement): Boolean {
     fallback live.holds_tags(statement)
     fallback live.starts_a_block(statement)
     var index = live.current_region
-    var outer = start_a_region(index)
+    var outer = start_a_region(index, statement.line)
     lower_a_statement(statement)
     finish_a_region(index, outer, statement.line)
     return true
@@ -177,7 +179,14 @@ func assembling_live(): Boolean {
 }
 
 # ../../../spite_documentation/markup.md#a-live-block-among-the-children
-func start_a_region(index: Integer): List<SpiteCompiler.WrittenStatement> {
+func start_a_region(index: Integer, line: Integer): List<SpiteCompiler.WrittenStatement> {
+    if owner_name != "this" and live.keep_the_passed(owner_name) {
+        var kept_list = parsed_value("{owner_name}_passed", line)
+        var keeper = named("_live_passed_{owner_name}", line)
+        var keeps_the_list = AbstractSyntaxTree.Shapes.Statements.AssignmentStatement(keeper, kept_list)
+        keeps_the_list.line = line
+        place(keeps_the_list)
+    }
     var outer = held
     held = List<SpiteCompiler.WrittenStatement>()
     live_region = index
@@ -202,11 +211,17 @@ func finish_a_region(index: Integer, outer: List<SpiteCompiler.WrittenStatement>
     }
     var earlier = live.earlier_counts(index, live_owner)
     var fixed = named("_live_fixed_{index}", line)
-    var counted = parsed_value("{live_owner}.children.count(){earlier}", line)
+    var listed = "{live_owner}.children"
+    var started = "_live_{index}()"
+    if live_owner != "this" {
+        listed = "_live_passed_{live_owner}"
+        started = "_live_in_{index}({live_owner})"
+    }
+    var counted = parsed_value("{listed}.count(){earlier}", line)
     var fixing = AbstractSyntaxTree.Shapes.Statements.AssignmentStatement(fixed, counted)
     fixing.line = line
     place(fixing)
-    var call = parsed_value("_live_{index}()", line)
+    var call = parsed_value(started, line)
     var calling = AbstractSyntaxTree.Shapes.Statements.ExpressionStatement(call)
     calling.line = line
     place(calling)
@@ -220,7 +235,7 @@ func lowers_a_live_child(name: String, child: AbstractSyntaxTree.Shapes.Markup.C
     var index = live.current_region
     var outer_owner = owner_name
     owner_name = name
-    var outer = start_a_region(index)
+    var outer = start_a_region(index, child.line)
     var entry = entry_of(child)
     attach_a_child(owner_name, child, entry)
     finish_a_region(index, outer, child.line)
@@ -261,11 +276,12 @@ func attach(name: String, owner_name: String, line: Integer) {
         insert(name, owner_name, line)
         return
     }
-    if live_region >= 0 {
-        live.note_a_parent_site(owner_name)
-    }
     var linked = parsed_value(owner_name, line)
     assign(name, "parent", linked, line)
+    if owner_name != "this" {
+        pass_a_child(name, owner_name, line)
+        return
+    }
     var owner = parsed_value(owner_name, line)
     var children = AbstractSyntaxTree.Shapes.Expressions.MemberExpression(owner, "children")
     children.line = line
@@ -282,12 +298,87 @@ func attach(name: String, owner_name: String, line: Integer) {
     place(appended)
 }
 
+# ../../../spite_documentation/markup.md#the-children-a-tag-is-passed
+func pass_a_child(name: String, owner_name: String, line: Integer) {
+    crash passed_in_a_list.contains(owner_name) or passed_as_a_literal.contains(owner_name)
+    fallback passed_in_a_list.contains(owner_name)
+    var appended = parsed_value("{owner_name}_passed.append({name})", line)
+    var appending = AbstractSyntaxTree.Shapes.Statements.ExpressionStatement(appended)
+    appending.line = line
+    place(appending)
+}
+
+# ../../../spite_documentation/markup.md#the-children-a-tag-is-passed
+func passes_children(element: AbstractSyntaxTree.Shapes.Markup.Element): Boolean {
+    return element.children.any(is_passed)
+}
+
+func is_passed(child: AbstractSyntaxTree.Shapes.Markup.Child): Boolean {
+    return child.kind != 'text'
+}
+
+func needs_a_list(child: AbstractSyntaxTree.Shapes.Markup.Child): Boolean {
+    return child.kind == 'statement' or child.kind == 'expression'
+}
+
+# ../../../spite_documentation/markup.md#the-children-a-tag-is-passed
+func start_passing(element: AbstractSyntaxTree.Shapes.Markup.Element, name: String) {
+    fallback passes_children(element)
+    if not element.children.any(needs_a_list) {
+        passed_as_a_literal.append(name)
+        return
+    }
+    passed_in_a_list.append(name)
+    var list_name = "{name}_passed"
+    types.taken.append(list_name)
+    var lines = List<String>()
+    lines.append("var {list_name} = {name}.children.copy()")
+    lines.append("{list_name}.clear()")
+    var statements = parsed_statements(lines, element.line)
+    statements.each(place)
+}
+
+# ../../../spite_documentation/markup.md#the-children-a-tag-is-passed
+func finish_passing(
+    element: AbstractSyntaxTree.Shapes.Markup.Element,
+    name: String,
+    entries: List<SpiteCompiler.Expression>,
+) {
+    fallback passed_in_a_list.contains(name) or passed_as_a_literal.contains(name)
+    if passed_as_a_literal.contains(name) {
+        var literal = AbstractSyntaxTree.Shapes.Expressions.ListLiteral(entries)
+        literal.line = element.line
+        hand_the_children(name, literal, element.line)
+        return
+    }
+    var handed = "{name}_passed"
+    if live.kept_passed.contains(name) {
+        handed = "{name}_passed.copy()"
+    }
+    var value = parsed_value(handed, element.line)
+    hand_the_children(name, value, element.line)
+}
+
+# ../../../spite_documentation/markup.md#the-children-a-tag-is-passed
+func hand_the_children(name: String, value: SpiteCompiler.Expression, line: Integer) {
+    var owner = named(name, line)
+    var target = AbstractSyntaxTree.Shapes.Expressions.MemberExpression(owner, "children")
+    target.line = line
+    var written = AbstractSyntaxTree.Shapes.Statements.AssignmentStatement(target, value)
+    written.line = line
+    place(written)
+}
+
 # ../../../spite_documentation/markup.md#a-live-block-among-the-children
 func insert(name: String, owner_name: String, line: Integer) {
     var at = "live_at_{live_region}"
     var lines = List<String>()
+    var listed = "{owner_name}.children"
+    if live_owner != "this" {
+        listed = "_live_passed_{live_owner}"
+    }
     lines.append("{name}.parent = {owner_name}")
-    lines.append("{owner_name}.children.insert({at}, {name})")
+    lines.append("{listed}.insert({at}, {name})")
     lines.append("{at} = {at} + 1")
     var statements = parsed_statements(lines, line)
     statements.each(place)
@@ -495,6 +586,9 @@ func fill(element: AbstractSyntaxTree.Shapes.Markup.Element, name: String) {
         index = index + 1
     }
     var entries = List<SpiteCompiler.Expression>()
+    if assembling {
+        start_passing(element, name)
+    }
     var filling = Children(element.children)
     var runs = filling.runs()
     index = 0
@@ -503,7 +597,11 @@ func fill(element: AbstractSyntaxTree.Shapes.Markup.Element, name: String) {
         add_a_run(name, child_run, entries)
         index = index + 1
     }
-    fallback not entries.is_empty() and not assembling
+    if assembling {
+        finish_passing(element, name, entries)
+        return
+    }
+    fallback not entries.is_empty()
     var children = AbstractSyntaxTree.Shapes.Expressions.ListLiteral(entries)
     children.line = element.line
     assign(name, "children", children, element.line)
