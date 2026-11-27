@@ -1519,8 +1519,9 @@ the cases in the report (`objects_that_never_leave_their_function_live_in_the_fr
 The chunks small blocks are carved from are 64 KiB each, taken with `VirtualAlloc` so each starts at a multiple of
 64 KiB, and the first 16 bytes of a chunk are its own: where its carving has reached, and a count a sweep uses. A
 block's chunk is its address with the low 16 bits cleared. A thread sweeps its own lists when it asks for a block of
-1 MiB or more (a new large block, or a large block grown to that size) and has carved at least 16 MiB of new chunks
-since its last sweep, and at least a quarter of all the chunks it holds: it adds up the free bytes of each chunk
+1 MiB or more (a new large block, or a large block grown to that size) when the new chunks it carved and the large
+blocks of that size it asked for since its last sweep come to at least 16 MiB, and to at least an eighth of all the
+chunks it holds: it adds up the free bytes of each chunk
 over every list, takes out of its lists the blocks of every chunk all of whose carved bytes are free (but the chunk
 it is carving from), and gives those chunks back with `VirtualFree`. Only the owner touches its lists, so the sweep
 takes no lock; a block another thread let go and the owner has not taken back yet keeps its chunk.
@@ -1532,7 +1533,7 @@ from the low passes on.
 
 **When it does not apply:** a chunk with a block still live, or one another thread let go of and the owner has
 not taken back, stays; a thread that never asks for a large block never sweeps; a sweep walks the thread's free
-lists once to count and once to keep, so it waits until a quarter of the thread's chunks are new since the last.
+lists once to count and once to keep, so it waits until the thread has asked for an eighth of what it holds again.
 
 **What a user can observe:** only the memory (private bytes go down after such a phase) and the time of a sweep,
 which is one walk of the free lists.
