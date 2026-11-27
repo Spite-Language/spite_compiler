@@ -1466,13 +1466,7 @@ threads the number of the thread that owns it.
 - **Threads**: in a program with threads every thread keeps its own lists in a block of its own, found through a
   thread slot read straight from the thread's own block (`gs:[0x1480]`), so no allocation takes a lock. A block
   freed on another thread than its owner's is pushed with one compare-exchange onto the owner's returned list,
-  which the owner takes back whole, with one exchange, when its own list for a class runs dry. A thread whose list
-  for a class and whose returned list are both empty takes the other threads' returned lists, each whole with one
-  exchange, before it carves a new chunk: it marks each block its own and sorts it onto its lists, and carves only
-  when none of them held a block of the class it needs. So blocks one thread made and others let go (a function the
-  main thread lowered and a band's pass replaced) are made again by whichever thread needs them, instead of waiting
-  on an owner that no longer allocates while the others take new chunks. Measured on the compiler's own `--build`
-  (spite_compiler#684): about 3 GB of freed blocks sat on returned lists through the low passes. When a thread a
+  which the owner takes back whole, with one exchange, when its own list for a class runs dry. When a thread a
   `Parallel` started finishes, its lists are kept for the next thread that starts, so starting threads again and
   again does not grow the memory.
 - **Nothing is silent**: memory is cleared as `HeapAlloc` cleared it (a grown block's new bytes are 0), freeing
