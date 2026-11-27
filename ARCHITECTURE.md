@@ -58,7 +58,7 @@ lets go of the high program too, keeping only its crash sites (`HighProgram.with
 outputs let go of the symbols and the model (`Outputs.let_go_of_the_sources`). The high side is read again only by
 a reload (`--hot-reload` or a session's reload, which keep the whole program for the next one, D569), and by
 `--high-ir`, `--optimization-report` and `--final-classes`, which keep it as before. Measured on the compiler's own
-`--build` (spite_compiler#684): the high side is about 2.5 GB that the low passes and the generator never read.
+`--build` (spite_compiler#684): the live heap when the low passes start goes from about 3.6 GB to 2.9 GB.
 
 ## A stage's passes
 
