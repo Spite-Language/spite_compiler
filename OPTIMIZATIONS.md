@@ -2559,9 +2559,12 @@ list that never holds an item costs only the list.
 attribute](#a-lists-objects-sit-in-one-array-per-attribute) (those grow through their own room code), in every
 build except one for hot reload. The making is lowered without the list's defaults (its numbers start at 0) and
 stores the shared `Buffer`'s address, a `Buffer` written into the data with a count no release brings to zero
-(`low_intermediary_representation/lowering/values.spite`). `_reserve` asks `_reads_the_shared_room()`, an
-intrinsic comparing `_buffer` with that address, before it grows (`high_intermediary_representation/building/room_forms.spite`),
-so nothing ever writes into the shared `Buffer`: every write of an item comes after `_reserve`.
+(`low_intermediary_representation/lowering/values.spite`). Before it grows, `_reserve` calls
+`_resize_the_shared_room()` (`high_intermediary_representation/building/room_forms.spite`), an intrinsic the lowering
+writes as a comparison of `_buffer` with that address and, only when they are the same, a new `Buffer` stored in its
+place with nothing let go (`lowering/intrinsics.spite`); a local list's own buffer is never released or replaced
+there, so it still lives in the frame. Nothing ever writes into the shared `Buffer`: every write of an item comes
+after `_reserve`.
 
 **When it does not apply:** a list made straight into a local (`var kept = List<Long>()`) keeps the `Buffer` its
 defaults make, so that [a buffer that never leaves its function lives in the frame](#a-buffer-that-never-leaves-its-function-lives-in-the-frame)
