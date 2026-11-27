@@ -2543,6 +2543,28 @@ func squares(count: Integer): List<Integer> {
 a written `0` makes no room. **What a program can observe:** nothing but the time and the room, which is at most
 twice the bytes held.
 
+## An empty list holds no room of its own
+
+A list's items live in a `Buffer` the list holds (`var _buffer = Buffer(0)`), and a `Buffer` is 88 bytes: its header,
+its counts and 48 bytes of room for short contents. Most lists a program makes are never given an item (an empty
+list of parameters, of joins, of notes kept in case): in the compiler's own `--check` 6.9 of its 7.7 million live
+lists were empty at the peak, and their buffers were 0.66 of its 2.3 GB of objects. Every new list now starts with
+one shared empty `Buffer` in the program's data instead of a block of its own, and the first time the list grows
+(`List._reserve`, which [the compiler writes](#a-buffer-grows-where-its-count-does)) it makes its own `Buffer(0)` and
+grows that, so a list that never holds an item costs only the list.
+
+**When it applies:** to every `List` whose items are not [held in one array per
+attribute](#a-lists-objects-sit-in-one-array-per-attribute) (those grow through their own room code), in every
+build except one for hot reload. The shared `Buffer` is written into the data with a count no release brings to
+zero, and the lowering gives it to the list's `_buffer` where the defaults would have made `Buffer(0)`
+(`low_intermediary_representation/lowering/statements.spite`); a list's `_capacity` is 0 exactly while it holds
+it, which is what `_reserve` tests before it grows (`high_intermediary_representation/building/room_forms.spite`).
+Nothing writes into the shared `Buffer`: only `_reserve` makes a list's room, and every write of an item comes after
+it.
+
+**What a program can observe:** fewer allocations under `--debug-memory` (one less for every list that never holds an item: a list
+that grows makes its own `Buffer` at its first item instead of when it is made), and the memory.
+
 ## A list's objects sit inside its storage
 
 A `List` of a class of the program whose objects are only ever put into it fresh and read back from it holds the
