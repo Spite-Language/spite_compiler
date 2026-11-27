@@ -49,6 +49,17 @@ The outputs stage runs the generator after writing the texts, so a refusal while
 representations to read. With `--check` the low stages and the generator do not run, and the outputs stage writes
 only what the high representation gives. No stage reaches back into an earlier one.
 
+### What a stage built is let go once nothing reads it
+
+`spite_compiler.spite` runs the stages up to the high passes in `optimized` and the lowering in `lowered_from`, so
+what only they read (the symbol table's trees, the resolver, the builder and its recorded sites, the proofs, the
+lowering's state) is let go when each returns. After the lowering, a build that reads none of the high side again
+lets go of the high program too, keeping only its crash sites (`HighProgram.with_only_its_crash_sites`), and the
+outputs let go of the symbols and the model (`Outputs.let_go_of_the_sources`). The high side is read again only by
+a reload (`--hot-reload` or a session's reload, which keep the whole program for the next one, D569), and by
+`--high-ir`, `--optimization-report` and `--final-classes`, which keep it as before. Measured on the compiler's own
+`--build` (spite_compiler#684): the high side is about 2.5 GB that the low passes and the generator never read.
+
 ## A stage's passes
 
 A stage with passes (proofs, high_optimization_passes, low_optimization_passes) has a `type` for them, with the one
