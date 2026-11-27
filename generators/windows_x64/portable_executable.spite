@@ -53,6 +53,9 @@ var _x64_machine_type = 34404
 var _optional_header_size = 240
 var _code_section_characteristics: Long = 1610612768
 var _data_section_characteristics: Long = 3221225536
+var _read_only_section_characteristics: Long = 1073741888
+var read_only_start = 0
+var read_only_labels = List<Boolean>()
 var _optional_header_magic_for_64_bits = 523
 var _dynamic_library_characteristics = 33024
 var _exception_directory = 3
@@ -110,14 +113,13 @@ func lay_out_the_data() {
         c_library_name_offset = offset
     }
     offset = aligned(offset + 13, 8)
+    note_the_read_only_labels()
     var index = 0
     while index < emitter.state.program.data.count() {
-        var bytes = emitter.state.program.data[index]
-        label_offsets.append(offset)
-        var bytes_count = bytes.count()
-        offset = aligned(offset + bytes_count, 8)
+        label_offsets.append(0)
         index = index + 1
     }
+    offset = laid_out_labels(offset, false)
     index = 0
     while index < emitter.state.foreign_names.count() {
         slot_offsets.append(offset)
@@ -131,10 +133,56 @@ func lay_out_the_data() {
         offset = offset + name.length() + 1
         index = index + 1
     }
+    if keeps_a_read_only_section() {
+        read_only_start = aligned(offset, section_alignment)
+        offset = laid_out_labels(read_only_start, true)
+    }
     unwind_offset = aligned(offset, 4)
     lay_out_the_unwind_tables()
     var unwind_count = unwind_bytes.count()
     fill_the_data(unwind_offset + unwind_count)
+}
+
+# ../../OPTIMIZATIONS.md#data-nothing-writes-costs-no-memory-until-read
+func keeps_a_read_only_section(): Boolean {
+    return not emitter.state.program.hot_reload
+}
+
+func note_the_read_only_labels() {
+    var program = emitter.state.program
+    var index = 0
+    while index < program.data.count() {
+        read_only_labels.append(false)
+        index = index + 1
+    }
+    fallback keeps_a_read_only_section()
+    index = 0
+    while index < program.constant_labels.count() {
+        var label = program.constant_labels[index]
+        read_only_labels[label] = true
+        index = index + 1
+    }
+    if program.place_table >= 0 {
+        read_only_labels[program.place_table] = true
+    }
+    if program.call_table >= 0 {
+        read_only_labels[program.call_table] = true
+    }
+}
+
+func laid_out_labels(start: Integer, read_only: Boolean): Integer {
+    var offset = start
+    var index = 0
+    while index < emitter.state.program.data.count() {
+        if read_only_labels[index] == read_only {
+            var bytes = emitter.state.program.data[index]
+            label_offsets[index] = offset
+            var bytes_count = bytes.count()
+            offset = aligned(offset + bytes_count, 8)
+        }
+        index = index + 1
+    }
+    return offset
 }
 
 # ../../ARCHITECTURE.md#the-unwind-tables
@@ -372,7 +420,11 @@ func write_the_headers() {
     dword(64)
     dword(_portable_executable_signature)
     word(_x64_machine_type)
-    word(2)
+    if read_only_start > 0 {
+        word(3)
+    } else {
+        word(2)
+    }
     dword(0)
     dword(0)
     dword(0)
@@ -382,7 +434,14 @@ func write_the_headers() {
     var code_count_3 = code.count()
     write_a_section(".text", code_count_3, text_address, _code_section_characteristics)
     var data_count_3 = data.count()
-    write_a_section(".data", data_count_3, data_address, _data_section_characteristics)
+    if read_only_start > 0 {
+        write_a_section(".data", read_only_start, data_address, _data_section_characteristics)
+        var read_only_count = data_count_3 - read_only_start
+        var read_only_address = data_address + read_only_start
+        write_a_section(".rdata", read_only_count, read_only_address, _read_only_section_characteristics)
+    } else {
+        write_a_section(".data", data_count_3, data_address, _data_section_characteristics)
+    }
     while file.count() < header_size {
         file.append(0)
     }
@@ -484,7 +543,8 @@ func raw_offset_of(address: Integer): Integer {
         return header_size
     }
     var code_count = code.count()
-    return header_size + aligned(code_count, file_alignment)
+    var data_start = header_size + aligned(code_count, file_alignment)
+    return data_start + address - data_address
 }
 
 func word(value: Integer) {

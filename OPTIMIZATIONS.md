@@ -2114,6 +2114,28 @@ registers written outside it are marks, not lists searched with `contains`. The 
 returns when it may return itself, leaves to a block outside the function or reaches one that returns, and the walk
 marks exactly the blocks that reach a returning one, the least answer the rounds settled on too.
 
+## Data nothing writes costs no memory until read
+
+The executable's data is two sections. What the running program writes (the import table, text literals and static
+objects, whose counts a list can take up and down, the foreign slots, every state a reload swaps) stays in the
+writable `.data`; what nothing ever writes goes to a read-only `.rdata`: the place table and the call table a crash
+report reads, the words of every crash and stop, the decimal constants, the cycle table and the unwind tables.
+Windows charges every page of a writable section to the program's committed memory when it loads, read or not,
+while a read-only page is the file's own page, shared by every process running the executable and read in only
+when touched. A program that never crashes never reads its crash words, so they cost it nothing.
+
+**When it applies:** every executable, unless it is built for hot reload, where a reload writes the place table's
+chain and the reloaded parts point into the data (`HOT_RELOAD.md`): it keeps one writable section, as before.
+
+**What a user can observe:** the executable has three sections instead of two, and the memory. The compiler's own
+image committed 265 MB of `.data` at load before; it is now (see `work/batch_mm2_extras/MEASURE.md` while it lands)
+the writable part alone. A write into a read-only label would stop the program with an access violation instead of
+changing a constant, so a mistake here is never silent.
+
+The layout is `generators/windows_x64/portable_executable.spite`; the labels nothing writes are the ones the lowering
+and the generator already mark constant (`LoweredProgram.constant_labels`, the labels the compile-time evaluation
+reads as read-only), with the two tables.
+
 ## A reported call's answer is let go after its check
 
 A call in a `crash` condition is run once, into a hidden local the check and the report both read
