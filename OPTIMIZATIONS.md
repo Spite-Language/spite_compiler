@@ -5266,8 +5266,8 @@ frames; when several would crash, the one reported may be another than the first
 `--hot-reload`, `--repl` or `--development` builds, and not in the standard library.
 
 **When it does not band**, `--optimization-report` lists the loop under "Loops run in order" with what refused it
-(`` a loop over the positions of a `List<Shape>` runs in order: it writes into a `Buffer` it does not own (in
-`Buffer._reserve`, reached from `Worker.tallied`) ``). Only loops of this shape that weigh enough for bands are listed.
+(`` a loop over the positions of a `List<Shape>` runs in order: it writes into a `List<Integer>` it does not own (in
+`List_of_Integer._reserve`, reached from `Worker.tallied`) ``). Only loops of this shape that weigh enough for bands are listed.
 
 ## A band that finishes early takes the next chunk
 
