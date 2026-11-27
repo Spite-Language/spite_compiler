@@ -1520,9 +1520,12 @@ The chunks small blocks are carved from are 64 KiB each, taken with `VirtualAllo
 64 KiB, and the first 96 bytes of a chunk are its own: where its carving has reached, the counts a sweep uses (for
 the chunk and for each of its sixteen 4 KiB pages) and the bytes it has cut away. A
 block's chunk is its address with the low 16 bits cleared. A thread sweeps its own lists when it asks for a block of
-1 MiB or more (a new large block, or a large block grown to that size) when the new chunks it carved and the large
-blocks of that size it asked for since its last sweep come to at least 16 MiB, and to at least an eighth of all the
-chunks it holds: it adds up the free bytes of each chunk
+1 MiB or more (a new large block, or a large block grown to that size), or lets go of any large block, when what it
+did since its last sweep comes to at least 16 MiB and to at least an eighth of all the chunks it holds: the new chunks
+it carved, the large blocks of 1 MiB or more it asked for, and 64 bytes for each small block it let go (a free counts
+one addition to its thread's own count, nothing else). So the end of a phase that let go of many small objects, which
+lets go of their lists' storage too, gives their chunks back then, not only when the thread next asks for a large
+block: it adds up the free bytes of each chunk
 and page over every list, takes out of its lists the blocks of every chunk all of whose carved bytes are free (but
 the chunk it is carving from) and gives those chunks back with `VirtualFree`. In a chunk that keeps live blocks, a
 page (but the first, which holds the chunk's own bytes) whose carved bytes all lie in free blocks is given back on its
@@ -1531,7 +1534,7 @@ cut away, so the whole chunk still goes once every other block of it is free. On
 takes no lock; a block another thread let go and the owner has not taken back yet keeps its chunk.
 
 So a phase that made a few gigabytes of small objects and let go of them (a whole-program study, the lowering's
-scratch) gives them back when a later phase needs large blocks, instead of the program keeping its peak of each size
+scratch) gives them back as it ends, instead of the program keeping its peak of each size
 until it ends. Measured on the compiler's own `--build` (spite_compiler#684): about 3 GB of free blocks were held
 from the low passes on.
 
