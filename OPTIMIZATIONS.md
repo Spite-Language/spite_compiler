@@ -2548,22 +2548,28 @@ twice the bytes held.
 A list's items live in a `Buffer` the list holds (`var _buffer = Buffer(0)`), and a `Buffer` is 88 bytes: its header,
 its counts and 48 bytes of room for short contents. Most lists a program makes are never given an item (an empty
 list of parameters, of joins, of notes kept in case): in the compiler's own `--check` 6.9 of its 7.7 million live
-lists were empty at the peak, and their buffers were 0.66 of its 2.3 GB of objects. Every new list now starts with
-one shared empty `Buffer` in the program's data instead of a block of its own, and the first time the list grows
-(`List._reserve`, which [the compiler writes](#a-buffer-grows-where-its-count-does)) it makes its own `Buffer(0)` and
-grows that, so a list that never holds an item costs only the list.
+lists were empty at the peak, and their buffers were 0.66 of its 2.3 GB of objects. A list made anywhere but
+straight into a local (an attribute's default, an item appended, an argument, an answer) now starts with one shared
+empty `Buffer` in the program's data instead of a block of its own, and the first time it grows (`List._reserve`,
+which [the compiler writes](#a-buffer-grows-where-its-count-does)) it makes its own `Buffer(0)` and grows that, so a
+list that never holds an item costs only the list.
 
-**When it applies:** to every `List` whose items are not [held in one array per
+**When it applies:** to a `List` made with no arguments whose only slots are its room, its length and its capacity
+(no observer anyone subscribes to), whose items are not [held in one array per
 attribute](#a-lists-objects-sit-in-one-array-per-attribute) (those grow through their own room code), in every
-build except one for hot reload. The shared `Buffer` is written into the data with a count no release brings to
-zero, and the lowering gives it to the list's `_buffer` where the defaults would have made `Buffer(0)`
-(`low_intermediary_representation/lowering/statements.spite`); a list's `_capacity` is 0 exactly while it holds
-it, which is what `_reserve` tests before it grows (`high_intermediary_representation/building/room_forms.spite`).
-Nothing writes into the shared `Buffer`: only `_reserve` makes a list's room, and every write of an item comes after
-it.
+build except one for hot reload. The making is lowered without the list's defaults (its numbers start at 0) and
+stores the shared `Buffer`'s address, a `Buffer` written into the data with a count no release brings to zero
+(`low_intermediary_representation/lowering/values.spite`). `_reserve` asks `_reads_the_shared_room()`, an
+intrinsic comparing `_buffer` with that address, before it grows (`high_intermediary_representation/building/room_forms.spite`),
+so nothing ever writes into the shared `Buffer`: every write of an item comes after `_reserve`.
 
-**What a program can observe:** fewer allocations under `--debug-memory` (one less for every list that never holds an item: a list
-that grows makes its own `Buffer` at its first item instead of when it is made), and the memory.
+**When it does not apply:** a list made straight into a local (`var kept = List<Long>()`) keeps the `Buffer` its
+defaults make, so that [a buffer that never leaves its function lives in the frame](#a-buffer-that-never-leaves-its-function-lives-in-the-frame)
+as before.
+
+**What a program can observe:** one allocation less under `--debug-memory` for every list made this way that never
+holds an item (`tests/empty_lists_share_their_room`), and the memory; a list that grows makes its own `Buffer` at
+its first item instead of when it is made.
 
 ## A list's objects sit inside its storage
 
