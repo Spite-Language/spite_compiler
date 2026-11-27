@@ -1522,8 +1522,9 @@ the chunk and for each of its sixteen 4 KiB pages) and the bytes it has cut away
 block's chunk is its address with the low 16 bits cleared. A thread sweeps its own lists when it asks for a block of
 1 MiB or more (a new large block, or a large block grown to that size), or lets go of any large block, when what it
 did since its last sweep comes to at least 16 MiB and to at least an eighth of all the chunks it holds: the new chunks
-it carved, the large blocks of 1 MiB or more it asked for, and 64 bytes for each small block it let go (a free counts
-one addition to its thread's own count, nothing else). So the end of a phase that let go of many small objects, which
+it carved, the large blocks of 1 MiB or more it asked for, and 64 bytes for each small block it let go more than it
+took again from its lists (a free adds one to its thread's own count and taking a listed block takes one away, nothing
+else), so a program that keeps making and letting go of objects of the same sizes never sweeps for them. So the end of a phase that let go of many small objects, which
 lets go of their lists' storage too, gives their chunks back then, not only when the thread next asks for a large
 block: it adds up the free bytes of each chunk
 and page over every list, takes out of its lists the blocks of every chunk all of whose carved bytes are free (but
