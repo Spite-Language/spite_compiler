@@ -1449,7 +1449,7 @@ Every object, list storage, text and task frame used to be one `HeapAlloc` and o
 Mortaro's machine). The generator now writes its own allocator into every program that allocates
 (`generators/windows_x64/small_blocks.spite`): a block of up to 1016 bytes takes one of 64 size classes, 16 bytes
 apart, and comes from that class's free list; a class whose list is empty carves blocks from a 64 KiB chunk taken
-from the system heap, and a freed block goes back on its class's list. Larger blocks are the system heap's, as
+from the system (`VirtualAlloc`), and a freed block goes back on its class's list. Larger blocks are the system heap's, as
 before. Each block carries 8 bytes in front of it: its class and whether it is live or free, and in a program with
 threads the number of the thread that owns it.
 
@@ -1494,9 +1494,8 @@ routines, the list and the report function are written only for `--debug-memory`
 **When it does not apply:** a program that allocates nothing carries none of it; blocks above 1016 bytes are the
 system heap's; a `--debug-memory` build calls its routines for every allocation and free.
 
-**What a user can observe:** only the time and the memory. Memory freed into a class stays with that class and
-with the program: chunks are never given back to the system, so a program's peak of small blocks of one size is
-what it keeps. A pointer the program frees and then uses is reused sooner than the system heap reused it, so a
+**What a user can observe:** only the time and the memory. Memory freed into a class stays with that class until
+its whole chunk is free ([a chunk whose blocks are all free goes back to the system](#a-chunk-whose-blocks-are-all-free-goes-back-to-the-system)). A pointer the program frees and then uses is reused sooner than the system heap reused it, so a
 fault of the compiler that reads freed memory shows at once instead of by luck.
 
 ```
@@ -1514,6 +1513,29 @@ func Points() {
 
 Each `Point` (two `Integer`s) is its size class's list head popped and pushed back, with no call into the system; measured on
 the cases in the report (`objects_that_never_leave_their_function_live_in_the_frame`, `report_over_records`, ...).
+
+## A chunk whose blocks are all free goes back to the system
+
+The chunks small blocks are carved from are 64 KiB each, taken with `VirtualAlloc` so each starts at a multiple of
+64 KiB, and the first 16 bytes of a chunk are its own: where its carving has reached, and a count a sweep uses. A
+block's chunk is its address with the low 16 bits cleared. A thread sweeps its own lists when it asks for a block of
+1 MiB or more (a new large block, or a large block grown to that size) and has carved at least 16 MiB of new chunks
+since its last sweep, and at least a quarter of all the chunks it holds: it adds up the free bytes of each chunk
+over every list, takes out of its lists the blocks of every chunk all of whose carved bytes are free (but the chunk
+it is carving from), and gives those chunks back with `VirtualFree`. Only the owner touches its lists, so the sweep
+takes no lock; a block another thread let go and the owner has not taken back yet keeps its chunk.
+
+So a phase that made a few gigabytes of small objects and let go of them (a whole-program study, the lowering's
+scratch) gives them back when a later phase needs large blocks, instead of the program keeping its peak of each size
+until it ends. Measured on the compiler's own `--build` (spite_compiler#684): about 3 GB of free blocks were held
+from the low passes on.
+
+**When it does not apply:** a chunk with a block still live, or one another thread let go of and the owner has
+not taken back, stays; a thread that never asks for a large block never sweeps; a sweep walks the thread's free
+lists once to count and once to keep, so it waits until a quarter of the thread's chunks are new since the last.
+
+**What a user can observe:** only the memory (private bytes go down after such a phase) and the time of a sweep,
+which is one walk of the free lists.
 
 ## Maths on constants is worked out while compiling
 
