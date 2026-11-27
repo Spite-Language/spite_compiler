@@ -1517,13 +1517,17 @@ the cases in the report (`objects_that_never_leave_their_function_live_in_the_fr
 ## A chunk whose blocks are all free goes back to the system
 
 The chunks small blocks are carved from are 64 KiB each, taken with `VirtualAlloc` so each starts at a multiple of
-64 KiB, and the first 16 bytes of a chunk are its own: where its carving has reached, and a count a sweep uses. A
+64 KiB, and the first 96 bytes of a chunk are its own: where its carving has reached, the counts a sweep uses (for
+the chunk and for each of its sixteen 4 KiB pages) and the bytes it has cut away. A
 block's chunk is its address with the low 16 bits cleared. A thread sweeps its own lists when it asks for a block of
 1 MiB or more (a new large block, or a large block grown to that size) when the new chunks it carved and the large
 blocks of that size it asked for since its last sweep come to at least 16 MiB, and to at least an eighth of all the
 chunks it holds: it adds up the free bytes of each chunk
-over every list, takes out of its lists the blocks of every chunk all of whose carved bytes are free (but the chunk
-it is carving from), and gives those chunks back with `VirtualFree`. Only the owner touches its lists, so the sweep
+and page over every list, takes out of its lists the blocks of every chunk all of whose carved bytes are free (but
+the chunk it is carving from) and gives those chunks back with `VirtualFree`. In a chunk that keeps live blocks, a
+page (but the first, which holds the chunk's own bytes) whose carved bytes all lie in free blocks is given back on its
+own: the blocks on it are taken out of the lists, and their bytes, those on the pages beside it included, count as
+cut away, so the whole chunk still goes once every other block of it is free. Only the owner touches its lists, so the sweep
 takes no lock; a block another thread let go and the owner has not taken back yet keeps its chunk.
 
 So a phase that made a few gigabytes of small objects and let go of them (a whole-program study, the lowering's
