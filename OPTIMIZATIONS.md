@@ -2554,12 +2554,13 @@ the program's data instead of a block of its own, and the first time it grows (`
 writes](#a-buffer-grows-where-its-count-does)) it makes its own `Buffer` and grows that, so a list that never holds
 an item costs only the list.
 
-**When it applies:** to a `List` made with no arguments whose only slots are its room, its length and its capacity
-(no observer anyone subscribes to), whose items are not [held in one array per
+**When it applies:** to a `List` made with no arguments, whose items are not [held in one array per
 attribute](#a-lists-objects-sit-in-one-array-per-attribute) (those grow through their own room code), in every
 build except one for hot reload. The making is lowered without the list's defaults (its numbers start at 0) and
 stores the shared `Buffer`'s address, a `Buffer` written into the data with a count no release brings to zero
-(`low_intermediary_representation/lowering/values.spite`). Before it grows, `_reserve` calls
+(`low_intermediary_representation/lowering/values.spite`). A list with another slot (an observer someone subscribes
+to) is made with its defaults, and the defaults store the shared address in place of `Buffer(0)`
+(`lowering/statements.spite`), so it shares the room too. Before it grows, `_reserve` calls
 `_resize_the_shared_room()` (`high_intermediary_representation/building/room_forms.spite`), an intrinsic the lowering
 writes as a comparison of `_buffer` with that address and, only when they are the same, a new `Buffer` stored in its
 place with nothing let go (`lowering/intrinsics.spite`). Nothing ever writes into the shared `Buffer`: every write
