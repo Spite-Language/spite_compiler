@@ -1447,11 +1447,14 @@ so the gain is the lock: about twenty cycles a count on Mortaro's machine.
 
 Every object, list storage, text and task frame used to be one `HeapAlloc` and one `HeapFree` (about 60 ns each on
 Mortaro's machine). The generator now writes its own allocator into every program that allocates
-(`generators/windows_x64/small_blocks.spite`): a block of up to 1016 bytes takes one of 64 size classes, 16 bytes
-apart, and comes from that class's free list; a class whose list is empty carves blocks from a 64 KiB chunk taken
-from the system (`VirtualAlloc`), and a freed block goes back on its class's list. Larger blocks are the system heap's, as
-before. Each block carries 8 bytes in front of it: its class and whether it is live or free, and in a program with
-threads the number of the thread that owns it.
+(`generators/windows_x64/small_blocks.spite`): a block of up to 1016 bytes takes one of 127 size classes, 8 bytes
+apart from 16 bytes up, and comes from that class's free list; a class whose list is empty carves blocks from a
+64 KiB chunk taken from the system (`VirtualAlloc`), and a freed block goes back on its class's list. Larger blocks
+are the system heap's, as before. Each block carries 8 bytes in front of it, its tag: its size class and whether it is
+live or free, in a program with threads the number of the thread that owns it, and the class number of the object
+made in it ([below](#the-allocators-tag-carries-the-class-number)). With size classes 8 bytes apart an object of 40
+bytes takes a 48-byte block with its tag; 16 bytes apart, every object whose size is a multiple of 16 lost 8 bytes
+to the rounding.
 
 - **The size class is worked out while compiling.** An allocation whose size is a constant (every object, every
   box, every frame) of up to 120 bytes is written in place: a load of its class's list head, a test, two moves to
@@ -1545,6 +1548,58 @@ lists once to count and once to keep, so it waits until the thread has asked for
 
 **What a user can observe:** only the memory (private bytes go down after such a phase) and the time of a sweep,
 which is one walk of the free lists.
+
+## The allocator's tag carries the class number
+
+Letting go of an object whose class is not known while compiling (`_release`, then `_free_by_class`, the pending
+frees and the cycle collector's walks) needs its class number to find its free function. That number is written into
+the allocator's tag, the 8 bytes in front of every block (its last 16 bits), when the object is allocated, so the
+release path reads it from there and never from the object. A `--debug-memory` build reads it from the record it
+keeps in front of every block, which held it already. An object that is never let go this way (a constant in the
+data, inside its holder or in its list's storage) has no tag and needs none; an object placed in the frame (a short
+text, a buffer, any object whose free function may still be called) gets 8 bytes of frame in front of it holding its
+class number the same way. Freeing a block clears its class number, so a release of memory already let go finds no
+class, as reading the freed word found none before. A program with more than 30000 classes reads the class number
+from the object, as before.
+
+What a user can observe: one more store per allocation. It is what lets
+[the next optimisation](#a-class-word-nothing-reads-is-left-out) leave the word out.
+
+## A class word nothing reads is left out
+
+Every object starts with two words: its class number and its count. The count is read by every retain and release;
+the class number only by what tells classes apart: a `switch` or a `.class` test, a call or an attribute read through
+a union or a `type`, equality between the members of a union, reflection's `.class` of a value, and the release path,
+which [reads it from the allocator's tag](#the-allocators-tag-carries-the-class-number) instead. A class whose objects
+none of the others can ever be handed (no union or `type` it fills, no test or reflection that names it) carries no
+class word: its first attributes take the object's first 8 bytes, and the object is 8 bytes smaller. Nothing writes
+the class number into it, in the heap, in the frame, in a list's storage or in the data.
+
+```spite
+var low: Long
+var high: Long
+var count: Integer
+var is_exact = false
+
+func Sum(starting_low: Long, starting_high: Long, starting_count: Integer) {
+    low = starting_low
+    high = starting_high
+    count = starting_count
+    is_exact = starting_low == starting_high
+}
+```
+
+A `Sum` nothing tells apart from another class is its count and 24 bytes of numbers: 32 bytes, a 40-byte block with
+its tag instead of 48. A `Circle` with the same attributes that fills a `union Shape` keeps its word, because a
+`switch` on a `Shape` reads it (`tests/a_class_word_nothing_reads_is_left_out`). The decision is
+`high_optimization_passes/layouts_by_use/class_words.spite`: a class a union or `type` may hold, a class a test or a
+reflection names, `String`, `Buffer`, the `Spite.` classes, the scalar classes and the singletons keep their word.
+The passes that took the store at offset 0 for the class number (the known headers, the frame placement, unread
+objects) take it from the allocation instead.
+
+**When it does not apply:** a build that keeps every layout (`--repl`, `--hot-reload`, `--development`), and a
+program with more than 30000 classes. What a user can observe: the memory, nothing else; reflection lists every
+declared attribute as before.
 
 ## Maths on constants is worked out while compiling
 
@@ -2282,7 +2337,8 @@ object.
 ## The class of an object made in the function is known
 
 An object made in the function has its class number written into its first word once, right after it is made, and
-nothing writes that word again. A read of that word through the register that holds the object, or a copy of it,
+nothing writes that word again (a class whose objects nothing tells apart has no such word:
+[a class word nothing reads is left out](#a-class-word-nothing-reads-is-left-out)). A read of that word through the register that holds the object, or a copy of it,
 is that number, so a test of the object's class (a function taking a type, given a `Crate` or a number boxed for
 it, chooses what to run by its class) is decided while compiling and the other sides are gone before objects are
 [placed](#objects-that-never-leave-their-function-live-in-registers-or-the-frame). The object is then read the way
