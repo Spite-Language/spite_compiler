@@ -1548,24 +1548,26 @@ which is one walk of the free lists.
 
 ## A singleton still held at exit outlives its turn
 
-At exit the singletons are let go of newest first, each at its turn: its `drop()` runs, its attributes (and a
-generic singleton's items) are cleared and let go of, and then its slot lets go of its own count like any other
-holder (`_destroy_{key}` in `low_intermediary_representation/lowering/freeing.spite`). Its memory goes back only when
-that count reaches zero: at once when nothing else holds it, or later, when the last object holding it is freed (an
-object in a cycle that the last collection at exit frees, or one a later singleton held). A singleton's count can
-only reach zero after its turn, since its slot holds one until then, so its `_free_{key}` only gives the memory back:
-its `drop()` and its attributes were already done at its turn.
+At exit the singletons are let go of newest first, each at its turn: its `drop()` runs and its attributes (and a
+generic singleton's items) are cleared and let go of (`_destroy_{key}` in
+`low_intermediary_representation/lowering/freeing.spite`). Its memory is not given back then: the turn puts the
+object on a list (`singletons_kept_to_the_end.spite`), and the list's blocks go back after the last collection at
+exit, the last thing before the program reports its memory and ends. So an object still holding a singleton after
+its turn (an object in a cycle that the last collection frees, or one a later singleton held) counts it down in
+memory that is still the singleton's. The turn never counts the singleton down, so its count, which its slot holds
+one of, never reaches zero on the way, and nothing depends on every holder counting it exactly.
 
-Before (spite_compiler#687) the turn gave the memory back whatever the count said, so an object still holding the
-singleton counted it down after its memory was free (a `Codec` of a render program holding the `Sha256` singleton,
-freed by the last collection at exit). Since the sweep gives back pages whose blocks are all free
+Before (spite_compiler#687) the turn gave the memory back at once, so such an object wrote into freed memory: a
+`Codec` of a render program holding the `Sha256` singleton, freed by the last collection at exit. Since the sweep
+gives back pages whose blocks are all free
 ([A chunk whose blocks are all free goes back to the system](#a-chunk-whose-blocks-are-all-free-goes-back-to-the-system)),
-that write could land on a page given back, and the program faulted at exit.
+that write could land on a page given back, and the program faulted at exit. A `drop()` at the turn also set the
+count to one, so a holder letting go later freed the singleton a second time (`tests/class_walk`'s `File`s holding a
+`DynamicLibrary`).
 
-**When it does not apply:** a singleton whose class is held back by a back reference keeps the old turn (its memory
-goes at its turn).
+**When it does not apply:** a program with no singleton.
 
-**What a user can observe:** nothing but the order of memory going back; `drop()`s run at the same turns, and
+**What a user can observe:** nothing but when the memory goes back; `drop()`s run at the same turns, and
 `--debug-memory` balances. An object still holding a singleton after its turn reads its number attributes as they
 were and its other attributes as `null`.
 
