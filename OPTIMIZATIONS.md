@@ -2548,11 +2548,11 @@ twice the bytes held.
 A list's items live in a `Buffer` the list holds (`var _buffer = Buffer(0)`), and a `Buffer` is 88 bytes: its header,
 its counts and 48 bytes of room for short contents. Most lists a program makes are never given an item (an empty
 list of parameters, of joins, of notes kept in case): in the compiler's own `--check` 6.9 of its 7.7 million live
-lists were empty at the peak, and their buffers were 0.66 of its 2.3 GB of objects. A list made anywhere but
-straight into a local (an attribute's default, an item appended, an argument, an answer) now starts with one shared
-empty `Buffer` in the program's data instead of a block of its own, and the first time it grows (`List._reserve`,
-which [the compiler writes](#a-buffer-grows-where-its-count-does)) it makes its own `Buffer(0)` and grows that, so a
-list that never holds an item costs only the list.
+lists were empty at the peak, and their buffers were 0.66 of its 2.3 GB of objects. Every list made with `List()`
+(a local, an attribute's default, an item appended, an argument, an answer) starts with one shared empty `Buffer` in
+the program's data instead of a block of its own, and the first time it grows (`List._reserve`, which [the compiler
+writes](#a-buffer-grows-where-its-count-does)) it makes its own `Buffer` and grows that, so a list that never holds
+an item costs only the list.
 
 **When it applies:** to a `List` made with no arguments whose only slots are its room, its length and its capacity
 (no observer anyone subscribes to), whose items are not [held in one array per
@@ -2562,17 +2562,33 @@ stores the shared `Buffer`'s address, a `Buffer` written into the data with a co
 (`low_intermediary_representation/lowering/values.spite`). Before it grows, `_reserve` calls
 `_resize_the_shared_room()` (`high_intermediary_representation/building/room_forms.spite`), an intrinsic the lowering
 writes as a comparison of `_buffer` with that address and, only when they are the same, a new `Buffer` stored in its
-place with nothing let go (`lowering/intrinsics.spite`); a local list's own buffer is never released or replaced
-there, so it still lives in the frame. Nothing ever writes into the shared `Buffer`: every write of an item comes
-after `_reserve`.
+place with nothing let go (`lowering/intrinsics.spite`). Nothing ever writes into the shared `Buffer`: every write
+of an item comes after `_reserve`.
 
-**When it does not apply:** a list made straight into a local (`var kept = List<Long>()`) keeps the `Buffer` its
-defaults make, so that [a buffer that never leaves its function lives in the frame](#a-buffer-that-never-leaves-its-function-lives-in-the-frame)
-as before.
+Three passes know the shared address, so a list that starts with it is optimised as one with a `Buffer` of its own:
 
-**What a program can observe:** one allocation less under `--debug-memory` for every list made this way that never
-holds an item (`tests/empty_lists_share_their_room`), and the memory; a list that grows makes its own `Buffer` at
-its first item instead of when it is made.
+- **The frame.** The `Buffer` `_reserve` makes at a list's first item [lives in the
+  frame](#a-buffer-that-never-leaves-its-function-lives-in-the-frame) when the list never leaves its function, like
+  the one a list's defaults made before. A register given the shared address does not make the buffers it is joined
+  with leave the function (it holds no object of theirs, and a buffer in the frame is still let go by its own
+  release, which takes the shared one's count down as before), and a copy of a register that holds the shared
+  address on every path into it (followed through the blocks: the address hoisted out of a loop for the comparison)
+  joins no group, so that copy does not keep a buffer of the loop alive when the next one is made
+  (`proofs/objects_in_the_frame/study.spite`). Only a group of buffers may hold the shared address; any other group
+  that does stays on the heap.
+- **The evaluation while compiling.** The shared address is a constant to it, like a text literal: a function that
+  makes a list and asks `_reserve` still runs while compiling (`var shown: String? = ratio` is a text in the data
+  again, `tests/text_cast_to_optional_text_is_released` 30 allocations to 14). It reads the shared `Buffer`'s count
+  as the count it starts with, and lets a retain or release of it pass, since no release brings it to zero and
+  nothing else reads it (`low_optimization_passes/machine.spite`).
+- **Inlining.** Taking the shared address does not count as taking an address (the rule that keeps a singleton's
+  making out of line), so an attribute's default that makes a list is still copied into its caller and the object
+  holding the list can live in registers.
+
+**What a program can observe:** one allocation less under `--debug-memory` for every list that never holds an item
+(`tests/empty_lists_share_their_room`, `tests/local_lists_share_their_room`), and the memory; a list that grows
+makes its own `Buffer` at its first item instead of when it is made, and in the frame when the list never leaves its
+function (`tests/buffers_in_the_frame`, `tests/a_held_list_grows_in_the_frame`).
 
 ## A list's objects sit inside its storage
 
