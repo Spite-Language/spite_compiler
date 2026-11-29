@@ -2638,7 +2638,7 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
 
 ### A drop keeps nothing of its object
 
-- **Status**: built (D3290).
+- **Status**: built (D2792).
 - **Rule**: a `drop()` runs right before its object is freed, so it may not keep `this`
   ([memory.md](../spite_documentation/memory.md#drop-runs-once-right-before-the-object-is-freed)). The proof follows
   `this` through the drop's body: the locals that hold it, a function value bound to it, an object made in the drop
