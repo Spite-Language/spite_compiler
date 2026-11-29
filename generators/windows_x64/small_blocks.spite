@@ -16,7 +16,7 @@ var freeing_routine = -1
 var resizing_routine = -1
 var releasing_routine = -1
 var sweeping_routine = -1
-var state_size = 640
+var state_size = 1152
 var most_states = 1024
 var thread_slots = "78 14 00 00"
 var live_tag = 1527775232
@@ -25,6 +25,7 @@ var tracked_allocating = -1
 var tracked_freeing = -1
 var filling_routine = -1
 var _largest_inlined_size: Long = 120
+var _largest_tagged_class = 65535
 var _jump_if_below_opcode = 130
 var _jump_if_above_or_equal_opcode = 131
 var _jump_if_equal_opcode = 132
@@ -137,10 +138,19 @@ func allocates_with(instruction: SpiteCompiler.Instruction): Boolean {
     }
 }
 
+# ../../OPTIMIZATIONS.md#the-allocators-tag-carries-the-class-number
 func name_the_allocation(class_id: Integer) {
-    fallback program.counts_memory and class_id > 0
-    code("48 C7 40 F8")
-    encoder.dword(class_id)
+    fallback class_id > 0
+    if program.counts_memory {
+        code("48 C7 40 F8")
+        encoder.dword(class_id)
+        return
+    }
+    fallback program.tags_classes
+    crash class_id <= _largest_tagged_class
+    code("66 C7 40 FE")
+    encoder.byte(class_id % 256)
+    encoder.byte(class_id / 256)
 }
 
 func call_allocate() {
@@ -332,7 +342,7 @@ func emit_the_making_routine() {
     land(none_kept)
     give_the_lock_back()
     call_import("GetProcessHeap")
-    code("48 89 C1 BA 08 00 00 00 41 B8 80 02 00 00")
+    code("48 89 C1 BA 08 00 00 00 41 B8 80 04 00 00")
     call_import("HeapAlloc")
     code("48 85 C0")
     var out_of_memory = encoder.jump_if(_jump_if_equal_opcode)
@@ -361,14 +371,14 @@ func emit_the_allocating_routine() {
     var too_large = encoder.jump_if(_jump_if_not_equal_opcode)
     code("48 81 F9 F8 03 00 00")
     var large = encoder.jump_if(_jump_if_above_opcode)
-    code("48 8D 51 17 48 C1 EA 04")
+    code("48 8D 51 0F 48 C1 EA 03 48 83 FA 02 73 05 BA 02 00 00 00")
     find_the_state()
     var retrying = encoder.position()
     code("49 8B 44 D3 40 48 85 C0")
     var empty = encoder.jump_if(_jump_if_equal_opcode)
     code("4C 8B 00 4D 89 44 D3 40 49 FF 4B 40")
     var tagging = encoder.position()
-    code("8D 8A 00 00 10 5B 89 48 F8 48 8D 4C 12 FF 45 31 C0 49 89 C1")
+    code("8D 8A 00 00 10 5B 89 48 F8 48 8D 4A FF 45 31 C0 49 89 C1")
     var zeroing = encoder.position()
     code("4D 89 01 49 83 C1 08 48 83 E9 01")
     back_if(_jump_if_not_equal_opcode, zeroing)
@@ -385,7 +395,7 @@ func emit_the_allocating_routine() {
         land(nothing_returned)
     }
     var carving = encoder.position()
-    code("48 89 D1 48 C1 E1 04 49 8B 43 08 4C 8D 04 08 4D 3B 43 10")
+    code("48 89 D1 48 C1 E1 03 49 8B 43 08 4C 8D 04 08 4D 3B 43 10")
     var chunk_used_up = encoder.jump_if(_jump_if_above_opcode)
     code("4D 89 43 08 4D 8B 4B 10 4D 89 81 08 00 FF FF")
     if threaded {
@@ -463,7 +473,7 @@ func count_the_free_bytes_of_each_chunk_and_page() {
     var each_block = encoder.position()
     code("48 85 C0")
     var class_done = encoder.jump_if(_jump_if_equal_opcode)
-    code("4C 8D 40 F8 4D 89 D1 49 C1 E1 04 4C 89 C1 48 81 E1 00 00 FF FF 4C 01 09")
+    code("4C 8D 40 F8 4D 89 D1 49 C1 E1 03 4C 89 C1 48 81 E1 00 00 FF FF 4C 01 09")
     code("4C 89 C2 48 C1 EA 0C 48 83 E2 0F 48 89 44 24 60 B8 00 10 00 00 49 81 E0 FF 0F 00 00 4C 29 C0 49 39 C1")
     var straddles = encoder.jump_if(_jump_if_above_opcode)
     code("44 01 4C 91 20")
@@ -474,7 +484,7 @@ func count_the_free_bytes_of_each_chunk_and_page() {
     code("48 8B 44 24 60 48 8B 00")
     back(each_block)
     land(class_done)
-    code("49 83 C2 01 49 83 FA 40")
+    code("49 83 C2 01 49 81 FA 80 00 00 00")
     back_if(_jump_if_below_or_equal_opcode, each_class)
 }
 
@@ -514,7 +524,7 @@ func keep_the_blocks_of_chunks_in_use() {
     test_the_page()
     var first_free = encoder.jump_if(_jump_if_equal_opcode)
     land(first_page)
-    code("48 8B 54 24 60 4C 89 D0 48 C1 E0 04 48 01 C2 48 83 EA 09 48 C1 EA 0C 48 83 E2 0F 48 85 D2")
+    code("48 8B 54 24 60 4C 89 D0 48 C1 E0 03 48 01 C2 48 83 EA 09 48 C1 EA 0C 48 83 E2 0F 48 85 D2")
     var last_is_first = encoder.jump_if(_jump_if_equal_opcode)
     test_the_page()
     var last_free = encoder.jump_if(_jump_if_equal_opcode)
@@ -525,7 +535,7 @@ func keep_the_blocks_of_chunks_in_use() {
     back(each_block)
     land(first_free)
     land(last_free)
-    code("4C 89 D0 48 C1 E0 04 48 01 41 10 48 29 01 48 83 79 18 00")
+    code("4C 89 D0 48 C1 E0 03 48 01 41 10 48 29 01 48 83 79 18 00")
     var listed = encoder.jump_if(_jump_if_not_equal_opcode)
     code("4C 8B 44 24 50 4C 89 41 18 48 89 4C 24 50")
     land(listed)
@@ -534,7 +544,7 @@ func keep_the_blocks_of_chunks_in_use() {
     code("48 8B 44 24 70")
     back(each_block)
     land(class_done)
-    code("48 8B 4C 24 68 48 C7 01 00 00 00 00 49 83 C2 01 49 83 FA 40")
+    code("48 8B 4C 24 68 48 C7 01 00 00 00 00 49 83 C2 01 49 81 FA 80 00 00 00")
     back_if(_jump_if_below_or_equal_opcode, each_class)
 }
 
@@ -574,10 +584,10 @@ func clear_the_counts_of_the_kept_chunks() {
     var class_done = encoder.jump_if(_jump_if_equal_opcode)
     code("48 8D 48 F8 48 89 CA 48 81 E1 00 00 FF FF 48 C7 01 00 00 00 00")
     code("48 C1 EA 0C 48 83 E2 0F C7 44 91 20 00 00 00 00")
-    code("4D 89 D0 49 C1 E0 04 48 8D 50 F7 4C 01 C2 48 C1 EA 0C 48 83 E2 0F C7 44 91 20 00 00 00 00 48 8B 00")
+    code("4D 89 D0 49 C1 E0 03 48 8D 50 F7 4C 01 C2 48 C1 EA 0C 48 83 E2 0F C7 44 91 20 00 00 00 00 48 8B 00")
     back(each_block)
     land(class_done)
-    code("49 83 C2 01 49 83 FA 40")
+    code("49 83 C2 01 49 81 FA 80 00 00 00")
     back_if(_jump_if_below_or_equal_opcode, each_class)
 }
 
@@ -666,7 +676,7 @@ func emit_the_tracked_freeing_routine() {
     tracked_freeing = encoder.position()
     code("48 85 C9")
     var nothing = encoder.jump_if(_jump_if_equal_opcode)
-    code("48 83 E9 20 8B 41 F8 8D 90 FF FF EF A4 83 FA 40")
+    code("48 83 E9 20 8B 41 F8 8D 90 FF FF EF A4 81 FA 80 00 00 00")
     var small_live = encoder.jump_if(_jump_if_below_opcode)
     code("3D 00 00 30 5B")
     var large_live = encoder.jump_if(_jump_if_equal_opcode)
@@ -690,7 +700,7 @@ func emit_the_tracked_freeing_routine() {
     code("48 89 50 08")
     land(last)
     give_the_table_lock_back()
-    code("48 8B 4C 24 20 48 83 C4 38")
+    code("48 8B 4C 24 20 48 83 C4 38 48 C7 41 18 00 00 00 00")
     back(untracked)
     described_from(framed, _kept_room)
     land(nothing)
@@ -715,7 +725,7 @@ func emit_the_tracked_resizing_routine() {
     }
     land(held)
     var kept = encoder.position()
-    code("48 83 EC 38 48 89 4C 24 20 48 89 54 24 28 8B 41 D8 8D 90 FF FF EF A4 83 FA 40")
+    code("48 83 EC 38 48 89 4C 24 20 48 89 54 24 28 8B 41 D8 8D 90 FF FF EF A4 81 FA 80 00 00 00")
     var small_live = encoder.jump_if(_jump_if_below_opcode)
     code("3D 00 00 30 5B")
     var large_live = encoder.jump_if(_jump_if_equal_opcode)
@@ -774,13 +784,14 @@ func emit_the_freeing_routine() {
     freeing_routine = encoder.position()
     code("48 83 EC 38 48 85 C9")
     var nothing = encoder.jump_if(_jump_if_equal_opcode)
-    code("8B 41 F8 8D 90 FF FF EF A4 83 FA 40")
+    code("8B 41 F8 8D 90 FF FF EF A4 81 FA 80 00 00 00")
     var not_small = encoder.jump_if(_jump_if_above_or_equal_opcode)
+    forget_the_class()
     code("83 C2 01")
     find_the_state()
     var elsewhere = -1
     if threaded {
-        code("44 8B 41 FC 45 3B 43 18")
+        code("44 0F B7 41 FC 45 3B 43 18")
         elsewhere = encoder.jump_if(_jump_if_not_equal_opcode)
     }
     code("8D 82 00 00 20 5B 89 41 F8 4D 8B 44 D3 40 4C 89 01 49 89 4C D3 40 49 FF 43 40")
@@ -809,7 +820,7 @@ func emit_the_freeing_routine() {
     call_import("HeapFree")
     back(done)
     land(not_large)
-    code("8D 90 FF FF DF A4 83 FA 40")
+    code("8D 90 FF FF DF A4 81 FA 80 00 00 00")
     var twice_small = encoder.jump_if(_jump_if_below_opcode)
     code("3D 00 00 40 5B")
     var twice_large = encoder.jump_if(_jump_if_equal_opcode)
@@ -832,9 +843,9 @@ func emit_the_resizing_routine() {
     var too_large = encoder.jump_if(_jump_if_not_equal_opcode)
     code("8B 41 F8 3D 00 00 30 5B")
     var large = encoder.jump_if(_jump_if_equal_opcode)
-    code("44 8D 80 FF FF EF A4 41 83 F8 40")
+    code("44 8D 80 FF FF EF A4 41 81 F8 80 00 00 00")
     var not_held = encoder.jump_if(_jump_if_above_or_equal_opcode)
-    code("49 C1 E0 04 49 83 C0 08 4C 39 C2")
+    code("49 C1 E0 03 4C 39 C2")
     var moving = encoder.jump_if(_jump_if_above_opcode)
     code("48 89 C8")
     var clearing = encoder.position()
@@ -903,7 +914,10 @@ func inlines_size(size: Long): Boolean {
 func allocate_inline(size: Long) {
     var small_size: Integer? = size
     crash small_size
-    var size_class = (small_size + 23) / 16
+    var size_class = (small_size + 15) / 8
+    if size_class < 2 {
+        size_class = 2
+    }
     var head = 64 + 8 * size_class
     var no_state = List<Integer>()
     find_the_state_inline(no_state)
@@ -917,7 +931,7 @@ func allocate_inline(size: Long) {
     encoder.dword(live_tag + size_class)
     code("31 C9 48 89 08")
     var offset = 8
-    while offset < 16 * size_class - 8 {
+    while offset < 8 * size_class - 8 {
         code("48 89 48")
         encoder.byte(offset)
         offset = offset + 8
@@ -946,6 +960,12 @@ func find_the_state_inline(no_state: List<Integer>) {
     no_state.append(unmade)
 }
 
+# ../../OPTIMIZATIONS.md#the-allocators-tag-carries-the-class-number
+func forget_the_class() {
+    fallback program.tags_classes
+    code("66 C7 41 FE 00 00")
+}
+
 func free_inline() {
     if program.counts_memory {
         call_free()
@@ -953,12 +973,13 @@ func free_inline() {
     }
     code("48 85 C9")
     var nothing = encoder.jump_if(_jump_if_equal_opcode)
-    code("8B 41 F8 8D 90 FF FF EF A4 83 FA 40")
+    code("8B 41 F8 8D 90 FF FF EF A4 81 FA 80 00 00 00")
     var not_small = encoder.jump_if(_jump_if_above_or_equal_opcode)
+    forget_the_class()
     var called = List<Integer>()
     find_the_state_inline(called)
     if threaded {
-        code("44 8B 41 FC 45 3B 43 18")
+        code("44 0F B7 41 FC 45 3B 43 18")
         var elsewhere = encoder.jump_if(_jump_if_not_equal_opcode)
         called.append(elsewhere)
         code("8B 41 F8")
