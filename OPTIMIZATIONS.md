@@ -1242,7 +1242,7 @@ be null, a held-back function value) is freed by a count that knows it, written 
   the events, while the growth of the suspects (every cycle holds one) keeps the cyclic garbage that waits at most
   three times what lives, the way a tracing collector sizes its heap. With only `kept / 4 + 1` the compiler's own
   trees, whose recursive classes make every list append a closing store, were walked about once per four drop points:
-  `--check` of the compiler took 1176 s instead of 105 s. The end of the program collects after the singletons go, until a walk frees nothing, when that can be seen: a
+  `--check` of the compiler took 1176 s instead of 105 s. The end of the program collects before the singletons go and again after, until a walk frees nothing (a singleton such a cycle still holds outlives its turn, [A singleton still held at exit outlives its turn](#a-singleton-still-held-at-exit-outlives-its-turn)), when that can be seen: a
   cycle-capable class declares `drop()`, or the build counts memory (`--debug-memory`, the prompt, a program that reads
   its live allocations) or reloads; otherwise the process ending frees it all the same, and the walk is left out.
 - The colors live in bits 61 and 62 only while the walk runs, when no code of the program does. Immortal objects
@@ -1601,6 +1601,44 @@ objects) take it from the allocation instead.
 **When it does not apply:** a build that keeps every layout (`--repl`, `--hot-reload`, `--development`), and a
 program with more than 30000 classes. What a user can observe: the memory, nothing else; reflection lists every
 declared attribute as before.
+
+## A singleton still held at exit outlives its turn
+
+At exit the singletons are let go of newest first, each at its turn: its `drop()` runs and its attributes (and a
+generic singleton's items) are cleared and let go of (`_destroy_{key}` in
+`low_intermediary_representation/lowering/freeing.spite`). Its memory is not given back then: the turn puts the
+object on a list (`singletons_kept_to_the_end.spite`), and the list's blocks go back after the last collection at
+exit, the last thing before the program reports its memory and ends. So an object still holding a singleton after
+its turn (an object in a cycle that the last collection frees, or one a later singleton held) counts it down in
+memory that is still the singleton's. The turn never counts the singleton down, so its count, which its slot holds
+one of, never reaches zero on the way, and nothing depends on every holder counting it exactly.
+
+Before (spite_compiler#687) the turn gave the memory back at once, so such an object wrote into freed memory: a
+`Codec` of a render program holding the `Sha256` singleton, freed by the last collection at exit. Since the sweep
+gives back pages whose blocks are all free
+([A chunk whose blocks are all free goes back to the system](#a-chunk-whose-blocks-are-all-free-goes-back-to-the-system)),
+that write could land on a page given back, and the program faulted at exit. A `drop()` at the turn also set the
+count to one, so a holder letting go later freed the singleton a second time (`tests/class_walk`'s `File`s holding a
+`DynamicLibrary`).
+
+**When it does not apply:** a program with no singleton.
+
+**What a user can observe:** nothing but when the memory goes back; `drop()`s run at the same turns, and
+`--debug-memory` balances. An object still holding a singleton after its turn reads its number attributes as they
+were and its other attributes as `null`.
+
+## A block written after its free stops a memory-counting build
+
+In a build that counts memory (`--debug-memory`, the prompt, a program that reads its live allocations) every
+freed small block of 9 bytes or more gets a mark in its second word (where an object with a class word keeps its count), and taking a
+block from the free lists again checks the mark first. A block whose mark changed was written after it was freed,
+and the program stops with `spite: the program wrote memory after freeing it`, instead of going on with a count or
+an attribute that belongs to nobody.
+
+**When it does not apply:** a build that does not count memory; a block of 8 bytes or less, and a large block,
+which goes back to the system at once; a write after a free whose block is never taken again.
+
+**What a user can observe:** only a program that writes memory it freed, which stops when the block is taken again.
 
 ## Maths on constants is worked out while compiling
 
