@@ -1627,6 +1627,26 @@ count to one, so a holder letting go later freed the singleton a second time (`t
 `--debug-memory` balances. An object still holding a singleton after its turn reads its number attributes as they
 were and its other attributes as `null`.
 
+**`--debug-memory` checks the counts:** right before a kept singleton's memory goes back, its count must be the
+one its slot holds; any other count is a holder that never let it go (or one that let go twice), and the program
+writes `spite: --debug-memory: the singleton Spite.Session has 2 count(s) at exit, where its slot holds the only
+one` beside the allocation balance. It is how spite_compiler#691's holder was found: a reload had handed the
+running program's function values to a class it added.
+
+## A fault at exit makes a destroyed singleton again
+
+A fault report (`Spite.Fault.report`) uses the ordinary `Console()` singleton, and a fault can come at any point of
+the exit, also after `Console`'s turn (a `drop()` the last collection runs, spite_compiler#690). So the fault handler
+marks that a report is running (`_reporting_a_fault`, `fault_report_writing.spite`), and while it is, a singleton's
+maker that finds the singleton destroyed makes it again instead of stopping with "a drop() at exit used the
+singleton ... after it was destroyed" (`make_again_for_a_fault_report`, `singletons.spite`). The report then prints,
+and the program ends with its fault code; nothing runs after it that could need the remade singleton to go.
+
+**When it does not apply:** outside a fault report a destroyed singleton still stops the program with its words.
+
+**What a user can observe:** the `spite.fault` line of a fault in a late `drop()`, where before there was only the
+words about `Console`.
+
 ## A block written after its free stops a memory-counting build
 
 In a build that counts memory (`--debug-memory`, the prompt, a program that reads its live allocations) every
