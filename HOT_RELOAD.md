@@ -63,7 +63,8 @@ Target: a changed function reloads in well under 0.1 s of swapping, after the co
 One line a fact, tab-separated: `generation`, `text` (the address of the code), `routines` (the digest of the
 shared routines), `function <key> <start> <slot> <digest> <class>`, `state <name> <address>`, `import <name>
 <address>` and `library <name> <address>` (the C runtime's), `class <key> <id> <layout>`, `enum <key> <values>` (each `name=number`),
-`file <path> <digest>`. A reload writes the next one beside it as `<program>.reload_pending`; the program renames it
+`file <path> <digest>`. The classes the compiler makes for itself (a function value's `Spite.FunctionValue`) are
+`class` lines too, with `-` for a layout, so a reload keeps their ids (spite_compiler#691). A reload writes the next one beside it as `<program>.reload_pending`; the program renames it
 over `reload_host` once the code is swapped in, so the manifest always describes the code the program runs.
 
 State is matched by name, never by place: each piece of data the lowering makes for state is named where it is made
@@ -84,7 +85,8 @@ The program keeps all of its code, and the answer says why:
 - a function writes more or fewer object literals of one layout than the running program's.
 
 Class ids are seeded from the manifest, so a class keeps the id its objects carry, and a new class takes the next
-one after the largest.
+one after the largest. The compiler's own classes are seeded too: before, a reload that added a class gave it the
+running function values' id, so its free routines let those go without letting go of their objects.
 An object literal's class is keyed by what does not move when code is added around it: the class and function
 that write it, its attributes' names and types in order, and its place among the literals of that same layout in
 that function (`Object_<digest>_<n>`). A reload that adds a literal before another therefore leaves the running
