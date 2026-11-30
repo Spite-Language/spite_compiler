@@ -56,6 +56,10 @@ var current_region = -1
 var pings_on_reload = false
 var copied_definers = List<SpiteCompiler.WrittenStatement>()
 var identifier_letters = "abcdefghijklmnopqrstuvwxyz0123456789_"
+var printed_definers = List<SpiteCompiler.WrittenStatement>()
+var piece_lines = Dictionary<String, Integer>()
+var piece_definers = Dictionary<String, List<SpiteCompiler.WrittenStatement>>()
+var piece_values = Dictionary<String, SpiteCompiler.Expression>()
 var file: AbstractSyntaxTree.Shapes.SourceFile
 var generated: GeneratedMembers
 var types: VisibleTypes
@@ -191,6 +195,10 @@ func takes(name: String, attribute: String, value: SpiteCompiler.Expression): Bo
     lines.append("func _live_{index}() \{")
     lines.append("    fallback _live_site_{name}")
     add_the_definitions(lines)
+    var function_name = "_live_{index}"
+    piece_lines[function_name] = line_of(value)
+    piece_definers[function_name] = printed_definers
+    piece_values[function_name] = value
     lines.append("    _live_site_{name}.{attribute} = {printed}")
     lines.append("}")
     var text = lines.join("\n")
@@ -217,10 +225,12 @@ func start_reading() {
 }
 
 func add_the_definitions(lines: List<String>) {
+    printed_definers = List<SpiteCompiler.WrittenStatement>()
     var index = 0
     while index < definers.count() {
         var definer = definers[index]
         if holds_the_definer(definer) and is_first_definer(definer, index) {
+            printed_definers.append(definer)
             var printer = Printers.Spite.StatementPrinter(definer)
             var printed = printer.lines_at("    ")
             printed.each(lines.append)
@@ -348,6 +358,27 @@ func read_a_name(name: String) {
     if watched.contains(name) and not reads.contains(name) {
         reads.append(name)
     }
+    read_a_getter(name)
+}
+
+# ../../../spite_documentation/markup.md#a-call-reads-what-its-function-reads
+func read_a_getter(name: String) {
+    fallback not attribute_names.contains(name) and not names_a_local(name)
+    var getter = getter_of(name)
+    var function = function_declarations[getter]
+    fallback function and function.parameters.is_empty()
+    var callee = AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression(getter)
+    read_a_called_name(callee)
+}
+
+func getter_of(name: String): String {
+    if not name.starts_with("_") {
+        return "get_{name}"
+    }
+    var name_length = name.length()
+    var bare = name.slice(1, name_length)
+    crash bare
+    return "_get_{bare}"
 }
 
 func is_a_local(name: String): Boolean {
@@ -733,6 +764,10 @@ func accepts_a_region(printed: String, line: Integer): Boolean {
     add_the_definitions(lines)
     var definitions = lines.join("\n")
     region_definitions[index] = definitions
+    piece_definers["_live_in_{index}"] = printed_definers
+    piece_lines["_live_{index}"] = line
+    piece_lines["_live_in_{index}"] = line
+    piece_lines["_live_hand_{index}"] = line
     used_definers.each(copied_definers.append)
     note_the_reads(index)
     note_the_writes(printed, line)
@@ -890,6 +925,40 @@ func add_the_takes(lines: List<String>) {
         lines.append("}")
         place = place + 1
     }
+}
+
+# ../../../spite_documentation/markup.md#an-error-in-a-live-piece-names-its-line
+func place_a_piece(declaration: SpiteCompiler.Declaration) {
+    fallback declaration.class == AbstractSyntaxTree.Shapes.Declarations.FunctionDeclaration and declaration.body
+    var line = piece_lines[declaration.name]
+    fallback line
+    var lines = SourceLines()
+    var copied = piece_definers[declaration.name]
+    if copied {
+        var start = 1
+        if declaration.name.starts_with("_live_in_") {
+            start = 0
+        }
+        var copies = List<SpiteCompiler.WrittenStatement>()
+        var index = 0
+        while index < copied.count() {
+            var copy = declaration.body.statements[start + index]
+            crash copy
+            copies.append(copy)
+            index = index + 1
+        }
+        lines.follow(copied, copies)
+    }
+    var value = piece_values[declaration.name]
+    if value {
+        var last = declaration.body.statements.last()
+        crash last
+        crash last.class == AbstractSyntaxTree.Shapes.Statements.AssignmentStatement and last.value
+        lines.follow_a_value(value, last.value)
+    }
+    lines.pin(declaration.body.statements, line)
+    lines.note(declaration.line, line)
+    lines.hold(file.path)
 }
 
 # ../../../spite_documentation/markup.md#a-live-block-among-the-children
@@ -1051,6 +1120,7 @@ func add_the_members() {
     var text = lines.join("\n")
     var made = generated.parsed_declarations(text, generated.next_line)
     made.each(generated.add_a_declaration)
+    made.each(place_a_piece)
     made.each(splice_a_region)
     made.each(note_a_passed_list)
     add_the_written_calls()
@@ -1109,6 +1179,7 @@ func add_the_setters(lines: List<String>) {
         var setter = generated.setter_of(name)
         var calls = calls_of(name)
         if not calls.is_empty() and not written_setters.contains(setter) {
+            generated.write_the_type(name, written)
             lines.append("func {setter}(value: {written}) \{")
             lines.append("    attributes[\"{name}\"].value = value")
             calls.each(lines.append)
