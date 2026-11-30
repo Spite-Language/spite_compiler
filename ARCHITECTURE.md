@@ -473,6 +473,23 @@ a mention found, merges those files once all are read, moves to the next token, 
 classes are read and merged in the order nested calls took. Every step moves an index forward or empties the found
 files, and a reading is added only for a file not yet read, so the steps end without a cap.
 
+Only what a reading names is read (#694). `read_the_program` reads a program file nothing named only when a `load`
+names its folder; any other one is left unread, and when the entry's loads are judged its tokens are lexed for the
+mentions alone, so the judgement stays the one a reading would give. `follow_the_root` lexes a root's files and
+parses only the ones that write a `load`, and a standard library file parsed by `tree_to_ask_about` is not parsed
+again when it is read (`parsed_once`). A reflection walk reads its classes late, through
+`Instances.read_later_class`, which also merges a class of several files; `Folded.NarrowedReads` answers a name, a
+position, `first()` and `is_empty()` over `nested_classes` or `Spite.Class.instances` from as few files as settle it,
+and `CopiesWritten` reads the whole program for written copies only when the walked file is a generic class.
+A late read checks the unions of a generic class it brings in once the resolver's own pass has run, and runs what
+`symbols` runs over the program files it brings in (`SymbolTable.check_the_late_reads`): the doubled paths, the
+repeated unions and types (`late_repeats` picks the repeats a late file is in, `Fixes.Symbols.EveryFix.fixed_late`
+moves them) and the mapping
+rules that read files (`Validators.Mapping.EveryRule.check_the_late`). A session
+(`--repl`) still reads every program file, and `Types.check_a_class_member` reads them all before it names who
+declares an unknown name. `follow_the_root` parses a file that may hold a build condition (`if build.`, `if true`)
+as well, since judging one reads `Build` as it always did.
+
 ## The resolver and the reflection builder
 
 A class too large for one file keeps its fields in one state object, and each concern is a class beside it that takes

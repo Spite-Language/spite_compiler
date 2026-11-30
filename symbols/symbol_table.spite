@@ -49,9 +49,12 @@ var generated_texts = Dictionary<String, String>()
 var typed_texts = Dictionary<String, String>()
 var markup_paths = List<String>()
 var trees_asked_about = Dictionary<String, AbstractSyntaxTree.Shapes.SourceFile>()
+var tokens_asked_about = Dictionary<String, List<AbstractSyntaxTree.Tokens.Token>>()
 var declared_unions = Dictionary<String, String>()
 var repeated_declarations = List<Repetition>()
 var preloads = Preloads()
+var scanned_for_mentions = List<String>()
+var waiting_scans = List<Mapping.ClassFile>()
 
 func SymbolTable(starting_map: Mapping.FolderMap) {
     map = starting_map
@@ -93,7 +96,7 @@ func read_one_class(class_file: Mapping.ClassFile) {
     if not is_generated {
         parsing.budgeted_class = class_file.simple_name
     }
-    var tree = parsing.run()
+    var tree = parsed_once(parsing, class_file, is_generated)
     if may_rewrite(class_file.path, is_generated) {
         var doubled = Fixes.AbstractSyntaxTree.DoubledPath.Fix(this, tree, class_file.simple_name)
         var undoubled = doubled.shortened(parsing.tokens, text)
@@ -139,10 +142,29 @@ func read_one_class(class_file: Mapping.ClassFile) {
         note_the_asserts(class_file.path, tokens)
     }
     files[class_file.path] = tree
+    trees_asked_about.remove_at(class_file.path)
+    tokens_asked_about.remove_at(class_file.path)
     paths_read.append(class_file.path)
     class_files[class_file.path] = class_file
     var reading = MentionReading(tokens, class_file.namespace)
     readings.append(reading)
+}
+
+# ../ARCHITECTURE.md#mentioned-classes-are-read-from-a-stack
+func parsed_once(
+    parsing: AbstractSyntaxTree,
+    class_file: Mapping.ClassFile,
+    is_generated: Boolean,
+): AbstractSyntaxTree.Shapes.SourceFile {
+    var asked = trees_asked_about[class_file.path]
+    var asked_tokens = tokens_asked_about[class_file.path]
+    var is_kept_as_written = not may_rewrite(class_file.path, is_generated) and keeps_the_comments(class_file.path, is_generated)
+    if asked and asked_tokens and is_kept_as_written and not is_generated and not typed_texts.contains(class_file.path) {
+        parsing.tokens = asked_tokens
+        parsing.check_the_budget_of(asked)
+        return asked
+    }
+    return parsing.run()
 }
 
 # ../../spite_documentation/style.md#the-compiler-fixes-what-has-one-fix
@@ -317,6 +339,7 @@ func tree_to_ask_about(class_file: Mapping.ClassFile): AbstractSyntaxTree.Shapes
     var parsing = AbstractSyntaxTree(class_file.path, class_file.namespace, text)
     var tree = parsing.run()
     trees_asked_about[class_file.path] = tree
+    tokens_asked_about[class_file.path] = parsing.tokens
     return tree
 }
 
@@ -814,9 +837,53 @@ func follow_the_root(folder: String, from_the_library: Boolean) {
 
 func follow_a_files_loads(class_file: Mapping.ClassFile) {
     fallback not files[class_file.path]
+    fallback may_load(class_file)
     var tree = tree_to_ask_about(class_file)
     fallback tree
     read_the_loads(class_file, tree)
+}
+
+# ../ARCHITECTURE.md#mentioned-classes-are-read-from-a-stack
+func may_load(class_file: Mapping.ClassFile): Boolean {
+    var reading_check = gathering.reading_check_of(class_file.path)
+    fallback not gathering.has_failed(reading_check)
+    var file_path: Path? = class_file.path
+    crash file_path
+    var file = File(file_path)
+    var text = file.read_as_string()
+    fallback text
+    var first_line = 1
+    var lexer = AbstractSyntaxTree.Lexer(text, first_line)
+    var tokens = lexer.tokens_of()
+    var index = 0
+    while index < tokens.count() {
+        var token = tokens[index]
+        if token.kind == 'keyword_load' or token.kind == 'keyword_preload' {
+            return true
+        }
+        if token.kind == 'keyword_if' and opens_a_build_condition(tokens, index + 1) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+# ../../spite_documentation/programs.md#compile-time-settings-build
+func opens_a_build_condition(tokens: List<AbstractSyntaxTree.Tokens.Token>, start: Integer): Boolean {
+    var index = start
+    while index < tokens.count() {
+        var token = tokens[index]
+        if token.kind == 'keyword_true' or token.kind == 'keyword_false' {
+            return true
+        }
+        if token.kind == 'name' {
+            return token.text == "build"
+        }
+        fallback token.kind == 'not' or token.kind == 'open_parenthesis'
+        index = index + 1
+    }
+    return false
 }
 
 func note_a_library(
@@ -1420,6 +1487,7 @@ func namespace_folders(): List<Mapping.MappedFolder> {
     return found
 }
 
+# ../../spite_documentation/compiler.md#every-function-is-checked
 func read_the_program() {
     var every = map.every_class()
     var root = map.roots.first()
@@ -1430,10 +1498,154 @@ func read_the_program() {
         var is_the_programs = is_inside_the_root(class_file.path, root.path)
         var is_left_out = is_unchosen(class_file.path)
         if is_the_programs and not is_left_out and not files[class_file.path] {
-            read_class(class_file)
+            read_or_note(class_file, root)
         }
         index = index + 1
     }
+}
+
+# ../../spite_documentation/compiler.md#every-function-is-checked
+func read_or_note(class_file: Mapping.ClassFile, root: Mapping.MappedFolder) {
+    var holding = map.root_holding(class_file.path)
+    crash holding
+    var inspection = CommandLine.Inspection()
+    var a_line_may_name_it = inspection.has_a_session(build_flags)
+    if holding.path != root.path or a_line_may_name_it or reopens_a_class_from_outside(class_file, root) {
+        read_class(class_file)
+    } else {
+        note_the_mentions_of_an_unread(class_file)
+    }
+}
+
+# ../../spite_documentation/classes_and_files.md#reopening-a-class
+func reopens_a_class_from_outside(class_file: Mapping.ClassFile, root: Mapping.MappedFolder): Boolean {
+    var found = map.class_files_of(class_file.namespace)
+    var index = 0
+    while index < found.count() {
+        var other = found[index]
+        if not is_inside_the_root(other.path, root.path) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+# ../../spite_documentation/style.md#the-compiler-fixes-what-has-one-fix
+func note_the_mentions_of_an_unread(class_file: Mapping.ClassFile) {
+    fallback judges_the_loads
+    waiting_scans.append(class_file)
+    while not waiting_scans.is_empty() {
+        var next = waiting_scans.remove_first()
+        crash next
+        scan_for_mentions(next)
+    }
+}
+
+func scan_for_mentions(class_file: Mapping.ClassFile) {
+    fallback not files[class_file.path] and not scanned_for_mentions.contains(class_file.path)
+    scanned_for_mentions.append(class_file.path)
+    fallback not map.is_implicit(class_file.path)
+    var file_path: Path? = class_file.path
+    crash file_path
+    var file = File(file_path)
+    var text = file.read_as_string()
+    fallback text
+    var first_line = 1
+    var lexer = AbstractSyntaxTree.Lexer(text, first_line)
+    var tokens = lexer.tokens_of()
+    var index = 0
+    while index < tokens.count() {
+        var token = tokens[index]
+        if token.kind == 'class_name' {
+            var written = written_name_at(tokens, index)
+            note_a_mention(written, class_file.namespace)
+            index = index + token_count(written)
+        } else {
+            index = index + 1
+        }
+    }
+}
+
+func note_a_mention(written: String, from_namespace: String) {
+    var found = find_files(written, from_namespace)
+    if found.count() > 0 {
+        note_the_mention(found, from_namespace)
+        found.each(waiting_scans.append)
+    } else {
+        note_a_mention_through(written, from_namespace)
+    }
+}
+
+# ../../spite_documentation/compiler.md#every-function-is-checked
+func check_the_late_reads(late_paths: List<String>) {
+    var root = map.roots.first()
+    fallback root
+    var library = Mapping.LibraryFile()
+    var own = List<String>()
+    var index = 0
+    while index < late_paths.count() {
+        var path = late_paths[index]
+        var is_the_programs = is_inside_the_root(path, root.path) and not library.holds(path)
+        if is_the_programs and not generated_texts.contains(path) and not typed_texts.contains(path) {
+            own.append(path)
+        }
+        index = index + 1
+    }
+    fallback not own.is_empty()
+    var repeats = late_repeats(own)
+    repeats.each(repeated_declarations.append)
+    var fixing = Fixes.Symbols.EveryFix()
+    fixing.fixed_late(this, own, repeats)
+    var rules = Validators.Mapping.EveryRule()
+    rules.check_the_late(map, this, own, repeats)
+}
+
+# ../../spite_documentation/classes_and_files.md#a-union-or-type-two-classes-declare
+func late_repeats(late_paths: List<String>): List<Repetition> {
+    var late = List<Repetition>()
+    if not late_paths.any(declares_a_shared_kind) {
+        return late
+    }
+    var finding = RepeatedDeclarations(this)
+    var every = finding.run()
+    var index = 0
+    while index < every.count() {
+        var repeat = every[index]
+        if holds_a_late_tree(repeat, late_paths) {
+            late.append(repeat)
+        }
+        index = index + 1
+    }
+    return late
+}
+
+func holds_a_late_tree(repeat: Repetition, late_paths: List<String>): Boolean {
+    var index = 0
+    while index < repeat.trees.count() {
+        var tree = repeat.trees[index]
+        if late_paths.contains(tree.path) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+# ../../spite_documentation/classes_and_files.md#a-union-or-type-two-classes-declare
+func declares_a_shared_kind(path: String): Boolean {
+    var tree = files[path]
+    fallback tree
+    var index = 0
+    while index < tree.declarations.count() {
+        var declaration = tree.declarations[index]
+        var is_a_union = declaration.class == AbstractSyntaxTree.Shapes.Declarations.UnionDeclaration
+        if is_a_union or declaration.class == AbstractSyntaxTree.Shapes.Declarations.TypeDeclaration {
+            return true
+        }
+        index = index + 1
+    }
+    return false
 }
 
 # ../../spite_documentation/classes_and_files.md#reopening-a-class
