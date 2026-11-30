@@ -483,7 +483,8 @@ position, `first()` and `is_empty()` over `nested_classes` or `Spite.Class.insta
 and `CopiesWritten` reads the whole program for written copies only when the walked file is a generic class.
 A late read checks the unions of a generic class it brings in once the resolver's own pass has run, and runs what
 `symbols` runs over the program files it brings in (`SymbolTable.check_the_late_reads`): the doubled paths, the
-repeated unions and types (`Fixes.Symbols.EveryFix.fixed_late`, only the repeats a late file is in) and the mapping
+repeated unions and types (`late_repeats` picks the repeats a late file is in, `Fixes.Symbols.EveryFix.fixed_late`
+moves them) and the mapping
 rules that read files (`Validators.Mapping.EveryRule.check_the_late`). A session
 (`--repl`) still reads every program file, and `Types.check_a_class_member` reads them all before it names who
 declares an unknown name. `follow_the_root` parses a file that may hold a build condition (`if build.`, `if true`)
