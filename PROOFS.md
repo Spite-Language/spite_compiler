@@ -2660,18 +2660,27 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
 
 ### Singletons that make each other in a circle are an error
 
-- **Status**: built (D1444).
+- **Status**: built (D1444; circles that read nothing allowed by spite_compiler#456).
 - **Rule**: following every attribute of every singleton through the objects those attributes make, a path back to
-  the start is refused ([classes_and_files.md](../spite_documentation/classes_and_files.md#singletons)). An
-  attribute whose default constructs its class links to it: "binds" for a singleton, "makes" for an ordinary
-  object. A circle is refused when a singleton is on it, told from the last singleton on it, at that singleton's
-  attribute that starts the rest: "singleton 'Metronome' makes 'Tick', which binds 'Metronome': singletons initialise
-  each other in a circle, ...". A circle of ordinary objects alone is not this rule.
+  the start is refused when a class on its circle reads, while it is made, an attribute that closes the circle
+  ([classes_and_files.md](../spite_documentation/classes_and_files.md#singletons)). An attribute whose default
+  constructs its class links to it: "binds" for a singleton, "makes" for an ordinary object. The links are grouped
+  into circles (`model/binding_circles.spite`, the strongly connected classes of `CallCycles`); a class reads a link
+  when its name (or `this.` name) is written in a default, a constructor, or a function of the class they reach by
+  name, a local of the same name counted too. A refused circle has a singleton on it, told from the last singleton
+  on it, at that singleton's attribute that starts the rest: "singleton 'Metronome' makes 'Tick', which binds
+  'Metronome': singletons initialise each other in a circle, ...". A circle of ordinary objects alone is not this
+  rule.
+- **Why an allowed circle is safe**: a singleton on a circle is held in its slot (at 64) as soon as it is allocated,
+  and the same thread asking for it again while it is made is handed that object instead of halting; since nothing
+  on the circle reads a link while it is made, nobody sees the attributes not yet given. Another thread still waits
+  until it is made.
 - **Falls back**: a circle only a constructor's body closes, which this does not follow, halts at run time,
   "spite: singleton ...: singletons initialise each other in a circle".
-- **Lives in**: `validators/name_resolution/singleton_circle`.
+- **Lives in**: `validators/name_resolution/singleton_circle`, `model/binding_circles.spite`,
+  `low_intermediary_representation/lowering/singletons.spite`.
 - **Checked by**: conformance/singleton_circle, conformance/singleton_circle_through_an_object;
-  tests/singleton_circle.
+  tests/singleton_circle, tests/singletons_bind_each_other.
 
 ### Objects that make each other in a circle are an error
 
