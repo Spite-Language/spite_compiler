@@ -988,9 +988,16 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
 ### Whether a function writes a parameter
 
 - **Status**: built.
-- **Rule**: `function_writes_parameter(...)` and `.is_mutated` fold: a write is an attribute or item set, a call
-  that writes, passing it to a written parameter, or storing it where a later write could reach it; reassigning,
-  copying plain values out and writing a singleton are not; where it cannot tell, true
+- **Rule**: `function_writes_parameter(...)` and `.is_mutated` fold: a write is an attribute or item set, a call that
+  writes, or passing it to a written parameter; storing it is not (Mortaro left it to performance, 2026-11-26: "you
+  tell me whats best performance"): `_write_value` writes only `this`, a function keeps the slots it stores into
+  `this` or a parameter (`stored`), a caller adds them to what the holding locals hold (`contents`, locals joined when
+  one is named from or read out of another), and a write to something read out of a holder marks what it holds (`h:`
+  slots, which count as the parameter); a value call in an observer nothing subscribes to never runs, so it writes
+  nothing; reassigning, copying plain values out and writing a singleton are not; a call through a function-value
+  parameter writes what it hands on only where the function a caller hands in writes that parameter
+  (`written_through_values`, resolved at each call that hands a known function, and counted as written when asked
+  without a call); where it cannot tell, true
   ([metaprogramming.md](../spite_documentation/metaprogramming.md#walking-a-programs-structure)).
 - **Buys**: generic code skips a copy a callee never writes.
 - **Falls back**: true for an unknown function value, a member template or a function with a `Spite.*` parameter.
@@ -2243,24 +2250,141 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
 
 ### A pass whose inputs did not change is skipped in a fixed-point loop
 
+- **Status**: built (spite_compiler#421): the five obligations below are proved, the optimisation report names the
+  first that fails for each loop, and a production build runs each loop that meets them as a
+  [worklist](OPTIMIZATIONS.md#a-fixed-point-loop-revisits-only-the-passes-whose-inputs-changed).
+- **Rule**: in `changed = true; while changed { changed = false; list.each(f) }` (`f` a function of the loop's class,
+  taken on `this`), the pass `f(item)` is skipped when nothing it reads has changed since its last run, and every
+  other pass runs in list order, so writes and their order stay as written: a skipped pass would read the same
+  values, take the same path and write what is already there. Which passes read what is decided while compiling
+  (no table filled while the loop runs, no check choosing a path; Mortaro, 2026-11-13). D2270 lets the compiler
+  build, once before the loop, the reverse of the relation the passes list their callees in, and revisit a pass
+  only when it is new since the loop last ran, or it or a callee it listed changed its own entries. The pass
+  group is `f` and every function of its class it reaches on `this`, called or taken as a value; a call on
+  another object of the class refuses the loop. Five obligations, each proved from the code on every compilation
+  (no declared or trusted law; when one fails the loop runs as written):
+  1. [every key a pass reads another item's entries under is one it listed](#a-key-a-pass-reads-under-is-one-it-listed);
+  2. [the list the passes add new items to is drained before the loop](#a-pass-adds-new-items-only-before-a-fixed-point-loop);
+  3. [what a pass writes for itself is scratch or put back](#state-every-pass-writes-before-reading-is-dead-after-a-fixed-point-loop);
+  4. [a pass changes what others read only through its own entries](#a-pass-changes-what-others-read-only-through-its-own-entries);
+  5. no pass may take a `fallback`: a skipped pass would have written the fallback ring, which a later crash
+     prints (D1747). A loop that fails only this one still runs as a worklist, which writes one ring line
+     (`spite.skipped`) after each round that skipped a pass, so the crash report says passes were left out.
+- **Missing**: for `Facts.study` the report names (1) the bound on the search, spent by round 6, (4)
+  `read_function` handing on `bodies`, which the [write facts](#whether-a-function-writes-a-parameter) say the
+  passes write (storing a value counts as writing it, and `List.append` stores; so a function's body counts as loop
+  state), and (5) the `fallback`s every pass takes, which the worklist answers with its `spite.skipped` line.
+  `ExactSums.study` (`vector_loops`) joins its arguments' facts into its callee's parameter facts, so it
+  reads the callee's state to join into it; skipping is right only if `Exact.joined` absorbs a fact it has joined
+  before, which a later batch proves from `Exact.joined`.
+  Measured by hand on one self-build round (batch w421b, the loop rewritten in a probe copy only): 2 Facts
+  objects, 6,669 calls, 28,017 passes instead of 22,442,574, `pending` never grew in the loop, and the built
+  compiler was byte-identical. `--check` of the compiler took 30.0 s instead of 45.4 s.
+- **Falls back**: every pass runs every round. The optimisation report lists each such loop under "Fixed-point
+  loops that run every pass", with the first refusal of each obligation that fails.
+- **Lives in**: `proofs/fixpoint_loops` (`LoopShape` finds the loop, `PassGroup` the passes, `Scratch` proves (3),
+  `StateUses` with `ListedKeys` proves (1), (2), (4) and (5), `LoopStudy` gathers them), run first among the high
+  passes.
+- **Checked by**: tests/fixpoint_loops_reported (one loop meeting every obligation, and one refused by each),
+  tests/fixpoint_rounds, tests/fixpoint_shared_writes, tests/fixpoint_callers (output only).
+
+### A key a pass reads under is one it listed
+
+- **Status**: built (spite_compiler#421), for the report.
+- **Rule**: state other passes read (an attribute a pass reads through `contains` outside the test before an
+  `append`, or an entry of a `Dictionary` it reads) is read only under the pass's own item (an attribute every pass
+  sets to its item first, or the item itself) or under a key the pass has listed by then: an `append` to the entry
+  of a `Dictionary` under its own item, after `if not entry.contains(key)` or in it, lists `key`. A key is followed as
+  a symbol of the function's parameters and of what the loop does not change (`function.key()` of a parameter); a
+  function that lists its parameter on every way out lists the argument for its caller, and a key listed at every
+  call of a function is listed in it. A text key whose own item is told apart from another's only by the separator
+  after it (`"{key}|{slot}"`) is refused too: no proof shows a key never holds the separator.
+  - **What a function cannot show its callers show.** A read under a key a function names only through its
+    parameters (`lists_a_return(key, slot)` reading `returned[key]`) is a requirement on the function, checked at
+    every call inside the passes with the arguments put in (a call from outside the passes runs outside the loop);
+    a parameter passed `null` meets any requirement about it. Inside the function its own requirements hold (a recursive call is shown
+    from them), and a function that shows a need only through them keeps them for the next round, so a requirement
+    is not dropped by the round it made true. A read under the
+    pass's own item needs no listing wherever the item is handed. A need that a key a parameter names is listed is
+    passed to the callers as it is; only a deeper one is widened to a walk. What a function leaves for its callers
+    keeps facts at most two list elements deep (`node.children[*].children[*]`), so a recursive walk's summary stops
+    growing; a deeper fact follows from the walk's summary when it is asked.
+  - **Two walks of one tree.** A call `walk(value)` of a pass function leaves the fact that `walk` ran on `value`.
+    For a walker that tests its parameter's class (a `switch`), the facts it leaves on every way out where the
+    parameter is of class `C` are its summary for `C` (an arm's facts survive the join of the chain as facts that
+    hold where the value is of that class). Where a value's class is known (its parameter's class, or a class test
+    around it), that it was walked gives the summary for its class, so `look(value)` before `roots(value)` lists
+    the key of every call `roots` meets: `look` lists `call.function.key()` for a `Call` and walks its receiver and
+    each argument, and `each(look_present)` walks every element of a list. A requirement a function meets only for
+    one class of its parameter is passed to its callers for that class only; one that grows through a recursion is
+    widened to "this parameter was walked", which is what the walk's summary repeats.
+  - A local assigned again, or whose value has no symbol, is its own symbol, and what was listed of it is
+    dropped when it is assigned and at the start of a loop that assigns it.
+  - The search is bounded: at most 400 facts follow from what a point lists, and at most 5,000 such closures are
+    worked out for one loop. Past that nothing more follows, and the loop is refused under (1), so a proof that would
+    take too long only keeps the loop as written. A proof whose summaries still change after 64 rounds is refused
+    under (1) too; the report names which bound stopped it, before any refusal found on the way.
+- **Falls back**: the loop runs every pass. **Lives in**: `proofs/fixpoint_loops/listed_keys.spite`,
+  `state_uses.spite`. **Checked by**: tests/fixpoint_loops_reported.
+
+### A pass adds new items only before a fixed-point loop
+
+- **Status**: built (spite_compiler#421), for the report.
+- **Rule**: an `append` to the list the function drains before the loop
+  (`while not waiting.is_empty() { key = waiting.remove_last(); if not list.contains(key) { list.append(key); f(key) } }`)
+  sits under `if not list.contains(key) and ...` with the rest of the condition reading only what the loop does
+  not change, and nothing else adds to or replaces the loop's list. A pass reads only its item, what the loop does
+  not change and the entries of (1), so a pass run again with nothing changed meets the keys it met when the drain
+  ran it, every one of them already in the list: the `append` never runs inside the loop.
+- **Falls back**: the loop runs every pass. **Lives in**: `proofs/fixpoint_loops/loop_study.spite`,
+  `state_uses.spite`. **Checked by**: tests/fixpoint_loops_reported.
+
+### A pass changes what others read only through its own entries
+
+- **Status**: built (spite_compiler#421), for the report.
+- **Rule**: every attribute the passes write ([whether a function writes a parameter](#whether-a-function-writes-a-parameter))
+  is scratch or put back (3), the loop's flag, or loop state written only as: an `append` under
+  `if not same.contains(value)` (or after `fallback not same.contains(value)`), a new list stored into a
+  `Dictionary` entry found missing, or anything inside a block that adds the pass's own entry (keyed by its item)
+  after such a test and sets the flag; that block runs once for each entry. State other passes read is changed only
+  inside such a block, so every change of what another pass reads sets the flag and names its own item. A new empty
+  list stored into the pass's own entry found missing belongs to the block after it, in the same block of statements
+  with no `return` between, that binds that entry and tests `if not entry.contains(value)` before appending `value`
+  and setting the flag: on the way that made the entry, the entry is empty, so the test is true and the flag is set
+  (`if not marks[current_key] { marks[current_key] = List<String>() }` before `note`'s append). A new object
+  stored into the pass's own entry found missing by an `if` of the pass function itself, with no `return` before
+  it, is made on the item's first pass, which the drain runs (2): in the loop the entry is always there, and the
+  loop's first round runs every pass after the drain. The flag is
+  set only there and never read by a pass, and no pass hands the loop's state to anything else.
+- **Falls back**: the loop runs every pass. **Lives in**: `proofs/fixpoint_loops/state_uses.spite`,
+  `own_entries.spite`.
+  **Checked by**: tests/fixpoint_loops_reported.
+
+### A one-entry memo answers by its key alone
+
 - **Status**: missing (spite_compiler#421).
-- **Rule**: in `changed = true; while changed [and round < limit] { changed = false; list.each(f) [round = round + 1] }`
-  (or the same loop by index), the pass `f(item)` is skipped when nothing it read since its last run has changed,
-  and every other pass runs in list order, so rounds, writes and their order stay as written. A skipped pass would
-  read the same values, take the same path and write what is already there. It holds when: `f` does no IO and
-  depends on no address; every read of state the loop writes is recorded per item (an attribute of one object, a
-  key of a `Dictionary`, an item of a `List` used as a set), skipping reads its own run wrote first; every write
-  that changes a recorded value marks its readers to run again, the writer included (an `append` that is not
-  guarded by `contains` marks its own pass every time); and state every pass writes before reading (a scratch
-  attribute) is never read after the loop before it is written again.
-- **Missing**: all of it. The two loops it is for do not meet it as written: `Holders.keys_of` (reached from
-  `ExactSums.spread_through`) keeps a one-entry memo, `defined_function`, that every pass reads and the next pass
-  overwrites, so recording reads marks every pass that reaches it as changed each round, unless a memo whose
-  answer depends only on its key is proven; and both loops leave scratch attributes (`current_key`, `aliases`,
-  `local_wholes`, `is_local`, `Operands.defines`) whose deadness after the loop no proof answers today.
-- **Falls back**: every pass runs every round.
-- **Checked by**: tests/fixpoint_rounds (40 rounds, values flowing against the list order, a scratch attribute and a
-  memo read after the loop, an unguarded `append`, and a loop stopped by its round limit).
+- **Rule**: a pair of attributes `key` and `answer` used only as `if key != asked { answer = made_from(...); key = asked }`
+  is a memo: reading it is not a read of loop state, and writing it is not a change, when what fills `answer`
+  reads only state the loop does not write and values the caller names by `asked` (in `Holders.keys_of`,
+  `defined_function` and `definition_lists`, filled from `program.lowered_functions[function_index]`, passed with
+  its own index by every caller).
+- **Missing**: all of it. **Falls back**: the memo is loop state, so every pass that reaches it reads what the pass
+  before wrote. **Checked by**: tests/fixpoint_rounds (`remembered_for` and `remembered_weight`).
+
+### State every pass writes before reading is dead after a fixed-point loop
+
+- **Status**: built (spite_compiler#421), for the report: `proofs/fixpoint_loops/scratch.spite`. An attribute every
+  pass writes only between `var saved = this.name` and `this.name = saved`, with no return between, is put back.
+- **Rule**: an attribute every path of a pass writes before it reads it (`ExactSums.local_wholes`, `is_local`,
+  `current`, `Operands.defines`; `Facts.current_key`, `aliases`, `held_locals`, `moved_locals`) carries nothing from
+  one pass to the next, so it is not loop state, when nothing after the loop reads it before writing it again.
+  Proved over the pass group: every read of the attribute follows a write on every way to it, counting at the
+  start of a function only what every call of it (a value taken counts as a call) has written, and no function
+  outside the passes reads it. A read that is only the object of a call whose function never uses its object (no
+  `this` in its body, like `aliases.add_all(found, slots)`) reads nothing the attribute holds.
+- **Missing**: the worklist that uses it. **Falls back**: the attribute is loop state written by every pass, so
+  every pass marks every other. **Checked by**: tests/fixpoint_rounds (`visiting`, read after the loop),
+  tests/fixpoint_loops_reported.
 
 ### Passes that write only what they alone reach
 
