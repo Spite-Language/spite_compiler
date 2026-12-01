@@ -502,6 +502,18 @@ rules that read files (`Validators.Mapping.EveryRule.check_the_late`). A session
 names who declares an unknown name. `follow_the_root` parses a file that may hold a build condition (`if build.`, `if true`)
 as well, since judging one reads `Build` as it always did.
 
+## A class of the library keeps its key
+
+Every class of the standard library is in a `spite/` folder of the library (`common/spite/string.spite`), so each is
+`Spite.<Name>` (spite_compiler#706). Inside the compiler a class is known by its key, and every class kept the key it
+had before the move: `Mapping.StandardLibrary.key_of` drops the implied `Spite.` from a library class's key unless the
+class is one the compiler builds itself (`keyed_in_the_namespace`: `Spite.Class`, `Spite.Function` and the other
+reflection and machinery classes), so `String` is still `"String"` and `Spite.Class` still `"Spite.Class"`. No
+program sees a key: a name is looked up from the nearest class outwards and reaches the library last
+(`SymbolTable.find_files`, then `FolderMap.library_class_files_of`, which takes `X` and `Spite.X` alike), a library
+class answers `Spite.<Name>` as its dotted name (`DescribedNames.dotted_name_of`), and a check that reads a name as
+written asks `FolderMap.key_reached` for the key the name reaches.
+
 ## The resolver and the reflection builder
 
 A class too large for one file keeps its fields in one state object, and each concern is a class beside it that takes
