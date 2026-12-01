@@ -2884,7 +2884,8 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
 
 ### A function taking a union or a `type` is copied per argument type
 
-- **Status**: built (spite_compiler#496, #414, D2500; the standard library's and generic classes' functions by #507).
+- **Status**: built (spite_compiler#496, #414, D2500; the standard library's and generic classes' functions,
+  constructors and variadic parameters by #507).
 - **Rule**: a call handing a class to a function whose parameter is a `union`, a `type` or a generic holding one (of
   the program, of the standard library, or of a generic class inside its copy per `$T`) calls a copy whose
   parameter is that class, and the copy is checked as if written for it, so nothing
@@ -2899,12 +2900,17 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
   assigns or copies into an untyped local keeps its declared type (`TypedCopies.keeps_its_type`), `==` on a copied
   parameter compares it as its declared type (`TypedCopies.as_declared`), and the function as written is built
   first and dropped by `unreached_functions` when no call reaches it.
-- **Missing**: a value whose class is known only while running reaches the function as written; constructors,
-  conversions, presets and variadic parameters are compiled once (#507).
+- **Constructors and variadic parameters**: a constructor is copied like any function (`Calls.constructed_as`, the
+  copy keeps the constructor's `declared`), and a variadic parameter is copied when every value given to it is of one
+  class (`Collections.gathered_list_by_class` gathers a `List` of that class, each value's own statements kept in
+  order). A conversion is met only by the class it names and a preset takes no argument, so neither has a copy.
+- **Missing**: a value whose class is known only while running, and a variadic list of values of several classes,
+  reach the function as written.
 - **Falls back**: the copy's mistake with ", in its copy for (Link, Chain) that the call at line 10 in Zoo.Zoo makes".
 - **Lives in**: `high_intermediary_representation/building/typed_copies.spite`, `arguments.spite`, `calls.spite`.
 - **Checked by**: tests/type_parameter_copied_per_class, tests/union_parameter_copied_per_class,
-  tests/generic_class_function_copied_per_class,
+  tests/generic_class_function_copied_per_class, tests/constructor_copied_per_class,
+  tests/variadic_parameter_copied_per_class, conformance/type_member_written_in_a_constructor_copy,
   tests/list_of_a_class_where_a_type_is_wanted, tests/type_member_written_in_a_copy_that_fits,
   conformance/list_copy_appends_what_does_not_fit, conformance/type_member_written_in_a_copy.
 
