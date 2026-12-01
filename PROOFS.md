@@ -2146,7 +2146,8 @@ refuses nothing (D1781).
   another list or a dictionary and reading it back join two places into one family, and the items of joined lists
   are joined too. A family is used only as a set when it is searched (`contains`, `index_of`, or a
   [search loop](OPTIMIZATIONS.md#a-search-loop-over-such-a-list-is-one-lookup)), when no call writes it but `append`
-  (any other function of `List` that writes, and any the proof does not name, marks the family written), when none
+  (any other function of `List` that writes, and any the proof does not name, marks the family written; `==`, the
+  `equals` a list or a dictionary is given, only reads both), when none
   of its lists reaches code the proof does not follow (a foreign call, a function value, a call through a `type`, a
   conversion into a union or a shape, an answer one of those hands back, or the receiver of a function taken as a
   value: each taints the family, and the items of a tainted list are tainted too), and when its items are `String`s

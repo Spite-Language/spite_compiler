@@ -2816,7 +2816,8 @@ Lists that can meet (through names, parameters, answers, attributes, and the ite
 are one family, and a family is indexed when it is searched (`contains`, `index_of`, or the loop below) and:
 
 - nothing writes its lists but `append`: no `list[index] = `, `insert`, `prepend`, `remove_at`, `remove_last`,
-  `remove_first`, `clear`, `reverse`, `swap`, `truncate`, template or function the proof does not know;
+  `remove_first`, `clear`, `reverse`, `swap`, `truncate`, template or function the proof does not know (comparing
+  two lists with `==` only reads them, so a class's given `equals` comparing a list it holds keeps it a set);
 - none of its lists goes where the compiler cannot follow it: to a foreign function, a function value or a call
   through a `type`, into a union or a shape, or as the receiver of a function taken as a value;
 - its items are `String`s or whole numbers (a decimal's `NaN` is not equal to itself, so a list of decimals is never
@@ -5594,6 +5595,20 @@ compiles `_fused_is_lit_then_sum_brightness` and not `filter_is_lit`, which noth
 name (`_read_value`, `_settled`, `_attribute_defaults`) are kept, and so is a function another class's function
 called that nothing else reaches. A class whose objects only a dropped function made keeps its layout. **What a
 program can observe:** a smaller executable, and nothing else.
+
+## A count or a list of names makes no function
+
+`.functions` lists the `equals` a class is given ([reflection.md](../spite_documentation/reflection.md#a-class-and-an-instance-of-it)),
+and making that `equals` writes a function: its body compares every attribute, and the compiler compiles it. A folded
+`Folder.functions.count()`, `count_name_starts_with("check")` or list of the functions' names only needs to know the
+class is given one, so it counts it, or adds its name last, without making it. The function is made where a program
+reaches it: a call, `==`, a lookup by the name `equals` (`Point.functions["equals"]`), a walk over `.functions`, a
+pattern selection `equals` fits, and the tables a class keeps while running. A lookup by another name makes nothing.
+
+**What a program can observe:** nothing but time and size. The compiler's own folder check counts the functions of
+every class of the compiler; making their 580 given `equals` made the compiler's `--check` 6 times slower
+(spite_compiler#674), mostly through [the set proof](#a-list-used-as-a-set-keeps-a-hash-index), which read their
+list comparisons as writes.
 
 ## A list of lists cleared and filled with new lists keeps their room
 
