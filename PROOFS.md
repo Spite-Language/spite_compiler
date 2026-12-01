@@ -751,8 +751,8 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   `<=` and `>=`, and `==` both. A bound is a written decimal (a negative one too, which the builder writes as
   `-0.0 - 1000.0`), a named decimal nothing writes, another decimal local with a range, or a whole number with a range within 2^53 (exact in a `Double`); a range is kept within 2^62 either
   way like a whole number's, one side at a time until both are known (`name|floor`, `name|ceiling`). A decimal into a whole
-  number is proven when that floor range fits the whole type, since the cast fits exactly when the value is at
-  least the type's smallest and below its largest plus one; a `Double` into a `Float` when the local has any range,
+  number is proven when that floor range fits the whole type, since the cast fits exactly when the value is
+  above the type's smallest minus one and below its largest plus one (its whole part fits, D1892); a `Double` into a `Float` when the local has any range,
   since every value within 2^62 fits a `Float`. Rounding is not the proof's: the cast still drops the fraction toward
   zero and is still written on its own line (D2563).
 - **Why NaN and the infinities cannot slip through**: every comparison with NaN is false, and `!=` is true. So a
