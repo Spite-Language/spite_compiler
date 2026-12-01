@@ -988,12 +988,16 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
 ### Whether a function writes a parameter
 
 - **Status**: built.
-- **Rule**: `function_writes_parameter(...)` and `.is_mutated` fold: a write is an attribute or item set, a call
-  that writes, passing it to a written parameter, or storing it where a later write could reach it; reassigning,
-  copying plain values out and writing a singleton are not; a call through a function-value parameter writes what
-  it hands on only where the function a caller hands in writes that parameter (`written_through_values`, resolved
-  at each call that hands a known function, and counted as written when asked without a call); where it cannot
-  tell, true
+- **Rule**: `function_writes_parameter(...)` and `.is_mutated` fold: a write is an attribute or item set, a call that
+  writes, or passing it to a written parameter; storing it is not (Mortaro left it to performance, 2026-11-26: "you
+  tell me whats best performance"): `_write_value` writes only `this`, a function keeps the slots it stores into
+  `this` or a parameter (`stored`), a caller adds them to what the holding locals hold (`contents`, locals joined when
+  one is named from or read out of another), and a write to something read out of a holder marks what it holds (`h:`
+  slots, which count as the parameter); a value call in an observer nothing subscribes to never runs, so it writes
+  nothing; reassigning, copying plain values out and writing a singleton are not; a call through a function-value
+  parameter writes what it hands on only where the function a caller hands in writes that parameter
+  (`written_through_values`, resolved at each call that hands a known function, and counted as written when asked
+  without a call); where it cannot tell, true
   ([metaprogramming.md](../spite_documentation/metaprogramming.md#walking-a-programs-structure)).
 - **Buys**: generic code skips a copy a callee never writes.
 - **Falls back**: true for an unknown function value, a member template or a function with a `Spite.*` parameter.
