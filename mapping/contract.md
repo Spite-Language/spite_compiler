@@ -13,8 +13,10 @@ The program's folders: which class file each name reaches.
 - `folder_map.spite`'s `makes_a_class` is the one place that says whether a folder is a class: every root is one,
   given an implied class when it holds no file of its own (the program's entry class is its root, D2669, D2676);
   the library's folders are none (D2679).
-  `join_the_library_reopenings` gives a root class's file or folder named like a library class or folder the
-  library's name, so it reopens it, and `join_an_earlier_roots_reopenings` gives a loaded root's folder named like
+  the library's `spite/` folder is the implied namespace `Spite`: its classes keep the keys they had
+  (`StandardLibrary.key_of`, [ARCHITECTURE.md](../ARCHITECTURE.md#a-class-of-the-library-keeps-its-key)), and
+  `join_the_library_reopenings` joins only a root's own `spite/` folder to it, so `spite/string.spite` reopens `String`
+  while a root file named like a library class is the root's own class (spite_compiler#706); and `join_an_earlier_roots_reopenings` gives a loaded root's folder named like
   a root loaded before it that root's name, so a mod's folder named like the program reopens its classes (D2678).
 - `names.spite`: the last segment of a path, and the one right spelling of a name.
 - `misnamed.spite`: a file or folder of the program not named in snake_case that has one right spelling; the map
