@@ -512,7 +512,7 @@ reflection and machinery classes), so `String` is still `"String"` and `Spite.Cl
 program sees a key: a name is looked up from the nearest class outwards and reaches the library last
 (`SymbolTable.find_files`, then `FolderMap.library_class_files_of`, which takes `X` and `Spite.X` alike), a library
 class answers `Spite.<Name>` as its dotted name (`DescribedNames.dotted_name_of`), and a check that reads a name as
-written asks `FolderMap.key_reached` for the key the name reaches.
+written asks `FolderMap.key_reached` for the key the name reaches. A class's nested classes are the ones its key holds (`FolderMap.nested_classes_of`), so `Spite.nested_classes` lists the reflection classes and a walk over it never reads the whole library.
 
 ## The resolver and the reflection builder
 
