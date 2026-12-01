@@ -1053,6 +1053,26 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   (`add_the_reach`, `settle_the_reaches`), the proof `proofs/compile_time_facts` (`check_the_candidates`).
 - **Checked by**: tests/function_accesses, tests/run_time_accesses, tests/reads_through_other_classes.
 
+### Who calls whom
+
+- **Status**: built (spite_compiler#443).
+- **Rule**: `.calls` of a function holds every function of the program or its packages that its own code calls
+  directly, and `.called_by` every such function whose own code calls it: calls on any object, constructors, a
+  function value whose function is known at the call, a function handed to a call as an argument, and through a
+  `type` each class that fills it. A typed copy counts as the function as written, and the standard library's
+  functions and those the compiler writes are left out
+  ([reflection.md](../spite_documentation/reflection.md#who-calls-whom)).
+- **How**: the study (`building/facts.spite`, with `follows_attributes`) lists each function's direct callees; a
+  declaration's callees are those of the function and of its typed copies, and its callers every studied function
+  listing it, each mapped to the written function (`Facts.written_slot_of`). At each quiet point the builder settles
+  them (`Wrappers.settle_the_calls`) and fills each list from those found, each guarded by a fact, by a function of
+  its own on the list (`_calls_calls_<function>`, `_calls_called_by_<function>`); the proof answers every fact on the
+  finished program and halts the compiler if a callee or caller it finds was not among those built.
+- **Falls back**: a listed declaration carries no lists of its own and halts when asked them.
+- **Lives in**: `building/facts.spite` (`written_callees`, `written_callers`), `building/wrappers.spite`
+  (`add_the_calls`, `settle_the_calls`), `proofs/compile_time_facts`.
+- **Checked by**: tests/function_calls_and_callers.
+
 ### A quiet value changes nothing handed in and never halts
 
 - **Status**: built.

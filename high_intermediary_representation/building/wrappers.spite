@@ -368,6 +368,10 @@ func declaration_object(
         add_the_reach(made_given, declaration_model, declared)
         made_given["has_reach"] = writing.flag(true)
     }
+    if has_facts and with_accesses and feature_flags.has_feature("k") {
+        add_the_calls(made_given, declaration_model, declared)
+        made_given["has_calls"] = writing.flag(true)
+    }
     var calls_on_its_instance = declarations.is_written_for_the_program(model) and not model.is_singleton
     if calls_on_its_instance and feature_flags.has_feature("o") {
         made_given["called_on"] = called_on_value_of(declared, model, declaration_model)
@@ -580,6 +584,192 @@ func add_the_reach(
     var written_slots = settled_slots_of("w|{key}")
     fill_a_reach(reads, declared, "reads", read_slots, declaration_type)
     fill_a_reach(writes, declared, "written", written_slots, declaration_type)
+}
+
+# ../../PROOFS.md#who-calls-whom
+func add_the_calls(
+    made_given: Dictionary<String, SpiteCompiler.Value>,
+    function_model: Model.ClassModel,
+    declared: Model.FunctionModel,
+) {
+    var declaration_type = writing.reflection_type("Spite.FunctionDeclaration")
+    var calls = writing.collection_of(function_model, "_calls")
+    var called_by = writing.collection_of(function_model, "_called_by")
+    made_given["calls"] = calls
+    made_given["called_by"] = called_by
+    var key = declared.key()
+    if not state.context.calls_candidates.contains("u|{key}") {
+        state.context.calls_asked.append(declared)
+        state.context.calls_candidates["u|{key}"] = List<String>()
+        state.context.need(declared)
+    }
+    var callees = settled_calls_of("c|{key}")
+    var callers = settled_calls_of("b|{key}")
+    fill_the_calls(calls, declared, "calls", callees, declaration_type)
+    fill_the_calls(called_by, declared, "called_by", callers, declaration_type)
+}
+
+func settled_calls_of(name: String): List<String> {
+    var known = state.context.calls_candidates[name]
+    if known {
+        return known
+    }
+    return List<String>()
+}
+
+# ../../PROOFS.md#who-calls-whom
+func fill_the_calls(
+    listed: SpiteCompiler.Value,
+    declared: Model.FunctionModel,
+    question: String,
+    slots: List<String>,
+    declaration_type: Model.Type,
+) {
+    var list_model = state.context.class_of(listed.value_type)
+    var key = declared.key()
+    var name = "_calls_{question}_{key}"
+    var filler = reach_filler(list_model, name)
+    var piece_text = slots.join(",")
+    var known_slots = state.context.reach_filler_slots[name]
+    crash known_slots
+    if known_slots != piece_text {
+        filler.body = calls_body(list_model, declared, question, slots, declaration_type)
+        state.context.reach_filler_slots[name] = piece_text
+    }
+    var no_arguments = List<SpiteCompiler.Value>()
+    var called = HighIntermediaryRepresentation.Values.Call(filler.function, listed, no_arguments, "", "")
+    var evaluated = HighIntermediaryRepresentation.Statements.Evaluate(called, 0)
+    state.statements.append(evaluated)
+}
+
+func calls_body(
+    list_model: Model.ClassModel,
+    declared: Model.FunctionModel,
+    question: String,
+    slots: List<String>,
+    declaration_type: Model.Type,
+): HighIntermediaryRepresentation.Statements.Block {
+    var outer = state.statements
+    var outer_declares_in_scope = state.declares_in_scope
+    state.statements = List<SpiteCompiler.Statement>()
+    state.declares_in_scope = false
+    var list_type = list_model.type_of_an_instance()
+    var own = HighIntermediaryRepresentation.Values.ThisRead(list_type)
+    var index = 0
+    while index < slots.count() {
+        var slot = slots[index]
+        var owner_key = attribute_slots.owner_of(slot)
+        var function_name = attribute_slots.name_of(slot)
+        var owner = state.context.program.class_named(owner_key)
+        crash owner
+        var function = owner.function_named(function_name)
+        crash function
+        var listed = declaration_object(function, owner, false)
+        var fact = writing.fact(question, declared, slot)
+        writing.appended_when(fact, own, listed)
+        index = index + 1
+    }
+    var body = HighIntermediaryRepresentation.Statements.Block(0)
+    body.statements = state.statements
+    state.statements = outer
+    state.declares_in_scope = outer_declares_in_scope
+    return body
+}
+
+# ../../PROOFS.md#who-calls-whom
+func settle_the_calls(built: List<HighIntermediaryRepresentation.HighFunction>): Boolean {
+    fallback not state.context.calls_asked.is_empty()
+    var studied = built.copy()
+    state.context.synthetic_functions.each(studied.append)
+    var built_count = studied.count()
+    var asked_count = state.context.calls_asked.count()
+    var nothing_new = built_count == state.context.calls_settled_built and asked_count == state.context.calls_settled_asked
+    fallback not nothing_new
+    state.context.calls_settled_built = built_count
+    state.context.calls_settled_asked = asked_count
+    var no_exclusions = List<String>()
+    var facts = Facts(state.context.program, studied, no_exclusions)
+    facts.follows_attributes = true
+    var changed = false
+    var index = 0
+    while index < state.context.calls_asked.count() {
+        var declared = state.context.calls_asked[index]
+        if settle_the_calls_of(declared, facts) {
+            changed = true
+        }
+        index = index + 1
+    }
+    return changed
+}
+
+func settle_the_calls_of(declared: Model.FunctionModel, facts: Facts): Boolean {
+    var key = declared.key()
+    var found_callees = facts.written_callees(key)
+    var found_callers = facts.written_callers(key)
+    var callees = sorted_function_slots(found_callees, declared.owner)
+    var callers = sorted_function_slots(found_callers, declared.owner)
+    var callees_changed = stored_calls("c|{key}", callees)
+    var callers_changed = stored_calls("b|{key}", callers)
+    return callees_changed or callers_changed
+}
+
+func stored_calls(name: String, found: List<String>): Boolean {
+    var known = state.context.calls_candidates[name]
+    if known {
+        var known_text = known.join(",")
+        var found_text = found.join(",")
+        fallback known_text != found_text
+    }
+    state.context.calls_candidates[name] = found
+    return true
+}
+
+# ../../../spite_documentation/reflection.md#who-calls-whom
+func sorted_function_slots(found: List<String>, own: String): List<String> {
+    var owners = List<String>()
+    var by_owner = Dictionary<String, List<String>>()
+    var index = 0
+    while index < found.count() {
+        var slot = found[index]
+        var owner = attribute_slots.owner_of(slot)
+        var listed = by_owner[owner]
+        if not listed {
+            listed = List<String>()
+            by_owner[owner] = listed
+            var place = place_of_an_owner(owners, owner, own)
+            owners.insert(place, owner)
+        }
+        crash listed
+        listed.append(slot)
+        index = index + 1
+    }
+    var sorted = List<String>()
+    var owner_index = 0
+    while owner_index < owners.count() {
+        var owner = owners[owner_index]
+        var listed = by_owner[owner]
+        crash listed
+        var in_order = listed.sort_by(index_of_a_function_slot)
+        in_order.each(sorted.append)
+        owner_index = owner_index + 1
+    }
+    return sorted
+}
+
+func index_of_a_function_slot(slot: String): Integer {
+    var owner_key = attribute_slots.owner_of(slot)
+    var model = state.context.program.class_named(owner_key)
+    crash model
+    var name = attribute_slots.name_of(slot)
+    var index = 0
+    while index < model.declared_functions.count() {
+        var function = model.declared_functions[index]
+        if function.name == name {
+            return index
+        }
+        index = index + 1
+    }
+    return -1
 }
 
 # ../../PROOFS.md#what-a-function-reads-and-writes
