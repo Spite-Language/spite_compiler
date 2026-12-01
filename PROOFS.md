@@ -2661,18 +2661,27 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
 
 ### Singletons that make each other in a circle are an error
 
-- **Status**: built (D1444).
+- **Status**: built (D1444; circles that read nothing allowed by spite_compiler#456).
 - **Rule**: following every attribute of every singleton through the objects those attributes make, a path back to
-  the start is refused ([classes_and_files.md](../spite_documentation/classes_and_files.md#singletons)). An
-  attribute whose default constructs its class links to it: "binds" for a singleton, "makes" for an ordinary
-  object. A circle is refused when a singleton is on it, told from the last singleton on it, at that singleton's
-  attribute that starts the rest: "singleton 'Metronome' makes 'Tick', which binds 'Metronome': singletons initialise
-  each other in a circle, ...". A circle of ordinary objects alone is not this rule.
+  the start is refused when a class on its circle reads, while it is made, an attribute that closes the circle
+  ([classes_and_files.md](../spite_documentation/classes_and_files.md#singletons)). An attribute whose default
+  constructs its class links to it: "binds" for a singleton, "makes" for an ordinary object. The links are grouped
+  into circles (`model/binding_circles.spite`, the strongly connected classes of `CallCycles`); a class reads a link
+  when its name (or `this.` name) is written in a default, a constructor, or a function of the class they reach by
+  name, a local of the same name counted too. A refused circle has a singleton on it, told from the last singleton
+  on it, at that singleton's attribute that starts the rest: "singleton 'Metronome' makes 'Tick', which binds
+  'Metronome': singletons initialise each other in a circle, ...". A circle of ordinary objects alone is not this
+  rule.
+- **Why an allowed circle is safe**: a singleton on a circle is held in its slot (at 64) as soon as it is allocated,
+  and the same thread asking for it again while it is made is handed that object instead of halting; since nothing
+  on the circle reads a link while it is made, nobody sees the attributes not yet given. Another thread still waits
+  until it is made.
 - **Falls back**: a circle only a constructor's body closes, which this does not follow, halts at run time,
   "spite: singleton ...: singletons initialise each other in a circle".
-- **Lives in**: `validators/name_resolution/singleton_circle`.
+- **Lives in**: `validators/name_resolution/singleton_circle`, `model/binding_circles.spite`,
+  `low_intermediary_representation/lowering/singletons.spite`.
 - **Checked by**: conformance/singleton_circle, conformance/singleton_circle_through_an_object;
-  tests/singleton_circle.
+  tests/singleton_circle, tests/singletons_bind_each_other.
 
 ### Objects that make each other in a circle are an error
 
@@ -2751,9 +2760,10 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
 
 ### A function taking a union or a `type` is copied per argument type
 
-- **Status**: built (spite_compiler#496, #414, D2500).
-- **Rule**: a call handing a class to a function of the program whose parameter is a `union`, a `type` or a generic
-  holding one calls a copy whose parameter is that class, and the copy is checked as if written for it, so nothing
+- **Status**: built (spite_compiler#496, #414, D2500; the standard library's and generic classes' functions by #507).
+- **Rule**: a call handing a class to a function whose parameter is a `union`, a `type` or a generic holding one (of
+  the program, of the standard library, or of a generic class inside its copy per `$T`) calls a copy whose
+  parameter is that class, and the copy is checked as if written for it, so nothing
   tests the class while running and a body that does not fit the class is refused.
 - **How**: `Arguments.fitted_or_kept` keeps an argument whose type is a class that fits the parameter
   (`TypedCopies.copied_type`: a member of the union, a class with the `type`'s members, the same generic with each
@@ -2765,10 +2775,12 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
   assigns or copies into an untyped local keeps its declared type (`TypedCopies.keeps_its_type`), `==` on a copied
   parameter compares it as its declared type (`TypedCopies.as_declared`), and the function as written is built
   first and dropped by `unreached_functions` when no call reaches it.
-- **Missing**: a value whose class is known only while running reaches the function as written.
+- **Missing**: a value whose class is known only while running reaches the function as written; constructors,
+  conversions, presets and variadic parameters are compiled once (#507).
 - **Falls back**: the copy's mistake with ", in its copy for (Link, Chain) that the call at line 10 in Zoo.Zoo makes".
 - **Lives in**: `high_intermediary_representation/building/typed_copies.spite`, `arguments.spite`, `calls.spite`.
 - **Checked by**: tests/type_parameter_copied_per_class, tests/union_parameter_copied_per_class,
+  tests/generic_class_function_copied_per_class,
   tests/list_of_a_class_where_a_type_is_wanted, tests/type_member_written_in_a_copy_that_fits,
   conformance/list_copy_appends_what_does_not_fit, conformance/type_member_written_in_a_copy.
 

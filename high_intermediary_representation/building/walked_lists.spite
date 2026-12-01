@@ -4,6 +4,8 @@ var no_table = Symbols.SymbolTable(no_folders)
 var no_resolver = NameResolution.Resolver(no_table)
 var context = Context(no_program, no_resolver)
 var values = Values(context)
+var walker_receiver: SpiteCompiler.Value? = null
+var walker_class: Model.ClassModel? = null
 
 func WalkedLists(starting_context: Context, starting_values: Values) {
     context = starting_context
@@ -194,8 +196,7 @@ func walked_own_attributes(
     var literals = Literals(context, values)
     fallback listed.name == "attributes" and not context.scope.internal_name_of("attributes")
     var argument = call.arguments[0]
-    fallback argument.class == AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression
-    var walker = context.current_class.function_named(argument.name)
+    var walker = walker_written_as(argument)
     fallback walker
     fallback walker.parameters.count() == 1 and walker.template_index() < 0
     var parameter = walker.parameters[0]
@@ -216,15 +217,15 @@ func walked_attributes_of(
 ): SpiteCompiler.Value? {
     fallback listed.name == "attributes"
     var argument = call.arguments[0]
-    if argument.class == AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression {
-        return walked_by(listed, argument.name)
-    }
-    return null
+    return walked_by(listed, argument)
 }
 
-func walked_by(listed: AbstractSyntaxTree.Shapes.Expressions.MemberExpression, name: String): SpiteCompiler.Value? {
+func walked_by(
+    listed: AbstractSyntaxTree.Shapes.Expressions.MemberExpression,
+    argument: SpiteCompiler.Expression?,
+): SpiteCompiler.Value? {
     var operators = Operators(context, values)
-    var walker = context.current_class.function_named(name)
+    var walker = walker_written_as(argument)
     fallback walker
     fallback walker.parameters.count() == 1 and walker.template_index() < 0
     var parameter = walker.parameters[0]
@@ -252,11 +253,39 @@ func walked_by(listed: AbstractSyntaxTree.Shapes.Expressions.MemberExpression, n
         return walked_declarations_of_an_instance(walker, listed.target)
     }
     var object = values.value_of(listed.target, null)
+    if object.value_type.kind == 'union' and not object.value_type.is_nullable {
+        var held_union = operators.held_once(object)
+        return walked_over_a_union(walker, held_union)
+    }
     fallback object.value_type.kind == 'object' and not object.value_type.is_nullable
     var model = context.class_of(object.value_type)
     fallback not model.attribute_named("attributes")
     var held = operators.held_once(object)
     return walked_over_the_attributes(walker, object.value_type, held)
+}
+
+# ../../../spite_documentation/metaprogramming.md#a-walker-of-another-object
+func walker_written_as(argument: SpiteCompiler.Expression?): Model.FunctionModel? {
+    walker_receiver = null
+    walker_class = context.current_class
+    if argument.class == AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression {
+        return context.current_class.function_named(argument.name)
+    }
+    fallback argument.class == AbstractSyntaxTree.Shapes.Expressions.MemberExpression
+    var holder_written = argument.target
+    fallback holder_written.class == AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression
+    fallback not holder_written.is_a_class_name and not holder_written.name.starts_with("$")
+    var holder_path = values.class_path_of(holder_written)
+    fallback holder_path.is_empty()
+    var holder = values.value_of(holder_written, null)
+    var holder_type = holder.value_type
+    fallback holder_type.kind == 'object' and not holder_type.is_nullable and context.has_a_class(holder_type)
+    var holder_model = context.class_of(holder_type)
+    var walker = holder_model.function_named(argument.name)
+    fallback walker
+    walker_receiver = holder
+    walker_class = holder_model
+    return walker
 }
 
 # ../../../spite_documentation/reflection.md#spiteattribute
@@ -328,6 +357,62 @@ func walked_over_the_attributes(
     return HighIntermediaryRepresentation.Values.NullConstant(nothing)
 }
 
+# ../../../spite_documentation/metaprogramming.md#a-walk-over-a-union-value
+func walked_over_a_union(walker: Model.FunctionModel, object: SpiteCompiler.Value): SpiteCompiler.Value {
+    var fitting = Fitting(context, values)
+    var united = fitting.union_model_of(object.value_type)
+    var taken = 0
+    var first: Model.Type? = null
+    var index = 0
+    while index < united.members.count() {
+        var member = united.members[index]
+        if member.kind == 'object' and not member.is_nullable {
+            if not first {
+                first = member
+            }
+            taken = taken + walked_member(walker, object, member)
+        }
+        index = index + 1
+    }
+    if first {
+        var walked_kind = Validators.HighIntermediaryRepresentation.WalkedKind.Validator()
+        var walked_kind_answer = walked_kind.check_a_kind(context, walker, first, taken)
+        context.tell(walked_kind_answer)
+    }
+    var nothing = Model.Type('nothing', "")
+    return HighIntermediaryRepresentation.Values.NullConstant(nothing)
+}
+
+func walked_member(walker: Model.FunctionModel, object: SpiteCompiler.Value, member: Model.Type): Integer {
+    var model = context.class_of(member)
+    var outer_pending = context.pending
+    context.pending = List<SpiteCompiler.Statement>()
+    var proven = HighIntermediaryRepresentation.Values.Conversion(member, 'proven', object, "")
+    var taken = 0
+    var index = 0
+    while index < model.declared_attributes.count() {
+        var attribute = model.declared_attributes[index]
+        if takes_the_attribute(walker, attribute) {
+            walk_one_attribute(walker, attribute, index, member, proven)
+            taken = taken + 1
+        }
+        index = index + 1
+    }
+    var matched = HighIntermediaryRepresentation.Statements.Block(0)
+    var walk_index = 0
+    while walk_index < context.pending.count() {
+        var walked = context.pending[walk_index]
+        matched.statements.append(walked)
+        walk_index = walk_index + 1
+    }
+    context.pending = outer_pending
+    fallback taken != 0
+    var tested = HighIntermediaryRepresentation.Values.Class.Membership(object, member)
+    var choice = HighIntermediaryRepresentation.Statements.If(tested, matched, null, context.line, "")
+    context.pending.append(choice)
+    return taken
+}
+
 func walk_one_attribute(
     walker: Model.FunctionModel,
     attribute: Model.AttributeModel,
@@ -342,8 +427,11 @@ func walk_one_attribute(
     if object {
         arguments.append(object)
     }
-    var own = literals.this_value()
-    var walk_call = HighIntermediaryRepresentation.Values.Call(made, own, arguments, "", "")
+    var receiver = literals.this_value()
+    if walker_receiver {
+        receiver = walker_receiver
+    }
+    var walk_call = HighIntermediaryRepresentation.Values.Call(made, receiver, arguments, "", "")
     var evaluated = HighIntermediaryRepresentation.Statements.Evaluate(walk_call, context.line)
     context.pending.append(evaluated)
 }
@@ -398,7 +486,11 @@ func walk_specialized(
 ): Model.FunctionModel {
     var owner_name = described_class.name.replace(".", "_")
     var called_name = "{walker.name}_over_{owner_name}_{attribute.name}"
-    var known = context.current_class.function_named(called_name)
+    var owner = context.current_class
+    if walker_class {
+        owner = walker_class
+    }
+    var known = owner.function_named(called_name)
     if known {
         return known
     }
@@ -418,12 +510,12 @@ func walk_specialized(
         walk_copy,
         null,
         called_name,
-        context.current_class,
+        owner,
     )
     if object {
         var hidden = Model.ParameterModel("_walked", described_class, false)
         made.parameters.append(hidden)
     }
-    context.current_class.declared_functions.append(made)
+    owner.declared_functions.append(made)
     return made
 }

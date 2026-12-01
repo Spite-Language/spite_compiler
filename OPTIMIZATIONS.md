@@ -6096,7 +6096,9 @@ classes of the same layout (`Column<Position>` and `Column<Velocity>` when both 
 with the same helper, two versions of one package. Every call, function value and thread start then goes to the one
 kept, and the others are not written. A call compares by the function it reaches once folded, and a call of the
 function itself as "itself", so two functions that each call themselves fold together, and so do their callers in a
-second round.
+second round. An overflow check inlined from a function compares by the function it names once folded too, so two
+typed copies that inlined two folded copies of `List.append` fold (`tests/typed_copies_alike_are_one`), and an
+overflow there is reported in the kept copy.
 
 **When it applies:** to every function of an ordinary build. Where the executable reports places (a native fault's
 report or a crash's call lines), each function's place and each block's place are compared too, so only functions of
