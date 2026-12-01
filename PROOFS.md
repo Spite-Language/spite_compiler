@@ -2320,9 +2320,9 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
   - A local assigned again, or whose value has no symbol, is its own symbol, and what was listed of it is
     dropped when it is assigned and at the start of a loop that assigns it.
   - The search is bounded: at most 400 facts follow from what a point lists, and at most 5,000 such closures are
-    worked out in one round of the proof (and in its last walk). Past that nothing more follows, and the loop is refused under (1), so a proof that
-    would take too long only keeps the loop as written. A proof whose summaries still change after 64 rounds is
-    refused under (1) too; the report names which bound stopped it, before any refusal found on the way.
+    worked out for one loop. Past that nothing more follows, and the loop is refused under (1), so a proof that would
+    take too long only keeps the loop as written. A proof whose summaries still change after 64 rounds is refused
+    under (1) too; the report names which bound stopped it, before any refusal found on the way.
 - **Falls back**: the loop runs every pass. **Lives in**: `proofs/fixpoint_loops/listed_keys.spite`,
   `state_uses.spite`. **Checked by**: tests/fixpoint_loops_reported.
 
