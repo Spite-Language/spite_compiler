@@ -8,6 +8,9 @@ var waits_callees = Dictionary<String, List<String>>()
 var waiting_keys = List<String>()
 var written = Dictionary<String, List<String>>()
 var returned = Dictionary<String, List<String>>()
+var stored = Dictionary<String, List<String>>()
+var contents = Dictionary<String, List<String>>()
+var joined = Dictionary<String, String>()
 var read = Dictionary<String, List<String>>()
 var written_through_values = Dictionary<String, Dictionary<String, List<List<String>>>>()
 var changed = false
@@ -110,8 +113,24 @@ func writes(function: Model.FunctionModel, slot: String): Boolean {
     if callee_writes(function, slot) {
         return true
     }
+    var held_slot = held_slot_of(slot)
+    if not held_slot.is_empty() and callee_writes(function, held_slot) {
+        return true
+    }
     var through = slots_written_through_values(key)
     return through.contains(slot)
+}
+
+# ../../PROOFS.md#whether-a-function-writes-a-parameter
+func held_slot_of(slot: String): String {
+    if slot == "this" {
+        return "h:this"
+    }
+    fallback slot.starts_with("p:")
+    var slot_end = slot.length()
+    var name = slot.slice(2, slot_end)
+    crash name
+    return "h:{name}"
 }
 
 # ../../PROOFS.md#whether-a-function-writes-a-parameter
@@ -149,6 +168,10 @@ func accesses(key: String, slot: String, is_a_write: Boolean): Boolean {
 
 func lists_an_access(key: String, slot: String, is_a_write: Boolean): Boolean {
     if is_a_write and lists_a_write(key, slot) {
+        return true
+    }
+    var held_slot = held_slot_of(slot)
+    if is_a_write and not held_slot.is_empty() and lists_a_write(key, held_slot) {
         return true
     }
     if is_a_write {
@@ -289,18 +312,27 @@ func read_function(key: String) {
     current_path = path_of(high.function)
     current_parameters = List<String>()
     aliases = Aliases()
+    contents = Dictionary<String, List<String>>()
+    joined = Dictionary<String, String>()
+    var held_by_this = List<String>()
+    held_by_this.append("h:this")
+    contents["this"] = held_by_this
     var index = 0
     while index < high.function.parameters.count() {
         var parameter = high.function.parameters[index]
         current_parameters.append(parameter.name)
         var own = List<String>()
         own.append("p:{parameter.name}")
+        var held = List<String>()
+        held.append("h:{parameter.name}")
         var passed_type = parameter.parameter_type
         if is_a_singleton(passed_type) {
             own = List<String>()
             own.append("s:{passed_type.name}")
+            held = own.copy()
         }
         aliases.set(parameter.name, own)
+        contents[parameter.name] = held
         index = index + 1
     }
     ensure_lists(key)
@@ -426,10 +458,32 @@ func callee_writes(function: Model.FunctionModel, slot: String): Boolean {
 
 func supplied_writes(name: String, slot: String): Boolean {
     fallback not name.starts_with("_read") and name != "_item_size"
-    if name.starts_with("_forget") or name.starts_with("_resize") {
+    if name.starts_with("_forget") or name.starts_with("_resize") or name == "_write_value" {
         return slot == "this"
     }
     return true
+}
+
+# ../../PROOFS.md#whether-a-function-writes-a-parameter
+func callee_stores(function: Model.FunctionModel): List<String> {
+    var key = function.key()
+    fallback not excluded.contains(key)
+    if bodies[key] {
+        var listed = stored[key]
+        fallback listed
+        return listed
+    }
+    var found = List<String>()
+    if function.has_a_body() or function.name == "_write_value" {
+        found.append("this")
+        var index = 0
+        while index < function.parameters.count() {
+            var parameter = function.parameters[index]
+            found.append("p:{parameter.name}")
+            index = index + 1
+        }
+    }
+    return found
 }
 
 func add_callee(key: String) {
@@ -573,6 +627,8 @@ func read_a_return(value: SpiteCompiler.Value?) {
     note_a_move(value)
     look(value)
     var found = roots(value)
+    var held = contents_of(value)
+    aliases.add_all(found, held)
     if not returned[current_key] {
         returned[current_key] = List<String>()
     }
@@ -606,6 +662,13 @@ func read_a_naming(name: String, value: SpiteCompiler.Value?) {
     look(value)
     var found = roots(value)
     aliases.set(name, found)
+    var holders = holders_in(value)
+    var index = 0
+    while index < holders.count() {
+        var holder = holders[index]
+        join(name, holder)
+        index = index + 1
+    }
 }
 
 func read_an_attribute_write(statement: HighIntermediaryRepresentation.Statements.Assign.Attribute) {
@@ -625,8 +688,7 @@ func read_an_attribute_write(statement: HighIntermediaryRepresentation.Statement
         var reached = roots(target)
         mark(reached)
     }
-    var stored = roots(statement.value)
-    mark(stored)
+    note_a_store_into(target, statement.value)
 }
 
 func read_a_shape_write(statement: HighIntermediaryRepresentation.Statements.Assign.ThroughShape) {
@@ -644,8 +706,7 @@ func read_a_shape_write(statement: HighIntermediaryRepresentation.Statements.Ass
     }
     var reached = roots(statement.object)
     mark(reached)
-    var stored = roots(statement.value)
-    mark(stored)
+    note_a_store_into(statement.object, statement.value)
 }
 
 # ../../ARCHITECTURE.md#an-else-if-chain-is-walked-in-a-loop
@@ -804,6 +865,8 @@ func look_a_foreign_argument(argument: SpiteCompiler.Value) {
     note_a_move(argument)
     look(argument)
     var reached = roots(argument)
+    var held = contents_of(argument)
+    aliases.add_all(reached, held)
     mark(reached)
 }
 
@@ -836,6 +899,10 @@ func map_the_writes(
         var reached = roots(receiver)
         mark(reached)
     }
+    if receiver and callee_writes(function, "h:this") {
+        var reached_inside = contents_of(receiver)
+        mark(reached_inside)
+    }
     var index = 0
     while index < function.parameters.count() and index < arguments.count() {
         var parameter = function.parameters[index]
@@ -844,8 +911,13 @@ func map_the_writes(
             var passed = roots(argument)
             mark(passed)
         }
+        if callee_writes(function, "h:{parameter.name}") {
+            var passed_inside = contents_of(argument)
+            mark(passed_inside)
+        }
         index = index + 1
     }
+    map_the_stores(function, receiver, arguments)
     var key = function.key()
     var singletons = singleton_writes[key]
     if singletons and key != current_key {
@@ -933,9 +1005,13 @@ func slots_in_the_caller(
     var index = 0
     while index < slots.count() {
         var slot = slots[index]
-        if slot == "this" {
+        if slot == "this" or slot == "h:this" {
             var reached = roots(receiver)
             aliases.add_all(found, reached)
+        }
+        if slot == "h:this" {
+            var reached_inside = contents_of(receiver)
+            aliases.add_all(found, reached_inside)
         }
         if slot.starts_with("s:") and not found.contains(slot) {
             found.append(slot)
@@ -944,9 +1020,34 @@ func slots_in_the_caller(
             var passed = argument_named(function, arguments, slot)
             aliases.add_all(found, passed)
         }
+        if slot.starts_with("h:") and slot != "h:this" {
+            var held = held_in_an_argument(function, arguments, slot)
+            aliases.add_all(found, held)
+        }
         index = index + 1
     }
     return found
+}
+
+# ../../PROOFS.md#whether-a-function-writes-a-parameter
+func held_in_an_argument(
+    function: Model.FunctionModel,
+    arguments: List<SpiteCompiler.Value>,
+    slot: String,
+): List<String> {
+    var index = 0
+    while index < function.parameters.count() and index < arguments.count() {
+        var parameter = function.parameters[index]
+        if slot == "h:{parameter.name}" {
+            var argument = arguments[index]
+            var found = roots(argument)
+            var held = contents_of(argument)
+            aliases.add_all(found, held)
+            return found
+        }
+        index = index + 1
+    }
+    return List<String>()
 }
 
 func argument_named(function: Model.FunctionModel, arguments: List<SpiteCompiler.Value>, slot: String): List<String> {
@@ -997,6 +1098,7 @@ func look_a_value_call(call: HighIntermediaryRepresentation.Values.Function.Valu
     if not starting and is_told and not waited.contains(through) {
         waited.append(through)
     }
+    fallback is_told
     var reached = mentions(called)
     mark(reached)
     var through = parameter_called(called)
@@ -1231,17 +1333,21 @@ func roots_of_a_known_call(call: HighIntermediaryRepresentation.Values.Call): Li
         return roots_of_a_call(receiver, arguments)
     }
     var found = List<String>()
-    if lists_a_return(key, "this") {
+    if lists_a_return(key, "this") or lists_a_return(key, "h:this") {
         var from_the_receiver = roots(receiver)
         aliases.add_all(found, from_the_receiver)
+        var held_by_the_receiver = contents_of(receiver)
+        aliases.add_all(found, held_by_the_receiver)
     }
     var index = 0
     while index < function.parameters.count() and index < arguments.count() {
         var parameter = function.parameters[index]
         var argument = arguments[index]
-        if lists_a_return(key, "p:{parameter.name}") {
+        if lists_a_return(key, "p:{parameter.name}") or lists_a_return(key, "h:{parameter.name}") {
             var passed = roots(argument)
             aliases.add_all(found, passed)
+            var held = contents_of(argument)
+            aliases.add_all(found, held)
         }
         index = index + 1
     }
@@ -1284,11 +1390,15 @@ func roots_of_an_attribute(attribute_read: HighIntermediaryRepresentation.Values
 
 func roots_of_a_call(receiver: SpiteCompiler.Value?, arguments: List<SpiteCompiler.Value>): List<String> {
     var found = roots(receiver)
+    var held_by_the_receiver = contents_of(receiver)
+    aliases.add_all(found, held_by_the_receiver)
     var index = 0
     while index < arguments.count() {
         var argument = arguments[index]
         var passed = roots(argument)
         aliases.add_all(found, passed)
+        var held = contents_of(argument)
+        aliases.add_all(found, held)
         index = index + 1
     }
     return found
@@ -1300,8 +1410,8 @@ func mentions(value: SpiteCompiler.Value?): List<String> {
         return found
     }
     switch value {
-        HighIntermediaryRepresentation.Values.LocalRead: return aliases.slots_of(value.name)
-        HighIntermediaryRepresentation.Values.ThisRead: return own_slot()
+        HighIntermediaryRepresentation.Values.LocalRead: return mentions_of_a_local(value.name)
+        HighIntermediaryRepresentation.Values.ThisRead: return mentions_of_a_local("this")
         HighIntermediaryRepresentation.Values.AttributeRead: return mentions_of_an_attribute(value)
         HighIntermediaryRepresentation.Values.Conversion: return mentions(value.converted)
         HighIntermediaryRepresentation.Values.Call: return roots_of_a_call(value.receiver, value.arguments)
@@ -1338,4 +1448,185 @@ func mentions_of_an_attribute(attribute_read: HighIntermediaryRepresentation.Val
     var reached = mentions(object)
     aliases.add_all(reached, reached_attribute)
     return reached
+}
+
+func mentions_of_a_local(name: String): List<String> {
+    var found = own_slot()
+    if name != "this" {
+        found = aliases.slots_of(name)
+    }
+    var group = group_of(name)
+    var held = contents[group]
+    if held {
+        aliases.add_all(found, held)
+    }
+    return found
+}
+
+# ../../PROOFS.md#whether-a-function-writes-a-parameter
+func group_of(name: String): String {
+    var found = name
+    var next = joined[found]
+    while next {
+        found = next
+        next = joined[found]
+    }
+    return found
+}
+
+func join(name: String, other: String) {
+    var mine = group_of(name)
+    var theirs = group_of(other)
+    fallback mine != theirs
+    joined[theirs] = mine
+    var moved = contents[theirs]
+    fallback moved
+    add_contents(mine, moved)
+}
+
+func add_contents(group: String, slots: List<String>) {
+    if not contents[group] {
+        contents[group] = List<String>()
+    }
+    var kept = contents[group]
+    crash kept
+    aliases.add_all(kept, slots)
+}
+
+# ../../PROOFS.md#whether-a-function-writes-a-parameter
+func holders_in(value: SpiteCompiler.Value?): List<String> {
+    var found = List<String>()
+    if not value {
+        return found
+    }
+    if is_immutable(value.value_type) {
+        return found
+    }
+    switch value {
+        HighIntermediaryRepresentation.Values.LocalRead: found.append(value.name)
+        HighIntermediaryRepresentation.Values.ThisRead: found.append("this")
+        HighIntermediaryRepresentation.Values.AttributeRead: return holders_in(value.object)
+        HighIntermediaryRepresentation.Values.Conversion: return holders_in(value.converted)
+        HighIntermediaryRepresentation.Values.Call: return holders_of_a_call(value.receiver, value.arguments)
+        HighIntermediaryRepresentation.Values.ShapeCall: return holders_of_a_call(value.receiver, value.arguments)
+        HighIntermediaryRepresentation.Values.Function.ValueCall: return holders_of_a_call(value.called, value.arguments)
+        HighIntermediaryRepresentation.Values.MakeObject: return holders_of_a_call(null, value.arguments)
+        HighIntermediaryRepresentation.Values.WholeNumber: return found
+        HighIntermediaryRepresentation.Values.DecimalNumber: return found
+        HighIntermediaryRepresentation.Values.TextConstant: return found
+        HighIntermediaryRepresentation.Values.NullConstant: return found
+        HighIntermediaryRepresentation.Values.MachineOperation: return found
+        HighIntermediaryRepresentation.Values.Negation: return found
+        HighIntermediaryRepresentation.Values.ForeignCall: return found
+        HighIntermediaryRepresentation.Values.Class.Membership: return found
+        HighIntermediaryRepresentation.Values.PresenceTest: return found
+        HighIntermediaryRepresentation.Values.Function.Value: return found
+        HighIntermediaryRepresentation.Values.NumberRoom: return found
+        HighIntermediaryRepresentation.Values.EnumText: return found
+        HighIntermediaryRepresentation.Values.EnumFromText: return found
+        HighIntermediaryRepresentation.Values.Class.Object: return found
+        HighIntermediaryRepresentation.Values.Class.OfValue: return found
+        HighIntermediaryRepresentation.Values.Function.Fact: return found
+    }
+    return found
+}
+
+func holders_of_a_call(receiver: SpiteCompiler.Value?, arguments: List<SpiteCompiler.Value>): List<String> {
+    var found = holders_in(receiver)
+    var index = 0
+    while index < arguments.count() {
+        var argument = arguments[index]
+        var passed = holders_in(argument)
+        aliases.add_all(found, passed)
+        index = index + 1
+    }
+    return found
+}
+
+# ../../PROOFS.md#whether-a-function-writes-a-parameter
+func contents_of(value: SpiteCompiler.Value?): List<String> {
+    var found = List<String>()
+    var holders = holders_in(value)
+    var index = 0
+    while index < holders.count() {
+        var holder = holders[index]
+        var group = group_of(holder)
+        var held = contents[group]
+        if held {
+            aliases.add_all(found, held)
+        }
+        index = index + 1
+    }
+    return found
+}
+
+# ../../PROOFS.md#whether-a-function-writes-a-parameter
+func map_the_stores(
+    function: Model.FunctionModel,
+    receiver: SpiteCompiler.Value?,
+    arguments: List<SpiteCompiler.Value>,
+) {
+    var stored_there = callee_stores(function)
+    fallback not stored_there.is_empty()
+    var kept = slots_in_the_caller(function, receiver, arguments, stored_there)
+    fallback not kept.is_empty()
+    keep_in(receiver, kept)
+    var index = 0
+    while index < arguments.count() {
+        var argument = arguments[index]
+        keep_in(argument, kept)
+        index = index + 1
+    }
+}
+
+# ../../PROOFS.md#whether-a-function-writes-a-parameter
+func note_a_store_into(holder: SpiteCompiler.Value?, value: SpiteCompiler.Value?) {
+    var kept = roots(value)
+    var held = contents_of(value)
+    aliases.add_all(kept, held)
+    keep_in(holder, kept)
+}
+
+func keep_in(holder: SpiteCompiler.Value?, kept: List<String>) {
+    fallback not kept.is_empty()
+    var holders = holders_in(holder)
+    var index = 0
+    while index < holders.count() {
+        var name = holders[index]
+        var group = group_of(name)
+        add_contents(group, kept)
+        index = index + 1
+    }
+    var reached = roots(holder)
+    if reached.any(is_seen_by_the_caller) {
+        note_a_store(kept)
+    }
+}
+
+func is_seen_by_the_caller(slot: String): Boolean {
+    return slot == "this" or slot.starts_with("p:") or slot.starts_with("h:") or slot.starts_with("s:")
+}
+
+# ../../PROOFS.md#whether-a-function-writes-a-parameter
+func note_a_store(slots: List<String>) {
+    var index = 0
+    while index < slots.count() {
+        var slot = slots[index]
+        if is_seen_by_the_caller(slot) {
+            note_one_store(slot)
+        }
+        index = index + 1
+    }
+}
+
+func note_one_store(slot: String) {
+    if not stored[current_key] {
+        stored[current_key] = List<String>()
+    }
+    var kept = stored[current_key]
+    crash kept
+    if not kept.contains(slot) {
+        kept.append(slot)
+        changed = true
+    }
 }
