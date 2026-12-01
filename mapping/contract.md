@@ -15,7 +15,7 @@ The program's folders: which class file each name reaches.
   the library's folders are none (D2679).
   the library's `spite/` folder is the implied namespace `Spite`: its classes keep the keys they had
   (`StandardLibrary.key_of`, [ARCHITECTURE.md](../ARCHITECTURE.md#a-class-of-the-library-keeps-its-key)), and
-  `join_the_library_reopenings` joins only a root's own `spite/` folder to it, so `spite/string.spite` reopens `String`
+  `join_the_library_reopenings` joins only a root's own `spite/` folder to it, so a file of that folder named like `String` reopens it
   while a root file named like a library class is the root's own class (spite_compiler#706); and `join_an_earlier_roots_reopenings` gives a loaded root's folder named like
   a root loaded before it that root's name, so a mod's folder named like the program reopens its classes (D2678).
 - `names.spite`: the last segment of a path, and the one right spelling of a name.
