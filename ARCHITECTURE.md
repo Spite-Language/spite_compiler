@@ -488,7 +488,7 @@ parses only the ones that write a `load`, and applies those loads. When a build 
 every file of a loaded root, its folders included (`follow_the_files_of`), and `read_the_program` does it for the
 program's own root before it notes the unread ones, so a `load` in a file nothing names, or in one only a late read
 reaches (a `tests/` file naming the class whose constructor loads a package), counts as it does when every file is
-read (#705, D3342); the standard library's roots stay followed for their own files only. A standard library file
+read (#705, D3342); the standard library's roots are followed for every file, their `spite/` folder's included, before the entry is read, so `common/` is a root by then and every class of the library is known to the entry's fixes. A standard library file
 parsed by `tree_to_ask_about` is not parsed again when it is read (`parsed_once`). A reflection walk reads its classes late, through
 `Instances.read_later_class`, which also merges a class of several files; `Folded.NarrowedReads` answers a name, a
 position, `first()` and `is_empty()` over `nested_classes` or `Spite.Class.instances` from as few files as settle it,
