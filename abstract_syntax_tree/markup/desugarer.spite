@@ -10,6 +10,11 @@ var live_owner = ""
 var passed_in_a_list = List<String>()
 var passed_as_a_literal = List<String>()
 var keeps_a_node = false
+var takes_children = List<String>()
+var passing_lists = List<String>()
+var makers = List<SpiteCompiler.Declaration>()
+var placing_passed = false
+var brace_region = -1
 var file: AbstractSyntaxTree.Shapes.SourceFile
 var live: LivePieces
 
@@ -28,7 +33,9 @@ func Desugarer(starting_file: AbstractSyntaxTree.Shapes.SourceFile) {
 func run() {
     live.pings_on_reload = pings_on_reload
     file.declarations.each(lower_a_declaration)
+    makers.each(file.declarations.append)
     live.add_the_members()
+    live.drop_the_moved_definers()
     var placing = TreePlacing(file)
     placing.link_the_owner()
 }
@@ -183,7 +190,7 @@ func lowers_a_live_block(statement: SpiteCompiler.WrittenStatement): Boolean {
 }
 
 func assembling_live(): Boolean {
-    return in_an_assembly and live_region < 0
+    return in_an_assembly and live_region < 0 and not passing_lists.contains(owner_name)
 }
 
 # ../../../spite_documentation/markup.md#a-live-block-among-the-children
@@ -244,14 +251,17 @@ func finish_a_region(index: Integer, outer: List<SpiteCompiler.WrittenStatement>
 # ../../../spite_documentation/markup.md#a-brace-among-the-children
 func lowers_a_live_child(name: String, child: AbstractSyntaxTree.Shapes.Markup.Child): Boolean {
     fallback assembling_live() and live.depth == 0
-    fallback child.expression
+    fallback child.expression and not passing_lists.contains(name)
     fallback live.starts_a_child(child.expression)
     var index = live.current_region
     var outer_owner = owner_name
     owner_name = name
     var outer = start_a_region(index, child.line)
     var entry = entry_of(child)
+    var outer_brace = brace_region
+    brace_region = index
     attach_a_child(owner_name, child, entry)
+    brace_region = outer_brace
     finish_a_region(index, outer, child.line)
     owner_name = outer_owner
     return true
@@ -286,6 +296,10 @@ func lower_a_child_statement(name: String, child: AbstractSyntaxTree.Shapes.Mark
 
 # ../../../spite_documentation/markup.md#a-constructor-assembles-its-tags
 func attach(name: String, owner_name: String, line: Integer) {
+    if passing_lists.contains(owner_name) {
+        gather(name, owner_name, line)
+        return
+    }
     if live_region >= 0 and owner_name == "live_owner_{live_region}" {
         insert(name, owner_name, line)
         return
@@ -323,6 +337,14 @@ func place_under(name: String, owner_name: String, line: Integer) {
         node = "node"
     }
     var appended = written_by_the_compiler("{node}.append({name})", line)
+    var appending = AbstractSyntaxTree.Shapes.Statements.ExpressionStatement(appended)
+    appending.line = line
+    place(appending)
+}
+
+# ../../../spite_documentation/markup.md#children-made-where-the-brace-is
+func gather(name: String, list_name: String, line: Integer) {
+    var appended = written_by_the_compiler("{list_name}.append({name})", line)
     var appending = AbstractSyntaxTree.Shapes.Statements.ExpressionStatement(appended)
     appending.line = line
     place(appending)
@@ -623,6 +645,8 @@ func written_by_the_compiler(text: String, line: Integer): SpiteCompiler.Express
     var value = parsed_value(text, line)
     if value.class == AbstractSyntaxTree.Shapes.Expressions.CallExpression {
         value.is_written_by_the_compiler = true
+        value.places_what_was_passed = placing_passed
+        value.may_drop_what_was_passed = placing_passed and live_region >= 0 and live_region != brace_region
     }
     return value
 }
@@ -639,6 +663,10 @@ func fill(element: AbstractSyntaxTree.Shapes.Markup.Element, name: String) {
     var filling = Children(element.children)
     if filling.is_only_text() {
         hand_the_text(element, name, filling)
+        return
+    }
+    if assembling and keeps_a_node and passes_children(element) and takes_children.contains(element.tag) {
+        hand_to_a_maker(element, name)
         return
     }
     var entries = List<SpiteCompiler.Expression>()
@@ -661,6 +689,129 @@ func fill(element: AbstractSyntaxTree.Shapes.Markup.Element, name: String) {
     var children = AbstractSyntaxTree.Shapes.Expressions.ListLiteral(entries)
     children.line = element.line
     assign(name, "children", children, element.line)
+}
+
+# ../../../spite_documentation/markup.md#children-made-where-the-brace-is
+func hand_to_a_maker(element: AbstractSyntaxTree.Shapes.Markup.Element, name: String) {
+    var maker = "_children_of_{name}"
+    var list_name = "children_of_{name}"
+    types.taken.append(list_name)
+    var outer = held
+    held = List<SpiteCompiler.WrittenStatement>()
+    var outer_region = live_region
+    live_region = -1
+    var definitions = live.definitions_of_the_passed(element.children)
+    var defining = parsed_statements(definitions, element.line)
+    defining.each(place)
+    var lines = List<String>()
+    lines.append("var {list_name} = List<Spite.Node.Placed>()")
+    var making = parsed_statements(lines, element.line)
+    making.each(place)
+    passing_lists.append(list_name)
+    var texts = List<List<AbstractSyntaxTree.Shapes.Markup.Child>>()
+    var entries = List<SpiteCompiler.Expression>()
+    var filling = Children(element.children)
+    var runs = filling.runs()
+    var index = 0
+    while index < runs.count() {
+        var child_run = runs[index]
+        var run_filling = Children(child_run)
+        if run_filling.holds_text() {
+            texts.append(child_run)
+        } else {
+            add_a_run(list_name, child_run, entries)
+        }
+        index = index + 1
+    }
+    var last_list = passing_lists.count() - 1
+    passing_lists.remove_at(last_list)
+    live_region = outer_region
+    var answered = named(list_name, element.line)
+    var answering = AbstractSyntaxTree.Shapes.Statements.ReturnStatement(answered)
+    answering.line = element.line
+    place(answering)
+    var body = held
+    held = outer
+    add_a_maker(maker, body, element.line)
+    index = 0
+    while index < texts.count() {
+        var text_run = texts[index]
+        var first = text_run[0]
+        crash first
+        var text_filling = Children(text_run)
+        var text = text_filling.text()
+        assign(name, "content", text, first.line)
+        index = index + 1
+    }
+    var handed = named(maker, element.line)
+    assign(name, "children", handed, element.line)
+    fallback assembling and live.hands_again(name, maker, element.children, element.line)
+    fallback live.needs_a_handle(name)
+    var handle = named("_live_site_{name}", element.line)
+    var kept_handle = named(name, element.line)
+    var keeps = AbstractSyntaxTree.Shapes.Statements.AssignmentStatement(handle, kept_handle)
+    keeps.line = element.line
+    place(keeps)
+}
+
+# ../../../spite_documentation/markup.md#children-made-where-the-brace-is
+func add_a_maker(maker: String, body: List<SpiteCompiler.WrittenStatement>, line: Integer) {
+    var text = "func {maker}(): List<Spite.Node.Placed> \{\n}"
+    var lexer = AbstractSyntaxTree.Lexer(text, line - 1)
+    var made_tokens = lexer.tokens_of()
+    var parser = AbstractSyntaxTree.Parser(file.path, file.namespace, made_tokens)
+    var parsed = parser.parse_file()
+    var made = parsed.declarations.first()
+    crash made
+    crash made.class == AbstractSyntaxTree.Shapes.Declarations.FunctionDeclaration and made.body
+    made.source = "compiler children"
+    made.body.statements = body
+    makers.append(made)
+}
+
+# ../../../spite_documentation/markup.md#children-made-where-the-brace-is
+func attach_made(maker_name: String, owner: String, child: AbstractSyntaxTree.Shapes.Markup.Child) {
+    var line = child.line
+    var made = fresh_name("made", line)
+    var outer_placing = placing_passed
+    placing_passed = true
+    if not types.may_be_null(child.expression) {
+        var lines = made_lines(made, maker_name)
+        var statements = parsed_statements(lines, line)
+        statements.each(place)
+        attach_each(made, owner, line)
+        placing_passed = outer_placing
+        return
+    }
+    var outer_lines = List<String>()
+    outer_lines.append("if {maker_name} \{")
+    outer_lines.append("}")
+    var outer_statements = parsed_statements(outer_lines, line)
+    var testing = outer_statements[0]
+    crash testing
+    crash testing.class == AbstractSyntaxTree.Shapes.Statements.IfStatement and testing.then_branch
+    var outer = held
+    held = List<SpiteCompiler.WrittenStatement>()
+    var inner_lines = made_lines(made, maker_name)
+    var inner_statements = parsed_statements(inner_lines, line)
+    inner_statements.each(place)
+    attach_each(made, owner, line)
+    testing.then_branch.statements = held
+    held = outer
+    outer_statements.each(place)
+    placing_passed = outer_placing
+}
+
+# ../../../spite_documentation/markup.md#children-made-where-the-brace-is
+func made_lines(made: String, maker_name: String): List<String> {
+    var lines = List<String>()
+    lines.append("var {made} = {maker_name}()")
+    if live_region < 0 or live_region == brace_region {
+        return lines
+    }
+    live.learn_a_made_brace(made, live_region)
+    lines.append("{made}.each(_live_{made}.append)")
+    return lines
 }
 
 # ../../../spite_documentation/markup.md#text-between-tags
@@ -737,6 +888,10 @@ func attach_a_child(
     child: AbstractSyntaxTree.Shapes.Markup.Child,
     entry: AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression,
 ) {
+    if types.is_a_maker(child.expression) {
+        attach_made(entry.name, name, child)
+        return
+    }
     var is_a_list = false
     if child.expression {
         is_a_list = types.is_a_list(child.expression)
