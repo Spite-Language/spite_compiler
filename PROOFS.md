@@ -344,7 +344,7 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   before its source changes is allowed
   ([failure.md](../spite_documentation/failure.md#nothing-fails-silently)).
   A path holding a written call is never a copy's source, since writing it again calls again; a copy through a getter keeps a value when the getter may have an effect, or when a call or a write before the read may assign what it reads (`kept_copies.spite`: `getter_may_change_under`), and one through a getter that only reads is a copy like any other.
-  A local whose source (an attribute, or one along its path) a call or a write through any object may change between the copy and a read of the local keeps a value, so it is not a copy: the builder records those reads as `NarrowedRead`s with their `copy_line`, and `proven_checks` asks the question `narrowings_kept_across_calls` asks, plus one of its own: a call handed an object on the path keeps the copy in every program ([A call handed what holds a path may change it](#a-call-handed-what-holds-a-path-may-change-it)).
+  A local whose source (an attribute, or one along its path) a call or a write through any object may change between the copy and a read of the local keeps a value, so it is not a copy: the builder records those reads as `NarrowedRead`s with their `copy_line`, and `proven_checks` asks the question `narrowings_kept_across_calls` asks, plus one of its own: a call handed an object on the path keeps the copy in every program ([A call handed what holds a path may change it](#a-call-handed-what-holds-a-path-may-change-it)). In a file other programs load too (a package's, the library's), a call between the copy and a read that may run code another program supplies (a function value, a callback, a wait) keeps it, since what that code assigns depends on the program (#711).
   The fix renames every use of the copy, and a copy of a copy names the first source: each `Fixes.Renaming` also renames a path an earlier one wrote that starts at its name, and rewrites the source of a later one in the same function that does (`fixes.spite`: `rename_every_use`).
 - **Buys**: one name per value.
 - **Falls back**: refused, "'watcher' only copies 'tracker' so it can be narrowed: narrow 'tracker' itself ('fallback
@@ -396,7 +396,8 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
 - **Falls back**: not proven, and read as the `T?` it is declared, when any assignment may be null, a `T?`
   parameter is read, an attribute has no default or belongs to the library or to a `Spite.` class, an attribute of
   that name is assigned a `T?` through a `type`, or the function belongs to the library (whose answers are the
-  contract every target keeps, D1721). The refusal of a check is made outside a generic class and a walk only,
+  contract every target keeps, D1721). A check in a file other programs load too (a package's) is neither refused
+  nor removed, since another program may store `null` where this one never does (#711). The refusal of a check is made outside a generic class and a walk only,
   where a name's type may differ per instance; a check of a call (`crash find()`) is never refused, since a dropped
   answer must be used. A proven `Boolean?` is a condition, and a proven `Spite.Class` or function value held in
   an attribute or a local is called, with nothing written (D1746). A `while` on a proven name is refused like an

@@ -895,6 +895,14 @@ them. Every other fix is still written by a failing compile, so an error in code
 what those proofs check themselves. A refusal that stops building before the proofs run cannot know, so a fix
 marked before it is still written.
 
+A fix written into a file every program loading it shares (a package's file, the standard library's) must hold for
+every one of them (#711): `FolderMap.is_shared` tells such a file (outside the program's root, or inside a folder it
+loads). There `KeptCopies.may_change_under` also counts a call between the narrowing and the read that reaches code another
+program supplies (`Assignments.may_reach_another_programs_code`: a call through a function value, a foreign call, a
+wait, each marked as calling the node `$another_program`), `proves_a_check_of_a_proven_value` asks no presence fact (they are this program's), and
+`OwnNamespace` shortens a path only to a class of the file's own root, so the copy, the check and `Spite.Class`
+stay as written there, with no `fixed:` line and no error.
+
 ## A refusal names what the program wrote
 
 A crash report holds each call's answer in a hidden local (`___reported_1`, `reports.spite`: `held_answer_of`), so
