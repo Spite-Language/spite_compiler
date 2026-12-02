@@ -331,7 +331,10 @@ Every place names what it holds (D2635, D2637): no program and no library class 
 (`validators/abstract_syntax_tree/anything_named` refuses it), so no type is filled with every class. A `type` is
 filled by the classes that reach it, and a value moved from one `type` into another links them
 (`Fitting.refill_a_shape`, remembered in `Context.shape_links`), so `follow_the_shape_links` repeats until no link
-adds a class. A hole `"{value}"` or `value.to_string()` on a `T?` of a `type` asking `to_string` passes the value into the
+adds a class. A value narrowed to a `type` it may fit (`held.class.satisfies_type(Keyed)`) links its `type` to that one for
+the classes that fit it (`Fitting.fill_with_the_fitting`, a link ending `>fitting`), so a class that reaches the value
+later, as inside a copy per argument type built after the test, is tested and read as well (#712).
+A hole `"{value}"` or `value.to_string()` on a `T?` of a `type` asking `to_string` passes the value into the
 compiler's own `type Printable`, keyed `Printable` (`Fitting.shown_through_their_own`), which only a class with its
 own `to_string` fills, so null shows `null` and nothing stands in for a missing one.
 
