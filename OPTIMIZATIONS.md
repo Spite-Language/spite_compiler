@@ -5652,6 +5652,23 @@ every class of the compiler; making their 580 given `equals` made the compiler's
 (spite_compiler#674), mostly through [the set proof](#a-list-used-as-a-set-keeps-a-hash-index), which read their
 list comparisons as writes.
 
+## A listed equals is built when something calls it
+
+Listing a class's functions where the program runs (`tested.functions.values()`, a `Spite.Class` class object, a walk
+over `.functions`) lists the given `equals` with the others, so the listing names it and describes its one argument.
+Its body is built only when something reaches the function itself: a call, `==` that calls it, a `need` of a fact about
+it. A listing that only shows it, or a run-time call that stops because `equals` takes an argument, builds nothing.
+
+The body compares every attribute, and comparing them makes the `equals` of each attribute's class, the list and
+dictionary comparisons and their lookups. Built for every listed class, they were compiled though nothing called them,
+and the reflection classes' own `equals` read every field of `Spite.FunctionDeclaration`, `Spite.Argument` and
+`Spite.Class`, so [a reflection field nothing reads](#a-reflection-field-nothing-reads-has-no-slot) found every field
+read and kept them all: render's `physics_check`, whose `Test` walks every test class's `.functions`, took 2.7 times
+as long to build (spite_compiler#674).
+
+**What a program can observe:** nothing but time and size. The listing, the `equals` a lookup by name answers and the
+answer of `==` are the same.
+
 ## A list of lists cleared and filled with new lists keeps their room
 
 ```spite
