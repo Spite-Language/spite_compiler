@@ -435,9 +435,11 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
 
 ### A lookup every placement proves is present
 
-- **Status**: built (#707 part 4, D3466).
+- **Status**: built (#707 part 4, D3466; through a wrapper's brace, part 7, D3516).
 - **Rule**: `node.closest(Kind)`, on a node of class `C`, is present when every tag that places `C` has `Kind` above
-  it, step by step up to the top: each holder is a `Kind`, or is itself placed only by tags that prove it. A tag
+  it, step by step up to the top: each holder is a `Kind`, or is itself placed only by tags that prove it. A class a
+  writer's `_children_of_<tag>` function makes is placed under the tag holding each brace of the class that function
+  is handed to (and on through a brace inside another wrapper's function). A tag
   whose holder is a root (placed by no tag, or made by code) can never have `Kind` above, and is the compile error
   `'C' is placed here with no Kind above it, and C.f reads node.closest(Kind)`.
 - **Buys**: `var camera = node.closest(Camera)` then `camera.zoom` with no check, and a `crash camera` refused as
@@ -449,9 +451,11 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
 - **Lives in**: `proofs/placed_lookups`, run by `proven_present` right after the literal conversions; it marks the
   call (`Values.Call.is_proven_placed`, read by `PresenceFacts.is_present`) and hands each root placement to
   `validators/high_intermediary_representation/placed_lookup`. The desugarer marks what tags wrote
-  (`CallExpression.is_written_by_the_compiler`, carried to `Values.Call` and `Values.MakeObject`).
-- **Checked by**: tests/a_tag_places_its_object_through_node; conformance/a_placement_with_nothing_wanted_above_it,
-  conformance/a_proven_lookup_is_not_checked_again.
+  (`CallExpression.is_written_by_the_compiler`, carried to `Values.Call` and `Values.MakeObject`), and what a brace of
+  passed children places (`places_what_was_passed`, `may_drop_what_was_passed`).
+- **Checked by**: tests/a_tag_places_its_object_through_node, tests/a_passed_child_is_made_where_the_brace_is,
+  tests/passed_children_go_through_another_wrapper; conformance/a_placement_with_nothing_wanted_above_it,
+  conformance/a_proven_lookup_is_not_checked_again, conformance/a_passed_child_placed_with_nothing_wanted_above_it.
 ### A live build proves no attribute
 
 - **Status**: built (D1746).
