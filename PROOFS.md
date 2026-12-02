@@ -411,6 +411,25 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   tests/proven_present_uses; conformance/proven_present_checked, conformance/proven_present_attribute_checked,
   conformance/proven_present_while_checked.
 
+### A lookup every placement proves is present
+
+- **Status**: built (#707 part 4, D3466).
+- **Rule**: `node.closest(Kind)`, on a node of class `C`, is present when every tag that places `C` has `Kind` above
+  it, step by step up to the top: each holder is a `Kind`, or is itself placed only by tags that prove it. A tag
+  whose holder is a root (placed by no tag, or made by code) can never have `Kind` above, and is the compile error
+  `'C' is placed here with no Kind above it, and C.f reads node.closest(Kind)`.
+- **Buys**: `var camera = node.closest(Camera)` then `camera.zoom` with no check, and a `crash camera` refused as
+  already proven; a placement that cannot work is found while compiling.
+- **Falls back**: the `Kind?` it is declared, when `C` or a class above it is made by code, placed by hand (an
+  `append` or `insert` the program writes, or one handed a value typed by a `type` or a union), taken out by hand
+  (`remove()`), or placed by a live block; when the lookup is read in a function the object's constructor or defaults
+  reach (before its tag places it); and when the class is placed by no tag.
+- **Lives in**: `proofs/placed_lookups`, run by `proven_present` right after the literal conversions; it marks the
+  call (`Values.Call.is_proven_placed`, read by `PresenceFacts.is_present`) and hands each root placement to
+  `validators/high_intermediary_representation/placed_lookup`. The desugarer marks what tags wrote
+  (`CallExpression.is_written_by_the_compiler`, carried to `Values.Call` and `Values.MakeObject`).
+- **Checked by**: tests/a_tag_places_its_object_through_node; conformance/a_placement_with_nothing_wanted_above_it,
+  conformance/a_proven_lookup_is_not_checked_again.
 ### A live build proves no attribute
 
 - **Status**: built (D1746).

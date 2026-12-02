@@ -94,7 +94,8 @@ clearing a function's facts once it has, so no fact outlives the round that prov
 ### The proofs, in order
 
 0. `proven_present`: first the literal conversions (`literal_conversions`, which evaluates each conversion of a literal
-   the builder recorded over the high representation, so it runs in every build and `--check` agrees with `--build`);
+   the builder recorded over the high representation, so it runs in every build and `--check` agrees with `--build`),
+   and the lookups every tag placing their class proves (`placed_lookups`);
    then the `T?` locals, attributes and answers every assignment or `return` of which is present
    (`present_assignments` and `present_answers`, run together until neither proves more), recorded as the builder
    context's `PresenceFacts`, which `present_values` and `proven_checks` read. A refusal the builder makes first
