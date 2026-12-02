@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shows that a flag of the compiler is one line (spite_compiler#306, command_line/contract.md): builds a copy of this
-# source with one more setting in environment.spite, and checks that the copy reads it and the installed compiler does not.
+# source with one more setting in spite/environment.spite, and checks that the copy reads it and the installed compiler does not.
 # It builds a whole compiler, so it is a script and not a spite_spec test.
 #
 #   bash scripts/flag_is_one_line.sh
@@ -45,8 +45,8 @@ for name in spite_standard_library spite_spec spite_documentation; do
 done
 mkdir -p "$work/spite_compiler"
 (cd "$here" && tar --exclude=./.spite --exclude=./.git -cf - .) | (cd "$work/spite_compiler" && tar -xf -)
-sed -i 's/^var connect = 0/var spare_flag = false\nvar connect = 0/' "$work/spite_compiler/environment.spite"
-grep -q "^var spare_flag = false" "$work/spite_compiler/environment.spite" || { echo "FAILED: the line was not added"; exit 1; }
+sed -i 's/^var connect = 0/var spare_flag = false\nvar connect = 0/' "$work/spite_compiler/spite/environment.spite"
+grep -q "^var spare_flag = false" "$work/spite_compiler/spite/environment.spite" || { echo "FAILED: the line was not added"; exit 1; }
 
 cat > "$work/spare_program/spare_program.spite" <<'SPITE'
 var console = Console()

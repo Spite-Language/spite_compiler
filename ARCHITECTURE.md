@@ -488,7 +488,7 @@ parses only the ones that write a `load`, and applies those loads. When a build 
 every file of a loaded root, its folders included (`follow_the_files_of`), and `read_the_program` does it for the
 program's own root before it notes the unread ones, so a `load` in a file nothing names, or in one only a late read
 reaches (a `tests/` file naming the class whose constructor loads a package), counts as it does when every file is
-read (#705, D3342); the standard library's roots stay followed for their own files only. A standard library file
+read (#705, D3342); the standard library's roots are followed for every file, their `spite/` folder's included, before the entry is read, so `common/` is a root by then and every class of the library is known to the entry's fixes. A standard library file
 parsed by `tree_to_ask_about` is not parsed again when it is read (`parsed_once`). A reflection walk reads its classes late, through
 `Instances.read_later_class`, which also merges a class of several files; `Folded.NarrowedReads` answers a name, a
 position, `first()` and `is_empty()` over `nested_classes` or `Spite.Class.instances` from as few files as settle it,
@@ -501,6 +501,18 @@ rules that read files (`Validators.Mapping.EveryRule.check_the_late`). A session
 (`--repl`) still reads every program file, and `Types.check_a_class_member` reads them all, packages' too, before it
 names who declares an unknown name. `follow_the_root` parses a file that may hold a build condition (`if build.`, `if true`)
 as well, since judging one reads `Build` as it always did.
+
+## A class of the library keeps its key
+
+Every class of the standard library is in a `spite/` folder of the library (`common/spite/string.spite`), so each is
+`Spite.<Name>` (spite_compiler#706). Inside the compiler a class is known by its key, and every class kept the key it
+had before the move: `Mapping.StandardLibrary.key_of` drops the implied `Spite.` from a library class's key unless the
+class is one the compiler builds itself (`keyed_in_the_namespace`: `Spite.Class`, `Spite.Function` and the other
+reflection and machinery classes), so `String` is still `"String"` and `Spite.Class` still `"Spite.Class"`. No
+program sees a key: a name is looked up from the nearest class outwards and reaches the library last
+(`SymbolTable.find_files`, then `FolderMap.library_class_files_of`, which takes `X` and `Spite.X` alike), a library
+class answers `Spite.<Name>` as its dotted name (`DescribedNames.dotted_name_of`), and a check that reads a name as
+written asks `FolderMap.key_reached` for the key the name reaches. A class's nested classes are the ones its key holds (`FolderMap.nested_classes_of`), so `Spite.nested_classes` lists the reflection classes and a walk over it never reads the whole library.
 
 ## The resolver and the reflection builder
 

@@ -12,7 +12,7 @@ holds, which `validators/command_line/standard_library` judges before `Mapping.S
 
 ## What it answers
 
-`Settings()` reads the compiler's own settings, declared in `environment.spite` like any program's (D1812, D1813, D1815):
+`Settings()` reads the compiler's own settings, declared in `spite/environment.spite` like any program's (D1812, D1813, D1815):
 the library fills and checks each from its flag or its variable and refuses a word given by position. The
 compiler's `Environment` declares the private `_flags`, which the builder fills from the library's `_given_flags()`, for an `Environment`
 declaring it, with every flag given; the library then refuses no flag, and `known_flag` checks the ones that name
@@ -38,7 +38,7 @@ the environment.
 
 ## The flags
 
-`environment.spite` declares every flag once, a line each, `var verbose = false`. Nothing else lists them: `Settings()`
+`spite/environment.spite` declares every flag once, a line each, `var verbose = false`. Nothing else lists them: `Settings()`
 walks `Environment.attributes` and reads each by its type, and `Environment` answers by name what the rest asks
 (`flag_names()`, `is_build_option`, `is_output`, `is_the_compilers_own`, `is_read_without_a_library`,
 `is_left_out_of_a_reload`, `is_connection`). A flag that no group names is a plain flag of the compiler: read, checked as

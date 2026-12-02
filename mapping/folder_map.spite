@@ -1,3 +1,4 @@
+var standard_library = StandardLibrary()
 var roots = List<MappedFolder>()
 var folders_by_namespace = Dictionary<String, MappedFolder>()
 var classes_by_namespace = Dictionary<String, List<ClassFile>>()
@@ -126,37 +127,83 @@ func library_root(): MappedFolder? {
 
 # ../../spite_documentation/classes_and_files.md#reopening-a-class
 func join_a_roots_reopenings(root: MappedFolder) {
-    var prefix = "{root.key_prefix}."
-    var index = 0
-    while index < root.files.count() {
-        var class_file = root.files[index]
-        var outside = without_prefix(class_file.namespace, prefix)
-        if outside != class_file.namespace and is_a_library_class(outside) {
-            rekey_file(class_file, outside)
-        }
-        index = index + 1
-    }
+    var spite_namespace = names.joined(root.key_prefix, standard_library.implied_namespace)
+    var library_folder = folders_by_namespace[standard_library.implied_namespace]
+    fallback library_folder
+    var library_path = "{library_folder.path}/"
+    var library = LibraryFile()
+    fallback library.holds(library_path)
     var kept = List<MappedFolder>()
-    index = 0
+    var index = 0
     while index < root.folders.count() {
         var inner = root.folders[index]
-        var outside = without_prefix(inner.namespace, prefix)
-        var library_folder = folders_by_namespace[outside]
-        var joins = false
-        if library_folder {
-            var library_path = "{library_folder.path}/"
-            var library = LibraryFile()
-            joins = library.holds(library_path)
-        }
-        if joins and library_folder {
-            rekey_folder(inner, prefix)
-            merge_mapped(library_folder, inner)
+        if inner.namespace == spite_namespace {
+            join_the_library(inner, library_folder)
         } else {
             kept.append(inner)
         }
         index = index + 1
     }
     root.folders = kept
+}
+
+# ../../spite_documentation/classes_and_files.md#reopening-a-class
+func join_the_library(reopening: MappedFolder, library_folder: MappedFolder) {
+    var old_namespace = reopening.namespace
+    var prefix = "{old_namespace}."
+    var outer_prefix = without_suffix(old_namespace, library_folder.namespace)
+    var mapped = folders_by_namespace[old_namespace]
+    if mapped and mapped.path == reopening.path {
+        folders_by_namespace.remove_at(old_namespace)
+    }
+    implicit_classes.remove_at(old_namespace)
+    reopening.namespace = library_folder.namespace
+    reopening.key_prefix = library_folder.key_prefix
+    reopening.holds_the_library = true
+    var index = 0
+    while index < reopening.files.count() {
+        var class_file = reopening.files[index]
+        var outside = library_folder.namespace
+        if class_file.namespace != old_namespace {
+            var simple = without_prefix(class_file.namespace, prefix)
+            outside = standard_library.key_of(simple)
+        }
+        class_file.reopens_the_library = true
+        rekey_file(class_file, outside)
+        index = index + 1
+    }
+    index = 0
+    while index < reopening.folders.count() {
+        var inner = reopening.folders[index]
+        var simple = without_prefix(inner.namespace, prefix)
+        var key = standard_library.key_of(simple)
+        var dropped = prefix
+        if key != simple {
+            dropped = outer_prefix
+        }
+        rekey_folder(inner, dropped)
+        mark_the_reopenings(inner)
+        index = index + 1
+    }
+    merge_mapped(library_folder, reopening)
+}
+
+func without_suffix(namespace: String, suffix: String): String {
+    fallback namespace.ends_with(suffix)
+    var end = namespace.length() - suffix.length()
+    var rest = namespace.slice(0, end)
+    crash rest
+    return rest
+}
+
+func mark_the_reopenings(folder: MappedFolder) {
+    var index = 0
+    while index < folder.files.count() {
+        var class_file = folder.files[index]
+        class_file.reopens_the_library = true
+        index = index + 1
+    }
+    folder.folders.each(mark_the_reopenings)
 }
 
 # ../../spite_documentation/classes_and_files.md#a-folder-is-a-class
@@ -173,13 +220,53 @@ func outside_its_root(namespace: String): String {
     return namespace
 }
 
+# ../../spite_documentation/packages.md#the-spite-class-holds-the-library
+func reached_from_the_library(written: String, from_namespace: String): List<ClassFile> {
+    fallback is_a_library_class(from_namespace)
+    return reached_last(written)
+}
+
+# ../../spite_documentation/packages.md#the-spite-class-holds-the-library
+func reached_last(written: String): List<ClassFile> {
+    var found = class_files_of(written)
+    if not found.is_empty() {
+        return found
+    }
+    return library_class_files_of(written)
+}
+
+# ../../spite_documentation/packages.md#the-spite-class-holds-the-library
+func key_reached(found: ClassFile?, written: String): String {
+    if found {
+        return found.namespace
+    }
+    return written
+}
+
+# ../../spite_documentation/packages.md#the-spite-class-holds-the-library
+func library_class_files_of(written: String): List<ClassFile> {
+    var prefix = "{standard_library.implied_namespace}."
+    var key = "{prefix}{written}"
+    if written.starts_with(prefix) {
+        key = without_prefix(written, prefix)
+    }
+    fallback is_a_library_class(key)
+    return class_files_of(key)
+}
+
 func is_a_library_class(namespace: String): Boolean {
     var files = classes_by_namespace[namespace]
     fallback files
-    var first = files.first()
-    fallback first
     var library = LibraryFile()
-    return library.holds(first.path)
+    var index = 0
+    while index < files.count() {
+        var class_file = files[index]
+        if library.holds(class_file.path) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
 }
 
 func without_prefix(namespace: String, prefix: String): String {
@@ -474,6 +561,12 @@ func map_sub_folder(folder: MappedFolder, folder_name: String) {
     var joined_namespace = names.joined(folder.key_prefix, namespace)
     var sub_folder = MappedFolder(joined_namespace, namespace, path)
     sub_folder.key_prefix = joined_namespace
+    if folder.holds_the_library {
+        joined_namespace = standard_library.key_of(namespace)
+        sub_folder.namespace = joined_namespace
+        sub_folder.key_prefix = joined_namespace
+    }
+    sub_folder.holds_the_library = is_the_implied_namespace(folder, namespace)
     sub_folder.file_name = spelled
     var existing = folders_by_namespace[joined_namespace]
     if existing {
@@ -523,6 +616,8 @@ func map_file(folder: MappedFolder, file_name: String) {
     var is_its_own = is_the_folders_own(folder, simple_name)
     if is_its_own {
         namespace = folder.key_prefix
+    } else if folder.holds_the_library {
+        namespace = standard_library.key_of(simple_name)
     }
     var once = Validators.Mapping.FileOrFolder.Validator()
     var once_answer = once.check_file(folder, simple_name, path, namespace)
@@ -531,6 +626,13 @@ func map_file(folder: MappedFolder, file_name: String) {
     mapped.is_a_folders_own = is_its_own
     folder.files.append(mapped)
     add_to_the_class(namespace, mapped)
+}
+
+# ../../spite_documentation/packages.md#the-spite-class-holds-the-library
+func is_the_implied_namespace(folder: MappedFolder, namespace: String): Boolean {
+    fallback namespace == standard_library.implied_namespace and not makes_a_class(folder)
+    var library = LibraryFile()
+    return library.holds("{folder.path}/")
 }
 
 # ../../spite_documentation/classes_and_files.md#a-folder-is-a-class
@@ -770,10 +872,12 @@ func nested_classes_of(namespace: String): List<ClassFile> {
     var folder = folders_by_namespace[namespace]
     fallback folder and makes_a_class(folder)
     var nested = List<ClassFile>()
+    var nested_prefix = "{namespace}."
     var index = 0
     while index < folder.files.count() {
         var class_file = folder.files[index]
-        if class_file.namespace != namespace and not nested.find_by_namespace(class_file.namespace) {
+        var is_inside = class_file.namespace.starts_with(nested_prefix)
+        if is_inside and not nested.find_by_namespace(class_file.namespace) {
             nested.append(class_file)
         }
         index = index + 1
@@ -782,7 +886,7 @@ func nested_classes_of(namespace: String): List<ClassFile> {
     while index < folder.folders.count() {
         var inner = folder.folders[index]
         var inner_class = class_named(inner.namespace)
-        if inner_class {
+        if inner_class and inner.namespace.starts_with(nested_prefix) {
             nested.append(inner_class)
         }
         index = index + 1
