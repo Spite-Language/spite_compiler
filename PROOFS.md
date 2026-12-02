@@ -282,6 +282,27 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   conformance/function_value_reach_flows_there, conformance/function_value_handed_to_a_function_that_calls_it,
   tests/value_call_reaches_functions_taken_later.
 
+### A list a class keeps to itself tells only that class
+
+- **Status**: built (spite_compiler#710, D3491), for [A call keeps a proof it cannot change](#a-call-keeps-a-proof-it-cannot-change).
+- **Rule**: a `List` or `Dictionary` attribute is kept by its class when only that class's functions reach it: every
+  read of it is the receiver of one of its own functions that never hands its receiver on, a local or parameter of
+  the same class that is used the same way, an identity or presence test, or a write into another such attribute of
+  the class; and every list written into it is one of those, a fresh list (`List<String>()`, `copy()`) or `null`. A
+  function subscribed only to kept lists of one class (a live piece's `_live_heard_<n>_<k>`, spite_compiler#675) is
+  then reached by the calls of that class's functions that change a list of that kind and tell its subscribers,
+  not by every `notify` of the list's observer: an `append` on another `List<String>` anywhere else in the program
+  reaches no live piece ([markup.md](../spite_documentation/markup.md#a-list-a-brace-reads)).
+- **Buys**: a narrowing across an `append` on an unrelated list of the same type is kept; before, one live piece over
+  a `List<String>` made every `List<String>.append` of the program reach it and what it calls.
+- **Falls back**: a list handed out (returned, passed to another function, stored in another class, read through a
+  `type`, converted to `Anything`) or given a list of unknown origin is not kept, and its subscribers are reached
+  through the observer as before (the subscribers of that signature, [A call through a function value reaches what
+  flows into it](#a-call-through-a-function-value-reaches-what-flows-into-it)).
+- **Lives in**: `high_intermediary_representation/kept_lists.spite` (`KeptLists`), asked by `assignments.spite`
+  (`hear_a_kept_list`, `reached_outside_kept_lists`) for the narrowings only.
+- **Checked by**: tests/a_live_piece_hears_only_its_own_list.
+
 ### An address keeps its owner alive
 
 - **Status**: built, by construction.
