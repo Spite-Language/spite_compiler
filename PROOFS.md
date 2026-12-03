@@ -455,7 +455,12 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   `append` or `insert` the program writes, one handed a value typed by a `type` or a union, or one on the `node` of
   such a value, D3541), taken out by hand
   (`remove()`), or placed by a live block; when the lookup is read in a function the object's constructor or defaults
-  reach (before its tag places it); and when the class is placed by no tag.
+  reach (before its tag places it), or that the making of a class it is placed under, below `Kind`, reaches: through
+  any call, another object's function, a function value of that many parameters, a member of a `type` by its name
+  or a constructor (D3544, spite_compiler#715); and when the class is placed by no tag. Where a proven lookup is not
+  folded, its answer is still tested where it is read, so a proof that is wrong halts with
+  `spite: 'node.closest(Camera)' was proven present by where its class is placed, but it found nothing there: the
+  object was read before its tag placed it, at ...` (D3545).
 - **Lives in**: `proofs/placed_lookups`, run by `proven_present` right after the literal conversions; it marks the
   call (`Values.Call.is_proven_placed`, read by `PresenceFacts.is_present`) and hands each root placement to
   `validators/high_intermediary_representation/placed_lookup`. The desugarer marks what tags wrote
@@ -467,7 +472,9 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   walks (`walk_reason`) for `--optimization-report`.
 - **Checked by**: tests/a_tag_places_its_object_through_node, tests/a_passed_child_is_made_where_the_brace_is,
   tests/passed_children_go_through_another_wrapper; conformance/a_placement_with_nothing_wanted_above_it,
-  conformance/a_proven_lookup_is_not_checked_again, conformance/a_passed_child_placed_with_nothing_wanted_above_it.
+  conformance/a_proven_lookup_is_not_checked_again, conformance/a_passed_child_placed_with_nothing_wanted_above_it,
+  conformance/a_lookup_read_through_another_object_while_made_stays_nullable,
+  tests/a_lookup_read_through_another_object_after_placing_is_proven.
 ### A live build proves no attribute
 
 - **Status**: built (D1746).
