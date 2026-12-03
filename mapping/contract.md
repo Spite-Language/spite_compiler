@@ -21,5 +21,8 @@ The program's folders: which class file each name reaches.
 - `names.spite`: the last segment of a path, and the one right spelling of a name.
 - `misnamed.spite`: a file or folder of the program not named in snake_case that has one right spelling; the map
   notes it instead of refusing it and names its classes by the right spelling, and `fixes/symbols/misnamed_path` renames it.
+- `unread_settings_file.spite`: an `environment.spite` or `build.spite` at the program's root, which is the program's own
+  class and so reads no setting; the map notes it, `validators/mapping/root_settings_file` decides whether it can move
+  (it cannot when `spite/` already holds that file), and `fixes/symbols/root_settings_file` moves it to `spite/` (D3531).
 
 What it finds wrong is handed to the rules of `validators/mapping`.
