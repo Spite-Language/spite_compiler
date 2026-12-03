@@ -175,7 +175,8 @@ First, `unsubscribed_observers`: each `Observer` class whose `subscribe` was not
    (`var parent: Parent`) whose children never outlive their owner holds no count
    (`BackReferences.hold_back_without_null`, read by `holds_no_count` from the layout on); see `PROOFS.md`.
 0. `literal_answers`: a number or an enum value the proof `literal_conversions` worked out replaces its call.
-   Right after it, `walked_lists`: a list of a few plain items made only to be handed to a function whose body only
+   Right after it, `folded_lookups`: a `node.closest(Kind)` the placement proof found at one distance is that many
+   parent reads ([OPTIMIZATIONS.md](OPTIMIZATIONS.md#a-lookup-at-one-distance-reads-its-parents)). Then `walked_lists`: a list of a few plain items made only to be handed to a function whose body only
    walks it (`proofs/walked_lists`, asked per call) is a call of the function's copy taking the items
    ([OPTIMIZATIONS.md](OPTIMIZATIONS.md#a-list-made-only-to-be-walked-is-never-made)).
 1. `setup_list_calls`: each recorded loop over a setup's list is one direct call per item, to the function of the
