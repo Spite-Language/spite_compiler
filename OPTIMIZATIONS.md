@@ -3660,8 +3660,8 @@ program runs, so it gets no branch
 ([the proof](PROOFS.md#a-function-taken-only-as-a-replaced-default-is-never-compared)) and its owner's `equals` is not
 built for it. `Spite.Function.equals` was built only through that branch, and it reads `Spite.FunctionDeclaration`
 whole, so [every reflection field kept its slot](#a-reflection-field-nothing-reads-has-no-slot) in any program that
-compares a function value and runs `Test`: Slop's `network_check` went from 995 s, 5.2 GB and 247 MB to BEFORE_AFTER
-(spite_compiler#717).
+compares a function value and runs `Test`: Slop's `network_check` went from 995 s, 5.2 GB and a 247 MB executable to
+297 s, 3.0 GB and 133 MB, with its fills' allocation sites back from 315,121 to 84,233 (spite_compiler#717).
 
 **When it does not apply:** the function is taken anywhere else, or the class is made without such a constructor (a
 copy, a making with no constructor, a singleton, the entry, a class object), or the build can be inspected or
