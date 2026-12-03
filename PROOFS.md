@@ -282,26 +282,33 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   conformance/function_value_reach_flows_there, conformance/function_value_handed_to_a_function_that_calls_it,
   tests/value_call_reaches_functions_taken_later.
 
-### A list a class keeps to itself tells only that class
+### A followed list tells only its own changes
 
-- **Status**: built (spite_compiler#710, D3491), for [A call keeps a proof it cannot change](#a-call-keeps-a-proof-it-cannot-change).
-- **Rule**: a `List` or `Dictionary` attribute is kept by its class when only that class's functions reach it: every
-  read of it is the receiver of one of its own functions that never hands its receiver on, a local or parameter of
-  the same class that is used the same way, an identity or presence test, or a write into another such attribute of
-  the class; and every list written into it is one of those, a fresh list (`List<String>()`, `copy()`) or `null`. A
-  function subscribed only to kept lists of one class (a live piece's `_live_heard_<n>_<k>`, spite_compiler#675) is
-  then reached by the calls of that class's functions that change a list of that kind and tell its subscribers,
-  not by every `notify` of the list's observer: an `append` on another `List<String>` anywhere else in the program
-  reaches no live piece ([markup.md](../spite_documentation/markup.md#a-list-a-brace-reads)).
-- **Buys**: a narrowing across an `append` on an unrelated list of the same type is kept; before, one live piece over
-  a `List<String>` made every `List<String>.append` of the program reach it and what it calls.
-- **Falls back**: a list handed out (returned, passed to another function, stored in another class, read through a
-  `type`, converted to `Anything`) or given a list of unknown origin is not kept, and its subscribers are reached
-  through the observer as before (the subscribers of that signature, [A call through a function value reaches what
-  flows into it](#a-call-through-a-function-value-reaches-what-flows-into-it)).
+- **Status**: built (spite_compiler#710, D3491; widened by spite_compiler#713, D3520), for [A call keeps a proof it cannot change](#a-call-keeps-a-proof-it-cannot-change).
+- **Rule**: every `List` or `Dictionary` of the program's functions is followed through the places that hold it:
+  attributes (read or written by any class, through its getter and setter or not), locals, the parameters of program
+  functions and constructors, and the answers of program functions. Places a list flows between are one group
+  (a union-find). A group is lost when one of its lists goes where the flow cannot follow: an item or argument a
+  collection function stores (anything but the receiver of a function that never hands it on, or an argument it only
+  reads, as `equals` does), a `type`, a conversion that is not a presence test, a value call's, shape call's or
+  foreign call's answer, the parameters and answer of a function taken as a value, filling a `type`'s member or never
+  called in the program; only a fresh list (`List<String>()`, `copy()`), `null` or a list of the group is written into
+  it. A function subscribed only to lists of groups not lost (a live piece's `_live_heard_<n>_<k>`, spite_compiler#675)
+  is then reached by each call of a collection function that changes a list and tells its subscribers whose receiver
+  or argument is a place of its group, not by every `notify` of the list's observer: an `append` on another
+  `List<String>` anywhere else in the program reaches no live piece ([markup.md](../spite_documentation/markup.md#a-list-a-brace-reads)).
+- **Buys**: a narrowing across an `append` on an unrelated list of the same type is kept, also when the live piece
+  reads a public list attribute that another class writes through its setter or changes in place (`shelf.names =
+  ["pot", "pan"]`, `shelf.names.append("cup")`); before #713 the list had to be private and only its class's functions
+  could touch it, and before #710 one live piece over a `List<String>` made every `List<String>.append` of the program
+  reach it and what it calls.
+- **Falls back**: the subscribers of a lost group are reached through the observer as before (the subscribers of that
+  signature, [A call through a function value reaches what flows into it](#a-call-through-a-function-value-reaches-what-flows-into-it)).
 - **Lives in**: `high_intermediary_representation/kept_lists.spite` (`KeptLists`), asked by `assignments.spite`
   (`hear_a_kept_list`, `reached_outside_kept_lists`) for the narrowings only.
-- **Checked by**: tests/a_live_piece_hears_only_its_own_list.
+- **Checked by**: tests/a_live_piece_hears_only_its_own_list, tests/a_live_piece_hears_a_public_list_written_from_outside,
+  conformance/a_live_piece_over_a_list_it_hands_out_hears_every_change,
+  conformance/a_live_piece_over_a_public_list_kept_in_another_list_hears_every_change.
 
 ### An address keeps its owner alive
 
