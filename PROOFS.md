@@ -310,6 +310,26 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   conformance/a_live_piece_over_a_list_it_hands_out_hears_every_change,
   conformance/a_live_piece_over_a_public_list_kept_in_another_list_hears_every_change.
 
+### A setter's calls in a loop of writes are seen only after it
+
+- **Status**: built (spite_compiler#483, D3572).
+- **Rule**: `folded_runs` (`high_optimization_passes/folded_runs/effects.spite`) proves a function silent when its body
+  is only stores into attributes, calls of setters that store their one parameter into an attribute of their object
+  and then call silent functions of it with no arguments, and `if not this.x is present { return }`; every value it
+  reads is a constant, a local, `this`, an attribute read, a conversion that never halts or a `present` read of an
+  attribute it tested, a negation, a presence test, a comparison, or arithmetic proven to fit (a division with its
+  divisor proven). It records what it writes and reads as `Class.attribute`, a setter's stored attribute being the
+  value it was handed for the calls it runs. A loop's write runs only after the loop when its setter's calls are
+  silent, the loop's other statements are declarations and assignments of locals whose values read and call nothing
+  those calls write (and call nothing at all), its condition likewise, the written object is `this` or a local the
+  loop never gives, and what the calls write is neither read by them, by the loop, nor stored by a setter of the loop.
+  A silent call run again on what it reads writes the same values, so the runs a loop skips leave nothing the program
+  can see, and the run after the loop writes what the last write's run would have.
+- **Buys**: [A setter's calls run once after a loop of writes](OPTIMIZATIONS.md#a-setters-calls-run-once-after-a-loop-of-writes).
+- **Falls back**: the setter runs on every write, and the report says why.
+- **Checked by**: tests/live_writes_in_a_loop_run_the_piece_once, tests/live_writes_read_between_keep_every_run,
+  tests/live_writes_to_a_printing_piece_keep_every_run.
+
 ### An address keeps its owner alive
 
 - **Status**: built, by construction.
