@@ -15,7 +15,8 @@ The program's folders: which class file each name reaches.
   the library's folders are none (D2679).
   the library's `spite/` folder is the implied namespace `Spite`: its classes keep the keys they had
   (`StandardLibrary.key_of`, [ARCHITECTURE.md](../ARCHITECTURE.md#a-class-of-the-library-keeps-its-key)), and
-  `join_the_library_reopenings` joins only a root's own `spite/` folder to it, so a file of that folder named like `String` reopens it
+  `join_the_library_reopenings` joins a loaded folder named `spite` (`load "../spite"`, the folder beside the program,
+  spite_compiler#718) and a loaded root's own `spite/` folder to it, so a file there named like `String` reopens it
   while a root file named like a library class is the root's own class (spite_compiler#706); and `join_an_earlier_roots_reopenings` gives a loaded root's folder named like
   a root loaded before it that root's name, so a mod's folder named like the program reopens its classes (D2678).
 - `names.spite`: the last segment of a path, and the one right spelling of a name.
@@ -23,6 +24,12 @@ The program's folders: which class file each name reaches.
   notes it instead of refusing it and names its classes by the right spelling, and `fixes/symbols/misnamed_path` renames it.
 - `unread_settings_file.spite`: a file at the program's root named like `Environment` or `Build`, which is the program's own
   class and so reads no setting; the map notes it, `validators/mapping/root_settings_file` decides whether it can move
-  (it cannot when `spite/` already holds that file), and `fixes/symbols/root_settings_file` moves it to `spite/` (D3531).
+  (it cannot when `../spite/` already holds that file, or beside the program is outside its repository), and
+  `fixes/symbols/root_settings_file` moves it to `../spite/` (D3531, spite_compiler#718).
+- `misplaced_library_folder.spite`: the program's own `spite/` folder, a folder like any other; the map still joins it to the
+  library for the compile that finds it, `validators/mapping/library_folder` decides whether it can move, and
+  `fixes/symbols/library_folder` moves it beside the program and adds `load "../spite"` to the entry (spite_compiler#718).
+- `beside_the_program.spite`: the `spite` folder beside the program's folder, what it holds, and whether it is outside the
+  program's repository (the program's folder holds `.git`).
 
 What it finds wrong is handed to the rules of `validators/mapping`.
