@@ -698,44 +698,42 @@ func lower_foreign_call(call: HighIntermediaryRepresentation.Values.ForeignCall)
     var outer = state.pending_releases
     state.pending_releases = List<Integer>()
     var library = lowering.lower_value(call.library)
-    var library_model = state.layout.program.class_named("DynamicLibrary")
-    crash library_model
-    var handle_attribute = library_model.attribute_named("handle")
-    crash handle_attribute
-    var handle_offset = state.layout.offset_of(handle_attribute)
-    var handle = lowering.new_register()
-    var loaded = LowIntermediaryRepresentation.Instructions.Load(
-        handle,
-        library.value,
-        handle_offset,
-        'bits_64',
-        true,
-        "",
-        false,
-    )
-    lowering.emit(loaded)
-    var address = lowering.new_register()
-    var library_files = LibraryFiles()
-    var file_name = library_files.file_of(call.library)
-    var found = LowIntermediaryRepresentation.Instructions.ForeignAddress(
-        address,
-        handle,
-        call.function_name,
-        file_name,
-    )
-    lowering.emit(found)
+    var address = library.value
+    var library_handle = library.value
+    if call.calls_the_library_as_an_address {
+        library_handle = lowering.constant(0)
+    } else {
+        address = symbol_address(call, library.value)
+    }
     var arguments = List<Integer>()
     var decimal_sizes = List<Integer>()
     var callbacks = Callbacks(lowering)
     var structs = ForeignStructs(lowering)
+    var answer_room = -1
+    var answered_by: SpiteCompiler.Value? = null
     var index = 0
     while index < call.arguments.count() {
         var argument = call.arguments[index]
-        var passed = passed_into_c(argument, callbacks, structs)
-        arguments.append(passed)
-        var size = lowering.decimal_size_of(argument.value_type)
-        decimal_sizes.append(size)
+        var is_the_answer = call.answers_into_the_last_argument and index == call.arguments.count() - 1
+        if is_the_answer {
+            answer_room = structs.struct_of(argument)
+            answered_by = argument
+        } else {
+            var passed = passed_as_declared(call, index, callbacks, structs)
+            arguments.append(passed)
+            var size = lowering.decimal_size_of(argument.value_type)
+            decimal_sizes.append(size)
+        }
         index = index + 1
+    }
+    var answered_in_a_register = false
+    if answered_by {
+        var answer_size = structs.answer_size_of(answered_by)
+        answered_in_a_register = structs.in_a_register(answer_size)
+    }
+    if answered_by and not answered_in_a_register {
+        arguments.prepend(answer_room)
+        decimal_sizes.prepend(0)
     }
     var target = lowering.new_register()
     var answers_32_bits = call.value_type.name == "Integer"
@@ -757,9 +755,12 @@ func lower_foreign_call(call: HighIntermediaryRepresentation.Values.ForeignCall)
         found_site = foreign_slot_value(0)
         found_library = foreign_slot_value(8)
         restore_last_error(kept_error)
-        note_the_foreign_call(call, library.value)
+        note_the_foreign_call(call, library_handle)
     }
     lowering.emit(called)
+    if answered_by and answered_in_a_register {
+        structs.answered_in_a_register(answer_room, target, answered_by)
+    }
     free_the_terminated_copies()
     if tracked {
         set_the_foreign_slot(0, found_site)
@@ -774,6 +775,37 @@ func lower_foreign_call(call: HighIntermediaryRepresentation.Values.ForeignCall)
         return joins.copied_c_text(target, call.function_name)
     }
     return lowering.single(target)
+}
+
+func symbol_address(call: HighIntermediaryRepresentation.Values.ForeignCall, library: Integer): Integer {
+    var lowering = FunctionLowering(state)
+    var library_model = state.layout.program.class_named("DynamicLibrary")
+    crash library_model
+    var handle_attribute = library_model.attribute_named("handle")
+    crash handle_attribute
+    var handle_offset = state.layout.offset_of(handle_attribute)
+    var handle = lowering.new_register()
+    var loaded = LowIntermediaryRepresentation.Instructions.Load(
+        handle,
+        library,
+        handle_offset,
+        'bits_64',
+        true,
+        "",
+        false,
+    )
+    lowering.emit(loaded)
+    var address = lowering.new_register()
+    var library_files = LibraryFiles()
+    var file_name = library_files.file_of(call.library)
+    var found = LowIntermediaryRepresentation.Instructions.ForeignAddress(
+        address,
+        handle,
+        call.function_name,
+        file_name,
+    )
+    lowering.emit(found)
+    return address
 }
 
 func note_the_foreign_call(call: HighIntermediaryRepresentation.Values.ForeignCall, library: Integer) {
@@ -845,9 +877,27 @@ func foreign_slot(offset: Integer): Integer {
     return slot
 }
 
+# ../../../spite_documentation/foreign_libraries.md#a-struct-by-value-or-by-address
+func passed_as_declared(
+    call: HighIntermediaryRepresentation.Values.ForeignCall,
+    index: Integer,
+    callbacks: Callbacks,
+    structs: ForeignStructs,
+): Integer {
+    var argument = call.arguments[index]
+    crash argument
+    if call.is_by_value(index) {
+        return structs.passed_by_value(argument)
+    }
+    return passed_into_c(argument, callbacks, structs)
+}
+
 func passed_into_c(argument: SpiteCompiler.Value, callbacks: Callbacks, structs: ForeignStructs): Integer {
     if argument.value_type.kind == 'function' {
         return callbacks.handed_for_the_call(argument)
+    }
+    if structs.is_a_struct(argument) and argument.value_type.is_nullable {
+        return structs.struct_or_null(argument)
     }
     if structs.is_a_struct(argument) {
         return structs.struct_of(argument)
