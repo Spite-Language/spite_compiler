@@ -170,6 +170,9 @@ First, `unsubscribed_observers`: each `Observer` class whose `subscribe` was not
    function value handed to an observer to hold its owner back
    ([PROOFS.md](PROOFS.md#a-function-subscribed-to-an-observer-holds-its-owner-back)). `FunctionBuilding` runs the
    same leaving out over the functions a later pass builds, and it runs once more right before `untouched_attributes`, for the classes a pass made since (`indexed_lists` makes a `Dictionary` for its index).
+   Then `folded_runs`: in a loop whose body is setter calls and locals, a setter that stores and then calls functions
+   that only store what nothing in the loop reads stores in the loop, and those calls run once after it, when it
+   wrote ([OPTIMIZATIONS.md](OPTIMIZATIONS.md#a-setters-calls-run-once-after-a-loop-of-writes)).
    Right after it, the proof `children_stay_with_their_owner`, registered through `HighOptimizationPasses.Proving`
    so it reads the program without the telling nobody hears: in a lowered build, a back attribute that cannot be null
    (`var parent: Parent`) whose children never outlive their owner holds no count

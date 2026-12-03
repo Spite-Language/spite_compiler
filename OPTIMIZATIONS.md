@@ -3624,6 +3624,20 @@ runs again when the tree changes. Only `closest` is folded; `parents`, `children
 as written. `Node` keeps no index (no lookup table by class or key), so there is no unused index to leave out; its
 `Observer` is left out when no live piece listens ([below](#an-observer-nothing-subscribes-to-is-never-told)).
 
+## A setter's calls run once after a loop of writes
+
+A setter that stores its value and then calls functions of its object (a live piece's setter, spite_compiler#483:
+`set_level` storing `level` and calling `_live_0()`) runs those calls on every write. In a loop whose body is only
+such writes and locals, `folded_runs` stores in the loop and runs each call once after it, guarded by a flag the
+loop sets, when every call is silent: it only stores into attributes, through plain stores or through setters of the
+same kind, values that cannot stop the program (a constant, a local, an attribute read, a presence-tested read, a
+comparison, arithmetic proven to fit), returns early only when an attribute of its own object is missing, and reads
+nothing it or another call of the loop writes; and the loop reads nothing those calls write, gives the written object
+again nowhere, and calls nothing else ([PROOFS.md](PROOFS.md#a-setters-calls-in-a-loop-of-writes-are-seen-only-after-it)).
+A call that builds a text, makes an object, prints or may stop keeps running on every write. `--optimization-report`
+lists each such loop under "Setter calls in loops of writes", folded or not, with what kept it. Not in an inspectable
+build. What a user can observe: the time.
+
 ## An observer nothing subscribes to is never told
 
 An `Observer<Value>` whose `subscribe` no reached function calls never holds a function, so telling it anything does
