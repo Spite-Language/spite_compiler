@@ -3600,6 +3600,30 @@ read through `strtof` and `strtod`, which the low evaluation never runs, so this
 executable. A conversion that answers an object (`Color`, `Date`) stays a call, which the low evaluation folds where it
 can. A build that inspects the running program (`--development`, `--hot-reload`, `--repl`) keeps the call.
 
+## A lookup at one distance reads its parents
+
+`node.closest(Kind)` walks its parents and compares each one's class. Where the placement proof shows the answer is
+there ([PROOFS.md](PROOFS.md#a-lookup-every-placement-proves-is-present)) and every tag placing the class, through each
+wrapper's brace too, puts the nearest `Kind` the same number of parents up, the walk is that many `_parent` reads and
+the `_owner` read of the last: `Gun` placed only in `<Stand>` inside `<Camera>` reads `node._parent._parent._owner`
+for `node.closest(Camera)`, with no loop, no class test and no call (spite_compiler#707 part 5, D3468, D3540).
+
+How: `proofs/placed_lookups` counts, for each proven lookup it judges, the distances at which the class asked for
+is first met above each placement (`steps_of`, remembered per class) and keeps the one distance on the call
+(`placed_steps`), or why it walks (`walk_reason`). The high pass `folded_lookups`, after `literal_answers`, replaces
+each such call by the reads, each step a `proven` conversion that halts with a message where the proof would be
+wrong instead of reading through `null`; the copy `closest_over_<Kind>` nothing else calls is then tree-shaken.
+
+It does not apply, and the walk stays, when the class asked for is more than one distance up depending on where the
+object is placed, when a placement is known only while running (the class, or one above it, made by code, placed or
+taken out by hand, placed by a live block, or placed through a value typed by a `type` or a union), when the lookup
+is read while the object is made, and in a build that swaps code (`--hot-reload`, `--repl`), where code added later
+may place an object by hand. Each such lookup in the program is listed under "Lookups that walk their parents" in
+`--optimization-report`, with which of these kept it. A live piece reading a lookup still listens to the node, so it
+runs again when the tree changes. Only `closest` is folded; `parents`, `children_of`, `find` and `find_first` walk
+as written. `Node` keeps no index (no lookup table by class or key), so there is no unused index to leave out; its
+`Observer` is left out when no live piece listens ([below](#an-observer-nothing-subscribes-to-is-never-told)).
+
 ## An observer nothing subscribes to is never told
 
 An `Observer<Value>` whose `subscribe` no reached function calls never holds a function, so telling it anything does
