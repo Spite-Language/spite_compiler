@@ -1813,7 +1813,7 @@ What such a field would have held is not worked out either: the builder asks whe
 (`building/features.spite`), and makes the wrappers and facts only then, or a program reading one name would
 build every function of the class. The default of a field read and replaced by the constructor is left out as any other
 ([below](#defaults-the-constructor-replaces-are-never-made)); `_not_made`, the default of a function field, only names
-itself, so it does not stop that.
+itself, so it does not stop that, and it is [no comparer candidate](#a-placeholder-default-is-no-comparer-candidate).
 
 A program that reads no reflection makes none of these classes, so it is unchanged. Builds that keep everything
 (`CommandLine.Inspection`) keep the slots too.
@@ -3638,6 +3638,36 @@ the next `subscribe` or `unsubscribe`, so `notify` reaches none of the tree's co
 program that never subscribes: the hash and held-back functions are made only where `subscribe` is built, and the
 model reads the program's own stored function values only when a function attribute is assigned or a list of
 functions is appended to.
+
+## A placeholder default is no comparer candidate
+
+```spite
+var _called: Spite.Function<Nothing> = _not_made
+
+func Function(starting_name: String, starting_declaration: Spite.FunctionDeclaration, starting_called: Spite.Function<Nothing>, starting_value: Spite.Function<Nothing>) {
+    _name = starting_name
+    _declaration = starting_declaration
+    _called = starting_called
+    ...
+}
+```
+
+Comparing two function values (`==`, `Observer.subscribe`, `list.contains(handler)`), hashing one and holding its
+owner back are each a function the compiler builds per function type, with a branch for every function taken as a
+value with that type, which compares the owners with `==`. A function taken only as the default of an attribute that
+every constructor writes before anything reads it, like `Spite.Function._not_made` above, never exists while the
+program runs, so it gets no branch
+([the proof](PROOFS.md#a-function-taken-only-as-a-replaced-default-is-never-compared)) and its owner's `equals` is not
+built for it. `Spite.Function.equals` was built only through that branch, and it reads `Spite.FunctionDeclaration`
+whole, so [every reflection field kept its slot](#a-reflection-field-nothing-reads-has-no-slot) in any program that
+compares a function value and runs `Test`: Slop's `network_check` went from 995 s, 5.2 GB and 247 MB to BEFORE_AFTER
+(spite_compiler#717).
+
+**When it does not apply:** the function is taken anywhere else, or the class is made without such a constructor (a
+copy, a making with no constructor, a singleton, the entry, a class object), or the build can be inspected or
+reloaded.
+
+**What a program can observe:** a smaller executable and a shorter build, and nothing else.
 
 ## An operand the evaluation knows is written as a constant
 
