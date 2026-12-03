@@ -5829,6 +5829,14 @@ it, outside a function that waits. **When it does not:** a name read again later
 declared in, in a `while` condition or inside an `if`, a class with a `drop()` in what it holds, a back reference, a
 union, a shape, a nullable value. Then the place counts what it keeps, as before.
 
+A class frees quietly when it is no singleton, has no `drop()`, and every attribute and bound type it holds frees
+quietly: a number, a `Boolean`, an enum, an object of a class that frees quietly, or a union whose every member
+does (#716: a `Box` whose `parent: Holder?` is `union Holder { Box; Shelf }` frees as quietly as one whose parent is
+`Shelf?`). A shape, a function value or a handle may hold anything, so a class holding one does not. Moving a `Box`
+with `remove_at(0)` and `append` 2,000 times took 11.0 ms with the union attribute and 0.4 ms with `Shelf?`: the
+union one counted the name, counted it again in `append`, and let it go through the cycle collector's due count.
+Both now take 0.4 ms.
+
 **What a program can observe:** the same balance of allocations and frees under `--debug-memory`, fewer
 allocations where a default inside a default is no longer made, and time. An object is freed at the same moment or,
 when its holder lets it go before the block of the name would have ended, earlier; nothing it holds has a `drop()`,
