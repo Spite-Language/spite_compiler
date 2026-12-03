@@ -1,0 +1,778 @@
+var state = StatementsState()
+
+func Assignments(starting_state: StatementsState) {
+    state = starting_state
+}
+
+func build_assignment(statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement) {
+    crash statement.target
+    assign_to(statement, statement.target)
+}
+
+func assign_to(statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement, target: Compiler.Expression) {
+    var statements = Statements(state)
+    var known = KnownCalls(state.context, state.values)
+    var filled = known.fill_of(statement)
+    if filled {
+        statements.add(filled)
+        return
+    }
+    switch target {
+        AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression: assign_a_name(statement, target)
+        AbstractSyntaxTree.Shapes.Expressions.MemberExpression: assign_a_member(statement, target)
+        AbstractSyntaxTree.Shapes.Expressions.IndexExpression: assign_an_index(statement, target)
+        AbstractSyntaxTree.Shapes.Expressions.LiteralExpression: tell_what_is_not_assignable(target)
+        AbstractSyntaxTree.Shapes.Expressions.TextLiteral: tell_what_is_not_assignable(target)
+        AbstractSyntaxTree.Shapes.Expressions.CallExpression: tell_what_is_not_assignable(target)
+        AbstractSyntaxTree.Shapes.Expressions.BinaryExpression: tell_what_is_not_assignable(target)
+        AbstractSyntaxTree.Shapes.Expressions.UnaryExpression: tell_what_is_not_assignable(target)
+        AbstractSyntaxTree.Shapes.Expressions.ListLiteral: tell_what_is_not_assignable(target)
+        AbstractSyntaxTree.Shapes.Expressions.DictionaryLiteral: tell_what_is_not_assignable(target)
+        AbstractSyntaxTree.Shapes.Expressions.EntryLiteral: tell_what_is_not_assignable(target)
+    }
+}
+
+func tell_what_is_not_assignable(target: Compiler.Expression) {
+    var not_assignable = Validators.HighIntermediaryRepresentation.NotAssignable.Validator()
+    var answer = not_assignable.check(state.context, target)
+    state.context.tell(answer)
+}
+
+func assign_a_name(
+    statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement,
+    target: AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression,
+) {
+    var fitting = Fitting(state.values.context, state.values)
+    var literals = Literals(state.values.context, state.values)
+    var statements = Statements(state)
+    var known = KnownCalls(state.context, state.values)
+    known.forget_a_declaration(target.name)
+    var internal_name = state.context.scope.internal_name_of(target.name)
+    if internal_name {
+        var declared_type = state.context.scope.types[internal_name]
+        crash declared_type
+        fitting.is_on_its_own_line = true
+        var value = fitting.fitted_value_of(statement.value, declared_type)
+        var was_narrowed = state.context.scope.narrowed_type_of(internal_name)
+        if was_narrowed and may_be_null(value) {
+            note_an_undone_loop_proof(statement, internal_name)
+        }
+        if declared_type.is_nullable and is_present(value) {
+            var present = declared_type.present()
+            state.context.scope.keep_present(internal_name, target.name, present)
+        } else {
+            state.context.scope.forget(internal_name)
+            state.context.scope.forget_mentions(target.name)
+        }
+        state.context.counted_lists.remove_at(internal_name)
+        var windows = Windows(state.context, state.values)
+        windows.forget_a_name(target.name)
+        windows.forget_an_area_name(target.name)
+        statements.forget_an_index_local(internal_name)
+        var appending = Appending(state.context, state.values)
+        if appending.pieces_appended_to(internal_name, declared_type, value) {
+            var appended = appending.statements_of(internal_name, declared_type, statement.line)
+            appended.each(statements.add)
+            return
+        }
+        var made = HighIntermediaryRepresentation.Statements.Assign(internal_name, value, statement.line)
+        statements.add(made)
+        return
+    }
+    var attribute = state.context.current_class.attribute_named(target.name)
+    var setter = own_setter_of(target.name, attribute)
+    var through_the_setter = not attribute and setter and setter.parameters.count() == 1
+    if attribute and setter {
+        var accessors = Accessors()
+        through_the_setter = not accessors.writes_its_storage(setter, attribute)
+    }
+    if through_the_setter and setter {
+        var own_object = literals.this_value()
+        state.context.scope.forget("this.{target.name}")
+        set_through(statement, own_object, setter)
+        return
+    }
+    var unknown_name = Validators.HighIntermediaryRepresentation.UnknownName.Validator()
+    var unknown_name_answer = unknown_name.check_an_assigned(state.context, attribute, target.name)
+    state.context.tell(unknown_name_answer)
+    crash attribute
+    var own = literals.this_value()
+    state.context.scope.forget(target.name)
+    assign_an_attribute(statement, own, attribute, "this.{target.name}")
+}
+
+# ../../../../spite_documentation/functions_and_operators.md#settergetter-interception
+func own_setter_of(name: String, attribute: Model.AttributeModel?): Model.FunctionModel? {
+    var templates = Templates(state.values.context, state.values)
+    var names = Model.AccessorNames()
+    var setter_name = names.setter_of(name)
+    var setter = state.context.current_class.function_named(setter_name)
+    if not attribute {
+        return setter
+    }
+    var own_storage = Validators.HighIntermediaryRepresentation.OwnStorage.Validator()
+    var own_storage_answer = own_storage.check(state.context, name)
+    state.context.tell(own_storage_answer)
+    fallback not own_storage_answer.is_a_mistake()
+    if not setter {
+        setter = templates.member_template_of(state.context.current_class, setter_name)
+    }
+    return setter
+}
+
+func assign_a_member(
+    statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement,
+    target: AbstractSyntaxTree.Shapes.Expressions.MemberExpression,
+) {
+    var templates = Templates(state.values.context, state.values)
+    fallback not assigns_a_bound_value(statement, target)
+    fallback not assigns_a_walked_value(statement, target)
+    fallback not assigns_its_storage(statement, target)
+    var constant_assigned = Validators.HighIntermediaryRepresentation.ConstantAssigned.Validator()
+    var class_path = state.values.class_path_of(target.target)
+    var constant_assigned_answer = constant_assigned.check(state.context, class_path, target.name)
+    state.context.tell(constant_assigned_answer)
+    var object = state.values.value_of(target.target, null)
+    if object.value_type.kind == 'shape' and not object.value_type.is_nullable {
+        state.values.judge_a_private_member_of_a_type(object.value_type, target.name)
+        assign_through_a_shape(statement, object, target.name)
+        return
+    }
+    var owner = state.values.present_class_of(object)
+    state.values.judge_a_private_name(owner, target.name)
+    var attribute = owner.attribute_named(target.name)
+    var typed = TypedCopies(state.values.context, state.values)
+    typed.judge_a_member_assigned_through_its_type(target.target, owner, target.name, attribute)
+    var is_outside = owner.key != state.context.current_class.key
+    var build_write = Validators.HighIntermediaryRepresentation.BuildWrite.Validator()
+    var build_write_answer = build_write.check(state.context, owner, attribute, target.name)
+    state.context.tell(build_write_answer)
+    var names = Model.AccessorNames()
+    var setter_name = names.setter_of(target.name)
+    var setter = owner.function_named(setter_name)
+    if not setter and attribute or not setter and is_outside {
+        setter = templates.member_template_of(owner, setter_name)
+    }
+    var writes_through_a_setter = is_outside or not attribute
+    if not writes_through_a_setter and setter and attribute {
+        var accessors = Accessors()
+        writes_through_a_setter = not accessors.writes_its_storage(setter, attribute)
+    }
+    if writes_through_a_setter and setter {
+        var set_printer = Printers.Spite.ExpressionPrinter(target)
+        var set_path = set_printer.text()
+        state.context.scope.forget(set_path)
+        set_through(statement, object, setter)
+        return
+    }
+    var getter_name = names.getter_of(target.name)
+    var getter = owner.function_named(getter_name)
+    var read_only = Validators.HighIntermediaryRepresentation.ReadOnly.Validator()
+    var read_only_answer = read_only.check_a_getter(state.context, attribute, getter, owner.shown, target.name)
+    state.context.tell(read_only_answer)
+    var unknown_member = Validators.HighIntermediaryRepresentation.UnknownMember.Validator()
+    var unknown_member_answer = unknown_member.check_an_attribute(
+        state.context,
+        attribute,
+        object.value_type,
+        target.name,
+    )
+    state.context.tell(unknown_member_answer)
+    crash attribute
+    var printer = Printers.Spite.ExpressionPrinter(target)
+    var path = printer.text()
+    assign_an_attribute(statement, object, attribute, path)
+}
+
+func assign_through_a_shape(
+    statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement,
+    object: Compiler.Value,
+    name: String,
+) {
+    var fitting = Fitting(state.values.context, state.values)
+    var statements = Statements(state)
+    var shape = state.context.program.shape_keyed(object.value_type.name)
+    crash shape
+    var member = shape.member_named(name)
+    var shown = state.context.shown(object.value_type)
+    var unknown_member = Validators.HighIntermediaryRepresentation.UnknownMember.Validator()
+    var unknown_member_answer = unknown_member.check_a_function(state.context, member, shown, name)
+    state.context.tell(unknown_member_answer)
+    crash member
+    var read_only = Validators.HighIntermediaryRepresentation.ReadOnly.Validator()
+    var read_only_answer = read_only.check_a_member(state.context, member, shown, name)
+    state.context.tell(read_only_answer)
+    fitting.note_a_member_assigned(shape, member)
+    var wanted = fitting.type_the_member_holds(member)
+    crash wanted
+    var value = fitting.fitted_value_of(statement.value, wanted)
+    var target = object
+    if needs_the_value_first(statement, object) {
+        value = held_value(statement, value)
+        target = object_after_the_value(statement, object)
+    }
+    var made = HighIntermediaryRepresentation.Statements.Assign.ThroughShape(target, shape, name, value, statement.line)
+    statements.add(made)
+}
+
+# ../../../../spite_documentation/functions_and_operators.md#the-storage-behind-the-accessors
+func assigns_its_storage(
+    statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement,
+    target: AbstractSyntaxTree.Shapes.Expressions.MemberExpression,
+): Boolean {
+    var storage = NamedStorage(state.context, state.values)
+    var object = storage.object_of(target)
+    fallback object
+    var attribute = storage.attribute_of(target, object)
+    fallback attribute
+    var path = storage.path_of(target, attribute)
+    assign_an_attribute(statement, object, attribute, path)
+    return true
+}
+
+func assigns_a_walked_value(
+    statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement,
+    target: AbstractSyntaxTree.Shapes.Expressions.MemberExpression,
+): Boolean {
+    var function = state.context.current_function
+    var walk_copy = function.walk_copy_or_empty()
+    fallback walk_copy.walked_object and target.name == "value"
+    var described = target.target
+    if described.class == AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression {
+        return assigned_through_the_walk(statement, described, function)
+    }
+    return false
+}
+
+func assigned_through_the_walk(
+    statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement,
+    described: AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression,
+    function: Model.FunctionModel,
+): Boolean {
+    var reads = Reads(state.values.context, state.values)
+    fallback described.name == function.bound_parameter()
+    var read = reads.walked_field(function)
+    if read.class == HighIntermediaryRepresentation.Values.AttributeRead {
+        assign_the_bound_attribute(statement, read)
+        return true
+    }
+    return false
+}
+
+# ../../../../spite_documentation/json.md#how-it-is-written
+func held_for_the_table(object: Compiler.Value): Compiler.Value {
+    var statements = Statements(state)
+    if object.class == HighIntermediaryRepresentation.Values.LocalRead {
+        return object
+    }
+    if object.class == HighIntermediaryRepresentation.Values.ThisRead {
+        return object
+    }
+    state.values.temporary_count = state.values.temporary_count + 1
+    var name = state.context.scope.declare("keyed_{state.values.temporary_count}", object.value_type)
+    var declared = HighIntermediaryRepresentation.Statements.Declare(
+        name,
+        object.value_type,
+        object,
+        state.context.line,
+        "",
+    )
+    statements.add(declared)
+    return HighIntermediaryRepresentation.Values.LocalRead(object.value_type, name)
+}
+
+# ../../../OPTIMIZATIONS.md#a-buffer-grows-where-its-count-does
+func held_for_the_room(object: Compiler.Value): Compiler.Value {
+    var statements = Statements(state)
+    var rooms = RoomForms(state.context, state.values)
+    if rooms.again(object) {
+        return object
+    }
+    state.values.temporary_count = state.values.temporary_count + 1
+    var name = state.context.scope.declare("room_{state.values.temporary_count}", object.value_type)
+    var declared = HighIntermediaryRepresentation.Statements.Declare(
+        name,
+        object.value_type,
+        object,
+        state.context.line,
+        "",
+    )
+    statements.add(declared)
+    return HighIntermediaryRepresentation.Values.LocalRead(object.value_type, name)
+}
+
+func counted_for_the_room(count: Compiler.Value): Compiler.Value {
+    var statements = Statements(state)
+    if count.class == HighIntermediaryRepresentation.Values.LocalRead {
+        return count
+    }
+    if count.class == HighIntermediaryRepresentation.Values.WholeNumber {
+        return count
+    }
+    state.values.temporary_count = state.values.temporary_count + 1
+    var name = state.context.scope.declare("counted_{state.values.temporary_count}", count.value_type)
+    var declared = HighIntermediaryRepresentation.Statements.Declare(
+        name,
+        count.value_type,
+        count,
+        state.context.line,
+        "",
+    )
+    statements.add(declared)
+    return HighIntermediaryRepresentation.Values.LocalRead(count.value_type, name)
+}
+
+func add_the_table(object: Compiler.Value, attribute: Model.AttributeModel) {
+    var statements = Statements(state)
+    var folded_keys = Folded.Keys(state.context, state.values)
+    var filling = folded_keys.filled_table(object, attribute)
+    filling.each(statements.add)
+}
+
+func assign_an_attribute(
+    statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement,
+    object: Compiler.Value,
+    attribute: Model.AttributeModel,
+    path: String,
+) {
+    var fitting = Fitting(state.values.context, state.values)
+    var statements = Statements(state)
+    var folded_keys = Folded.Keys(state.context, state.values)
+    var fills_a_table = false
+    if folded_keys.is_a_key_map(attribute.attribute_type) {
+        fills_a_table = folded_keys.record(statement.value, attribute)
+    }
+    fitting.is_on_its_own_line = true
+    var value = fitting.fitted_value_of(statement.value, attribute.attribute_type)
+    if state.context.program.stores_its_own_held_back(attribute) {
+        var comparers = FunctionComparers(state.context, state.values)
+        var held = comparers.stored_by_its_own(value, object)
+        if held {
+            value = held
+        }
+    }
+    var target = object
+    if fills_a_table {
+        value = folded_keys.copied(value, attribute)
+    }
+    var assigned = value
+    if needs_the_value_first(statement, object) {
+        assigned = held_value(statement, value)
+        target = object_after_the_value(statement, object)
+    }
+    if fills_a_table {
+        target = held_for_the_table(target)
+    }
+    var was_narrowed = state.context.scope.narrowed_type_of(path)
+    if was_narrowed and may_be_null(value) {
+        note_an_undone_loop_check(statement, path)
+    }
+    state.context.scope.forget(path)
+    forget_the_printed_path(path)
+    var rooms = RoomForms(state.context, state.values)
+    if rooms.holds_room(attribute) and not rooms.needs_no_room(assigned) {
+        target = held_for_the_room(target)
+        assigned = counted_for_the_room(assigned)
+        var object_again = rooms.again(target)
+        crash object_again
+        var count_again = rooms.again(assigned)
+        crash count_again
+        var growing = rooms.room_for(object_again, attribute, count_again)
+        growing.line = statement.line
+        statements.add(growing)
+    }
+    var made = HighIntermediaryRepresentation.Statements.Assign.Attribute(target, attribute, assigned, statement.line)
+    statements.add(made)
+    if fills_a_table {
+        add_the_table(target, attribute)
+    }
+    fallback was_narrowed
+    narrow_a_present_assignment(value, attribute, path)
+}
+
+func forget_the_printed_path(path: String) {
+    fallback path.starts_with("this.")
+    var length = path.length()
+    var printed = path.slice(5, length)
+    crash printed
+    state.context.scope.forget(printed)
+}
+
+func may_be_null(value: Compiler.Value): Boolean {
+    if value.class == HighIntermediaryRepresentation.Values.Conversion and value.kind == 'nullable' {
+        crash value.converted
+        return value.converted.value_type.is_nullable or answers_null(value.converted)
+    }
+    return value.value_type.is_nullable
+}
+
+# ../../../PROOFS.md#assigning-undoes-a-proof
+func note_an_undone_loop_check(statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement, path: String) {
+    var site = CheckSite("undone in the loop", state.context)
+    var base = state.context.loop_bases.last()
+    if base {
+        var frame = state.context.scope.frame_of(path)
+        site.has_a_loop = true
+        site.is_narrowed_outside = frame >= 0 and frame < base
+    }
+    site.is_read_in_the_loop = state.context.loop_reads.contains(path)
+    crash statement.target
+    var printer = Printers.Spite.ExpressionPrinter(statement.target)
+    site.written = printer.text()
+    state.context.note_a_loop_site(site)
+}
+
+# ../../../PROOFS.md#assigning-undoes-a-proof
+func note_an_undone_loop_proof(statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement, path: String) {
+    var base = state.context.loop_bases.last()
+    fallback base
+    var frame = state.context.scope.frame_of(path)
+    fallback frame >= 0 and frame < base
+    fallback state.context.loop_reads.contains(path)
+    crash statement.target
+    var printer = Printers.Spite.ExpressionPrinter(statement.target)
+    state.context.undone_paths.append(path)
+    state.context.undone_lines.append(statement.line)
+    var written = printer.text()
+    state.context.undone_texts.append(written)
+    var depth = state.context.loop_bases.count()
+    state.context.undone_depths.append(depth)
+}
+
+func note_what_the_loop_left_undone() {
+    var depth = state.context.loop_bases.count()
+    var index = state.context.undone_paths.count() - 1
+    while index >= 0 {
+        var undone_depth = state.context.undone_depths[index]
+        crash undone_depth
+        if undone_depth == depth {
+            note_an_undone_path(index)
+            state.context.undone_paths.remove_at(index)
+            state.context.undone_lines.remove_at(index)
+            state.context.undone_texts.remove_at(index)
+            state.context.undone_depths.remove_at(index)
+        }
+        index = index - 1
+    }
+}
+
+func note_an_undone_path(index: Integer) {
+    var path = state.context.undone_paths[index]
+    crash path
+    var line = state.context.undone_lines[index]
+    var written = state.context.undone_texts[index]
+    crash line
+    crash written
+    var site = CheckSite("left undone", state.context)
+    if state.context.scope.narrowed_type_of(path) {
+        site.is_still_narrowed = true
+    }
+    site.has_a_loop = true
+    site.written = written
+    site.line = line
+    state.context.note_a_loop_site(site)
+}
+
+func is_present(value: Compiler.Value): Boolean {
+    if not value.value_type.is_nullable {
+        return true
+    }
+    if value.class == HighIntermediaryRepresentation.Values.Conversion {
+        crash value.converted
+        return not value.converted.value_type.is_nullable and not answers_null(value.converted)
+    }
+    return false
+}
+
+# ../../../PROOFS.md#a-number-that-may-not-fit-is-narrowed
+func answers_null(converted: Compiler.Value): Boolean {
+    if converted.class == HighIntermediaryRepresentation.Values.Conversion {
+        return converted.answers_null_when_it_does_not_fit and not converted.is_proven_to_fit
+    }
+    return false
+}
+
+func narrow_a_present_assignment(value: Compiler.Value, attribute: Model.AttributeModel, path: String) {
+    fallback attribute.attribute_type.is_nullable
+    if value.class == HighIntermediaryRepresentation.Values.Conversion {
+        crash value.converted
+        if not value.converted.value_type.is_nullable and not answers_null(value.converted) {
+            var present = attribute.attribute_type.present()
+            state.context.scope.narrow(path, present)
+        }
+    }
+}
+
+func set_through(
+    statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement,
+    object: Compiler.Value,
+    setter: Model.FunctionModel,
+) {
+    var fitting = Fitting(state.values.context, state.values)
+    var statements = Statements(state)
+    state.context.need(setter)
+    var parameter = setter.parameters[0]
+    crash parameter
+    var value = fitting.fitted_value_of(statement.value, parameter.parameter_type)
+    var kind_written = Validators.HighIntermediaryRepresentation.AttributeKindWritten.Validator()
+    var kind_written_answer = kind_written.check(state.context, setter)
+    state.context.tell(kind_written_answer)
+    var target = object
+    if needs_the_value_first(statement, object) {
+        value = held_value(statement, value)
+        target = object_after_the_value(statement, object)
+    }
+    var arguments = List<Compiler.Value>()
+    arguments.append(value)
+    var call = HighIntermediaryRepresentation.Values.Call(setter, target, arguments, "", "")
+    var made = HighIntermediaryRepresentation.Statements.Evaluate(call, statement.line)
+    statements.add(made)
+}
+
+# ../../../../spite_documentation/reflection.md#an-instance-indexed-by-a-declaration
+func assigns_a_bound_value(
+    statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement,
+    target: AbstractSyntaxTree.Shapes.Expressions.MemberExpression,
+): Boolean {
+    var reads = Reads(state.values.context, state.values)
+    fallback reads.is_a_bound_value(target)
+    var indexed = target.target
+    if indexed.class == AbstractSyntaxTree.Shapes.Expressions.IndexExpression {
+        return assign_the_bound_member(statement, indexed)
+    }
+    return false
+}
+
+func assign_the_bound_member(
+    statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement,
+    target: AbstractSyntaxTree.Shapes.Expressions.IndexExpression,
+): Boolean {
+    var reads = Reads(state.values.context, state.values)
+    var function = state.context.current_function
+    var binding = function.binding_or_empty()
+    fallback binding.member_type
+    if not binding.shape.is_empty() {
+        return assign_through_the_shape(statement, target, function)
+    }
+    var read = reads.bound_member_read(target)
+    if read.class == HighIntermediaryRepresentation.Values.AttributeRead {
+        assign_the_bound_attribute(statement, read)
+        return true
+    }
+    return false
+}
+
+func assign_through_the_shape(
+    statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement,
+    target: AbstractSyntaxTree.Shapes.Expressions.IndexExpression,
+    function: Model.FunctionModel,
+): Boolean {
+    var attributes = target.target
+    if attributes.class == AbstractSyntaxTree.Shapes.Expressions.MemberExpression {
+        assign_a_shape_member(statement, attributes, function)
+        return true
+    }
+    return false
+}
+
+func assign_a_shape_member(
+    statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement,
+    attributes: AbstractSyntaxTree.Shapes.Expressions.MemberExpression,
+    function: Model.FunctionModel,
+) {
+    var fitting = Fitting(state.values.context, state.values)
+    var statements = Statements(state)
+    var object = state.values.value_of(attributes.target, null)
+    var binding = function.binding_or_empty()
+    var shape = state.context.program.shape_keyed(binding.shape)
+    crash shape
+    crash binding.member_type
+    var value = fitting.fitted_value_of(statement.value, binding.member_type)
+    if needs_the_value_first(statement, object) {
+        value = held_value(statement, value)
+        object = state.values.value_of(attributes.target, null)
+    }
+    var made = HighIntermediaryRepresentation.Statements.Assign.ThroughShape(
+        object,
+        shape,
+        binding.member,
+        value,
+        statement.line,
+    )
+    statements.add(made)
+}
+
+func assign_the_bound_attribute(
+    statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement,
+    read: HighIntermediaryRepresentation.Values.AttributeRead,
+) {
+    var fitting = Fitting(state.values.context, state.values)
+    var statements = Statements(state)
+    crash read.object
+    var value = fitting.fitted_value_of(statement.value, read.attribute.attribute_type)
+    if needs_the_value_first(statement, read.object) {
+        value = held_value(statement, value)
+    }
+    var made = HighIntermediaryRepresentation.Statements.Assign.Attribute(
+        read.object,
+        read.attribute,
+        value,
+        statement.line,
+    )
+    statements.add(made)
+}
+
+func assign_an_index(
+    statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement,
+    target: AbstractSyntaxTree.Shapes.Expressions.IndexExpression,
+) {
+    var fitting = Fitting(state.values.context, state.values)
+    var statements = Statements(state)
+    var object = state.values.value_of(target.target, null)
+    var folded_keys = Folded.Keys(state.context, state.values)
+    folded_keys.check_a_change(object)
+    var owner = state.values.present_class_of(object)
+    var attribute_replaced = Validators.HighIntermediaryRepresentation.AttributeReplaced.Validator()
+    var attribute_replaced_answer = attribute_replaced.check(state.context, target, owner)
+    state.context.tell(attribute_replaced_answer)
+    var function = owner.function_named("set_at")
+    var not_indexed = Validators.HighIntermediaryRepresentation.NotIndexed.Validator()
+    var not_indexed_answer = not_indexed.check_a_write(state.context, function, object.value_type)
+    state.context.tell(not_indexed_answer)
+    crash function
+    state.context.need(function)
+    var index_parameter = function.parameters[0]
+    var value_parameter = function.parameters[1]
+    crash index_parameter
+    crash value_parameter
+    var position = fitting.fitted_value_of(target.index, index_parameter.parameter_type)
+    var value = fitting.fitted_value_of(statement.value, value_parameter.parameter_type)
+    statements.forget_the_stored_items(target, value)
+    var assigned = value
+    if needs_the_value_first(statement, object) or needs_the_value_first(statement, position) {
+        assigned = held_value(statement, value)
+        object = state.values.value_of(target.target, null)
+        position = fitting.fitted_value_of(target.index, index_parameter.parameter_type)
+    }
+    statements.stop_a_refilled_argument(target, object, position, statement.line)
+    var arguments = List<Compiler.Value>()
+    arguments.append(position)
+    arguments.append(assigned)
+    var call = HighIntermediaryRepresentation.Values.Call(function, object, arguments, "", "")
+    var made = HighIntermediaryRepresentation.Statements.Evaluate(call, statement.line)
+    statements.add(made)
+}
+
+# ../../../../spite_documentation/control_flow.md#an-assignment-works-out-its-value-first
+func needs_the_value_first(
+    statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement,
+    part: Compiler.Value,
+): Boolean {
+    fallback not is_steady(part)
+    return runs_code(statement.value)
+}
+
+# ../../../../spite_documentation/control_flow.md#an-assignment-works-out-its-value-first
+func held_value(
+    statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement,
+    value: Compiler.Value,
+): Compiler.Value {
+    var statements = Statements(state)
+    if value.class == HighIntermediaryRepresentation.Values.Conversion and value.kind == 'nullable' {
+        crash value.converted
+        value.converted = held_value(statement, value.converted)
+        return value
+    }
+    state.values.temporary_count = state.values.temporary_count + 1
+    var name = state.context.scope.declare("assigned_{state.values.temporary_count}", value.value_type)
+    var declared = HighIntermediaryRepresentation.Statements.Declare(name, value.value_type, value, statement.line, "")
+    statements.add(declared)
+    statements.forget_what_the_call_writes(statement.value)
+    statements.forget_what_a_receiver_call_shrinks(value)
+    return HighIntermediaryRepresentation.Values.LocalRead(value.value_type, name)
+}
+
+func object_after_the_value(
+    statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement,
+    object: Compiler.Value,
+): Compiler.Value {
+    var written = statement.target
+    if written.class == AbstractSyntaxTree.Shapes.Expressions.MemberExpression {
+        return state.values.value_of(written.target, null)
+    }
+    return object
+}
+
+func is_steady(part: Compiler.Value): Boolean {
+    if part.class == HighIntermediaryRepresentation.Values.LocalRead {
+        return true
+    }
+    if part.class == HighIntermediaryRepresentation.Values.ThisRead {
+        return true
+    }
+    if part.class == HighIntermediaryRepresentation.Values.WholeNumber {
+        return true
+    }
+    return part.class == HighIntermediaryRepresentation.Values.TextConstant
+}
+
+func runs_code(written: Compiler.Expression?): Boolean {
+    fallback written
+    return expression_runs_code(written)
+}
+
+func expression_runs_code(written: Compiler.Expression): Boolean {
+    switch written {
+        AbstractSyntaxTree.Shapes.Expressions.CallExpression: return true
+        AbstractSyntaxTree.Shapes.Expressions.MemberExpression: return runs_code(written.target)
+        AbstractSyntaxTree.Shapes.Expressions.IndexExpression: return either_runs_code(written.target, written.index)
+        AbstractSyntaxTree.Shapes.Expressions.UnaryExpression: return runs_code(written.operand)
+        AbstractSyntaxTree.Shapes.Expressions.BinaryExpression: return a_binary_runs_code(written)
+        AbstractSyntaxTree.Shapes.Expressions.EntryLiteral: return either_runs_code(written.key, written.value)
+        AbstractSyntaxTree.Shapes.Expressions.ListLiteral: return written.entries.any(expression_runs_code)
+        AbstractSyntaxTree.Shapes.Expressions.DictionaryLiteral: return written.pairs.any(expression_runs_code)
+        AbstractSyntaxTree.Shapes.Expressions.TextLiteral: return written.pieces.any(hole_runs_code)
+        AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression: return false
+        AbstractSyntaxTree.Shapes.Expressions.LiteralExpression: return false
+    }
+}
+
+# ../../../ARCHITECTURE.md#an-operator-chain-is-walked-in-a-loop
+func a_binary_runs_code(binary: AbstractSyntaxTree.Shapes.Expressions.BinaryExpression): Boolean {
+    var links = [binary]
+    var lowest = binary
+    var next = running_left_link_of(lowest)
+    while next {
+        links.append(next)
+        lowest = next
+        next = running_left_link_of(lowest)
+    }
+    var found = runs_code(lowest.left)
+    var index = links.count() - 1
+    while not found and index >= 0 {
+        var link = links[index]
+        crash link
+        found = runs_code(link.right)
+        index = index - 1
+    }
+    return found
+}
+
+func running_left_link_of(
+    binary: AbstractSyntaxTree.Shapes.Expressions.BinaryExpression,
+): AbstractSyntaxTree.Shapes.Expressions.BinaryExpression? {
+    var left = binary.left
+    fallback left.class == AbstractSyntaxTree.Shapes.Expressions.BinaryExpression
+    return left
+}
+
+func either_runs_code(first: Compiler.Expression?, second: Compiler.Expression?): Boolean {
+    if runs_code(first) {
+        return true
+    }
+    return runs_code(second)
+}
+
+func hole_runs_code(piece: AbstractSyntaxTree.Shapes.Expressions.TextPiece): Boolean {
+    return runs_code(piece.hole)
+}

@@ -1,0 +1,1453 @@
+var no_program = Model.ProgramModel()
+var no_folders = Mapping.FolderMap()
+var no_table = Symbols.SymbolTable(no_folders)
+var no_resolver = NameResolution.Resolver(no_table)
+var context = Context(no_program, no_resolver)
+var values = Values(context)
+var is_on_its_own_line = false
+var printable = "Printable"
+
+func Fitting(starting_context: Context, starting_values: Values) {
+    context = starting_context
+    values = starting_values
+}
+
+func judge_a_signature(given: Model.Type, wanted: Model.Type) {
+    var rule = Validators.HighIntermediaryRepresentation.TypeMismatch.Validator()
+    var rule_answer = rule.check_a_signature(context, given, wanted, values)
+    context.tell(rule_answer)
+}
+
+func same_member_copy(value: Compiler.Value, wanted: Model.Type): Compiler.Value? {
+    var given = value.value_type
+    fallback given.kind == 'union' and wanted.kind == 'union'
+    var given_present = given.present()
+    var wanted_present = wanted.present()
+    fallback values.is_the_same_type(given_present, wanted_present)
+    if given.is_nullable and not wanted.is_nullable {
+        values.note_a_maybe_null("fit", value, "", wanted)
+        return HighIntermediaryRepresentation.Values.Conversion(wanted, 'proven', value, "")
+    }
+    if wanted.is_nullable and not given.is_nullable {
+        return HighIntermediaryRepresentation.Values.Conversion(wanted, 'nullable', value, "")
+    }
+    return HighIntermediaryRepresentation.Values.Conversion(wanted, 'into_union', value, "")
+}
+
+func fitted_value_of(expression: Compiler.Expression?, wanted: Model.Type): Compiler.Value {
+    var value = values.value_of(expression, wanted)
+    return fitted(value, wanted)
+}
+
+func fitted(value: Compiler.Value, wanted: Model.Type): Compiler.Value {
+    var literals = Literals(context, values)
+    if value.value_type.kind == 'handle' and wanted.kind != 'handle' {
+        var debugged = handle_debugged(value, wanted)
+        if debugged {
+            return debugged
+        }
+        var result = values.result_of_handle(value)
+        return fitted(result, wanted)
+    }
+    var given = value.value_type
+    if given.kind == 'function' and wanted.kind == 'function' {
+        judge_a_signature(given, wanted)
+        if not values.same_signature(given, wanted) and values.takes_wider_parameters(given, wanted) {
+            var wider = WiderParameters(context, values)
+            var adapted = wider.adapted(value, wanted)
+            return fitted(adapted, wanted)
+        }
+    }
+    if given.is_the_same_as(wanted) {
+        return value
+    }
+    if is_zeroed_on_its_own_line(given, wanted) {
+        var present = given.present()
+        var zeroed = HighIntermediaryRepresentation.Values.Conversion(present, 'zero_when_null', value, "")
+        return fitted(zeroed, wanted)
+    }
+    var copied = same_member_copy(value, wanted)
+    if copied {
+        return copied
+    }
+    var cast_to_text = literals.cast_text_of(value, wanted)
+    if cast_to_text {
+        return fitted(cast_to_text, wanted)
+    }
+    var same_base = given.kind == wanted.kind and given.name == wanted.name
+    if same_base and wanted.is_nullable {
+        return HighIntermediaryRepresentation.Values.Conversion(wanted, 'nullable', value, "")
+    }
+    if same_base and given.is_nullable and is_answered_by_null(wanted) {
+        null_answers_in(value, wanted)
+        return HighIntermediaryRepresentation.Values.Conversion(wanted, 'into_shape', value, "")
+    }
+    if same_base and given.is_nullable {
+        values.note_a_maybe_null("fit", value, "", wanted)
+        return HighIntermediaryRepresentation.Values.Conversion(wanted, 'proven', value, "")
+    }
+    var casts_a_number = declares_the_number_cast(given, wanted)
+    var scalars = wanted.kind == 'scalar' and given.kind == 'scalar'
+    if casts_a_number and wanted.is_nullable and not given.is_nullable and scalars {
+        var present = wanted.present()
+        var fitted_present = fitted(value, present)
+        if fitted_present.class == HighIntermediaryRepresentation.Values.Conversion {
+            var kind = fitted_present.kind
+            var may_not_fit = kind == 'narrow' or kind == 'to_whole' or kind == 'narrow_decimal'
+            fitted_present.answers_null_when_it_does_not_fit = may_not_fit
+        }
+        return HighIntermediaryRepresentation.Values.Conversion(wanted, 'nullable', fitted_present, "")
+    }
+    var null_fits = wanted.is_nullable or not given.is_nullable
+    var given_present = given.present()
+    if wanted.kind == 'union' and null_fits and values.is_a_member_of(given_present, wanted) {
+        return HighIntermediaryRepresentation.Values.Conversion(wanted, 'into_union', value, "")
+    }
+    var unions = wanted.kind == 'union' and given.kind == 'union' and null_fits
+    if unions and is_a_part_of(given, wanted) {
+        return HighIntermediaryRepresentation.Values.Conversion(wanted, 'into_union', value, "")
+    }
+    if wanted.kind == 'shape' and given.kind == 'shape' and given.name != wanted.name {
+        refill_a_shape(given, wanted)
+        null_answers_in(value, wanted)
+        return HighIntermediaryRepresentation.Values.Conversion(wanted, 'into_shape', value, "")
+    }
+    if wanted.kind == 'shape' and given.kind == 'function' {
+        var function_object = function_object_of(value)
+        return fitted(function_object, wanted)
+    }
+    var is_a_library = given.kind == 'object' and given.name == "DynamicLibrary" and not given.is_nullable
+    if wanted.kind == 'shape' and is_a_library {
+        var described = DescribedLibraries(context, values)
+        var filler = described.filler_object(value)
+        if filler {
+            return fitted(filler, wanted)
+        }
+    }
+    if wanted.kind == 'shape' and given.kind != 'shape' {
+        var null_meets_a_present_shape = given.is_nullable and not wanted.is_nullable
+        if null_meets_a_present_shape {
+            values.note_a_maybe_null("shape", value, "", wanted)
+        }
+        var present = given.present()
+        filled_shape(present, wanted)
+        if null_meets_a_present_shape {
+            fill_with_null(wanted)
+        }
+        return HighIntermediaryRepresentation.Values.Conversion(wanted, 'into_shape', value, "")
+    }
+    if casts_a_number and is_wider(wanted, given) {
+        return widened_into(value, wanted)
+    }
+    if casts_a_number and values.are_whole_numbers(wanted, given) {
+        var narrowed = HighIntermediaryRepresentation.Values.Conversion(wanted, 'narrow', value, "")
+        narrowed.is_on_its_own_line = is_on_its_own_line
+        narrowed.is_written_by_the_program = true
+        return narrowed
+    }
+    if casts_a_number and are_numbers(wanted, given) {
+        return decimal_conversion(given, wanted, value)
+    }
+    var wants_its_reflection = given.kind == 'function' and wanted.kind == 'object' and wanted.name == "Spite.Function"
+    if wants_its_reflection {
+        var described = values.described_function(value)
+        var receiver = receiver_of_a_function(value)
+        if described and receiver {
+            var reflection = Reflection(context, values)
+            var made = reflection.wrappers.function_object_in_place(described, receiver)
+            return fitted(made, wanted)
+        }
+    }
+    var wants_its_declaration = given.kind == 'function' and wanted.kind == 'object' and wanted.name == "Spite.FunctionDeclaration"
+    if wants_its_declaration {
+        var declared = values.described_function(value)
+        if declared {
+            var reflected = reflected_function(declared)
+            return fitted(reflected, wanted)
+        }
+    }
+    var specialised = Validators.HighIntermediaryRepresentation.SpecialisedValue.Validator()
+    var specialised_answer = specialised.check(context, value, wanted)
+    context.tell(specialised_answer)
+    var converted = converted_by_its_class(value, wanted)
+    if converted {
+        return converted
+    }
+    var text_given = Validators.HighIntermediaryRepresentation.TextGiven.Validator()
+    var text_given_answer = text_given.check(context, given, wanted)
+    context.tell(text_given_answer)
+    judge_the_union_members(given, wanted)
+    judge_the_unions_inside(given, wanted)
+    var mismatch = Validators.HighIntermediaryRepresentation.TypeMismatch.Validator()
+    var mismatch_answer = mismatch.check_a_conversion(context, given, wanted, this)
+    context.tell(mismatch_answer)
+    mismatch_answer = mismatch.check(context, given, wanted, converted)
+    context.tell(mismatch_answer)
+    return value
+}
+
+# ../../../../spite_documentation/values_and_types.md#the-casts-between-numbers
+func declares_the_number_cast(given: Model.Type, wanted: Model.Type): Boolean {
+    var given_present = given.present()
+    var wanted_present = wanted.present()
+    var both_numbers = context.is_a_number(given_present) and context.is_a_number(wanted_present)
+    if not both_numbers or given_present.name == wanted_present.name {
+        return true
+    }
+    var target = context.class_of(wanted_present)
+    var cast = target.conversion_from(given_present)
+    if cast {
+        return true
+    }
+    return false
+}
+
+func can_be_converted(given: Model.Type, wanted: Model.Type): Boolean {
+    var given_kind = given.kind == 'object' or given.kind == 'scalar' or given.kind == 'enumeration'
+    var wanted_kind = wanted.kind == 'object' or wanted.kind == 'scalar' or wanted.kind == 'enumeration' or wanted.kind == 'union'
+    var shown_given = context.shown(given)
+    var shown_wanted = context.shown(wanted)
+    var is_generic = shown_given.contains("<") or shown_wanted.contains("<")
+    var is_internal = given.name.starts_with("Spite.") or wanted.name.starts_with("Spite.")
+    return given_kind and wanted_kind and not given.is_nullable and not is_generic and not is_internal
+}
+
+# ../../../../spite_documentation/values_and_types.md#numeric-types-and-the-casting-rule
+func converted_by_its_class(value: Compiler.Value, wanted: Model.Type): Compiler.Value? {
+    var given = value.value_type
+    fallback can_be_converted(given, wanted)
+    var through_a_conversion = converted_by_a_conversion(value, wanted)
+    if through_a_conversion {
+        return through_a_conversion
+    }
+    var reads_text = given.kind == 'object' and given.name == "String"
+    var read_in_place = wanted.kind == 'scalar' or wanted.kind == 'enumeration'
+    var is_a_literal = is_a_written_literal(value)
+    fallback not reads_text or not read_in_place or wanted.is_nullable or is_a_literal
+    if reads_text and wanted.kind == 'enumeration' {
+        if is_a_literal {
+            return text_literal_read_into_an_enum(value, wanted)
+        }
+        return text_read_into_an_enum(value, wanted)
+    }
+    if given.kind == 'enumeration' and wanted.kind == 'scalar' and wanted.name == "Integer" {
+        var integer = context.scalar_type("Integer")
+        var widened = HighIntermediaryRepresentation.Values.Conversion(integer, 'widen', value, "")
+        return fitted(widened, wanted)
+    }
+    fallback given.kind != 'enumeration'
+    var owner = context.class_of(given)
+    var whole = ["Tiny", "Byte", "Short", "UnsignedShort", "Integer", "UnsignedInteger", "Long", "UnsignedLong"]
+    if wanted.kind == 'enumeration' and whole.contains(owner.key) {
+        var present_enum = wanted.present()
+        if is_a_literal {
+            var named = number_literal_read_into_an_enum(value, present_enum)
+            return fitted(named, wanted)
+        }
+        var numbered = number_read_into_an_enum(value, present_enum)
+        return fitted(numbered, wanted)
+    }
+    return null
+}
+
+# ../../../../spite_documentation/classes_and_files.md#constructors-conversions-and-presets
+func converted_by_a_conversion(value: Compiler.Value, wanted: Model.Type): Compiler.Value? {
+    if wanted.kind == 'enumeration' or wanted.kind == 'union' {
+        return converted_by_its_owner(value, wanted)
+    }
+    fallback wanted.kind == 'object' or wanted.kind == 'scalar'
+    var target_type = wanted.present()
+    var target = context.class_of(target_type)
+    var conversion = target.conversion_from(value.value_type)
+    fallback conversion
+    var reads_text = value.value_type.kind == 'object' and value.value_type.name == "String"
+    var may_fail = conversion.answer and conversion.answer.is_nullable
+    var is_a_literal = is_a_written_literal(value)
+    fallback not reads_text or not may_fail or wanted.is_nullable or wanted.kind != 'scalar' or is_a_literal
+    context.need(conversion)
+    var receiver = values.unused_receiver_of(target_type)
+    var given = List<Compiler.Value>()
+    given.append(value)
+    var called_conversion = HighIntermediaryRepresentation.Values.Call(conversion, receiver, given, "", "")
+    note_a_literal_conversion(value, called_conversion, wanted)
+    return fitted(called_conversion, wanted)
+}
+
+# ../../../../spite_documentation/values_and_types.md#enums
+func converted_by_its_owner(value: Compiler.Value, wanted: Model.Type): Compiler.Value? {
+    var literals = Literals(context, values)
+    var segments = wanted.name.split(".")
+    var last = segments.count() - 1
+    segments.remove_at(last)
+    var owner_key = segments.join(".")
+    var owner = context.program.class_named(owner_key)
+    fallback owner
+    var made_type = wanted.present()
+    var conversion = owner.conversion_into(made_type.name, value.value_type)
+    fallback conversion
+    context.need(conversion)
+    var receiver = literals.this_value()
+    if context.current_class.key != owner.key {
+        var owner_type = owner.type_of_an_instance()
+        receiver = values.unused_receiver_of(owner_type)
+    }
+    var given = List<Compiler.Value>()
+    given.append(value)
+    var called_conversion = HighIntermediaryRepresentation.Values.Call(conversion, receiver, given, "", "")
+    note_a_literal_conversion(value, called_conversion, wanted)
+    return fitted(called_conversion, wanted)
+}
+
+# ../../../PROOFS.md#a-literal-that-converts-is-a-t
+func is_a_written_literal(value: Compiler.Value): Boolean {
+    if value.class == HighIntermediaryRepresentation.Values.TextConstant {
+        return value.is_written
+    }
+    if value.class == HighIntermediaryRepresentation.Values.WholeNumber {
+        return value.is_written
+    }
+    if value.class == HighIntermediaryRepresentation.Values.DecimalNumber {
+        return value.is_written
+    }
+    if value.class == HighIntermediaryRepresentation.Values.MachineOperation {
+        fallback value.written
+        return not value.written.negative.is_empty()
+    }
+    return false
+}
+
+func shown_literal_of(value: Compiler.Value): String {
+    if value.class == HighIntermediaryRepresentation.Values.TextConstant {
+        return "\"{value.text}\""
+    }
+    if value.class == HighIntermediaryRepresentation.Values.WholeNumber {
+        return value.number.to_string()
+    }
+    if value.class == HighIntermediaryRepresentation.Values.DecimalNumber {
+        return value.written
+    }
+    if value.class == HighIntermediaryRepresentation.Values.MachineOperation {
+        fallback value.written
+        return value.written.negative
+    }
+    return ""
+}
+
+# ../../../PROOFS.md#a-literal-that-converts-is-a-t
+func note_a_literal_conversion(
+    value: Compiler.Value,
+    conversion_call: HighIntermediaryRepresentation.Values.Call,
+    wanted: Model.Type,
+) {
+    fallback conversion_call.value_type.is_nullable and is_a_written_literal(value)
+    var literal = shown_literal_of(value)
+    var segments = wanted.name.split(".")
+    var made_name = segments.last()
+    crash made_name
+    var given_shown = context.shown(value.value_type)
+    var conversion = "{made_name}(from: {given_shown})"
+    var site = LiteralSite(context, conversion_call, literal, conversion)
+    if value.class == HighIntermediaryRepresentation.Values.TextConstant {
+        site.written_decimal = value.text.trim()
+    }
+    context.note_a_literal_site(site)
+}
+
+# ../../../PROOFS.md#a-literal-that-converts-is-a-t
+func text_literal_read_into_an_enum(value: Compiler.Value, wanted: Model.Type): Compiler.Value {
+    var literals = Literals(context, values)
+    var enumeration = values.enum_model_of(wanted)
+    var literal = shown_literal_of(value)
+    var name = ""
+    if value.class == HighIntermediaryRepresentation.Values.TextConstant {
+        name = value.text
+    }
+    var rule = Validators.HighIntermediaryRepresentation.LiteralConversion.Validator()
+    var rule_answer = rule.check_an_enum_name(context, literal, name, enumeration)
+    context.tell(rule_answer)
+    var found = literals.enum_value(name, wanted)
+    return fitted(found, wanted)
+}
+
+# ../../../PROOFS.md#a-literal-that-converts-is-a-t
+func number_literal_read_into_an_enum(value: Compiler.Value, wanted: Model.Type): Compiler.Value {
+    var enumeration = values.enum_model_of(wanted)
+    var number: Long = 0
+    if value.class == HighIntermediaryRepresentation.Values.WholeNumber {
+        number = value.number
+    }
+    var literal = shown_literal_of(value)
+    var rule = Validators.HighIntermediaryRepresentation.LiteralConversion.Validator()
+    var rule_answer = rule.check_an_enum_number(context, literal, number, enumeration)
+    context.tell(rule_answer)
+    return HighIntermediaryRepresentation.Values.WholeNumber(wanted, number, false)
+}
+
+func text_read_into_an_enum(value: Compiler.Value, wanted: Model.Type): Compiler.Value {
+    var literals = Literals(context, values)
+    var enumeration = values.enum_model_of(wanted)
+    literals.need_text_constants()
+    var string_model = context.class_of(value.value_type)
+    var equals = string_model.function_named("equals")
+    crash equals
+    context.need(equals)
+    return HighIntermediaryRepresentation.Values.EnumFromText(wanted, enumeration, value)
+}
+
+# ../../../../spite_documentation/reflection.md#a-function-value-is-a-spitefunction
+func function_object_of(value: Compiler.Value): Compiler.Value {
+    var reflection = Reflection(context, values)
+    var described = values.described_function(value)
+    var receiver = receiver_of_a_function(value)
+    if described and receiver and not value.value_type.is_nullable {
+        return reflection.wrappers.function_object_in_place(described, receiver)
+    }
+    var made = reflection.wrappers.function_object_of_a_value(value)
+    reflection.state.statements.each(context.pending.append)
+    return made
+}
+
+func receiver_of_a_function(given: Compiler.Value): Compiler.Value? {
+    var literals = Literals(context, values)
+    var value = values.unadapted(given)
+    fallback value
+    if value.class == HighIntermediaryRepresentation.Values.Function.Value {
+        return value.receiver
+    }
+    if value.class == HighIntermediaryRepresentation.Values.LocalRead {
+        var named = context.function_locals[value.name]
+        var held = context.function_receivers[value.name]
+        if named and held {
+            var held_type = context.scope.types[held]
+            crash held_type
+            return HighIntermediaryRepresentation.Values.LocalRead(held_type, held)
+        }
+        if named and named.owner == context.current_class.key {
+            return literals.this_value()
+        }
+    }
+    return null
+}
+
+func reflected_function(described: Model.FunctionModel): Compiler.Value {
+    var literals = Literals(context, values)
+    var calls = Calls(context, values)
+    var reflection = Reflection(context, values)
+    var class_value = reflection.class_objects.class_object(described.owner)
+    var no_arguments = List<Compiler.Value>()
+    var functions = calls.method_call(class_value, "get_functions", no_arguments)
+    var listing = values.present_class_of(functions)
+    var finder = listing.function_named("get_at")
+    crash finder
+    context.need(finder)
+    literals.need_text_constants()
+    var value_type = context.text()
+    var named = HighIntermediaryRepresentation.Values.TextConstant(described.name, value_type, false)
+    var finder_arguments = List<Compiler.Value>()
+    finder_arguments.append(named)
+    var found = HighIntermediaryRepresentation.Values.Call(finder, functions, finder_arguments, "", "")
+    values.temporary_count = values.temporary_count + 1
+    var name = context.scope.declare("reflected_{values.temporary_count}", found.value_type)
+    var declared = HighIntermediaryRepresentation.Statements.Declare(name, found.value_type, found, context.line, "")
+    context.pending.append(declared)
+    var local = HighIntermediaryRepresentation.Values.LocalRead(found.value_type, name)
+    var there = HighIntermediaryRepresentation.Values.PresenceTest(local)
+    var missing = HighIntermediaryRepresentation.Values.Negation(there)
+    var file_path = context.path()
+    var function = context.current_function
+    var message = "spite: '{described.owner}.{described.name}' has no Spite.FunctionDeclaration to describe it, at {file_path}:{context.line} in {function.shown_owner()}.{function.name}"
+    var stopped = HighIntermediaryRepresentation.Statements.Stop(message, context.line)
+    var failed = HighIntermediaryRepresentation.Statements.Block(0)
+    failed.statements.append(stopped)
+    var checked = HighIntermediaryRepresentation.Statements.If(missing, failed, null, context.line, "")
+    context.pending.append(checked)
+    var present_type = found.value_type.present()
+    return HighIntermediaryRepresentation.Values.Conversion(present_type, 'proven', local, "")
+}
+
+# ../../../../spite_documentation/values_and_types.md#a-hole-shows-a-value-through-its-own-to_string
+func shown_through_their_own(value: Compiler.Value): Compiler.Value {
+    var given = value.value_type
+    need_their_own_to_string(given)
+    var wanted = Model.Type('shape', printable)
+    null_answers_in(value, wanted)
+    return HighIntermediaryRepresentation.Values.Conversion(wanted, 'into_shape', value, "")
+}
+
+# ../../../../spite_documentation/values_and_types.md#null-is-the-one-null
+func is_answered_by_null(wanted: Model.Type): Boolean {
+    fallback wanted.kind == 'shape'
+    var shape = context.program.shape_keyed(wanted.name)
+    fallback shape
+    return shape.is_answered_by_null()
+}
+
+# ../../../../spite_documentation/functions_and_operators.md#plain-values-where-a-type-is-wanted
+func null_answers_in(value: Compiler.Value, wanted: Model.Type) {
+    fallback value.value_type.is_nullable and not wanted.is_nullable
+    values.note_a_maybe_null("shape", value, "", wanted)
+    fill_with_null(wanted)
+}
+
+func need_their_own_to_string(given: Model.Type) {
+    need_the_printable_shape()
+    var present = given.present()
+    var wanted = Model.Type('shape', printable)
+    refill_a_shape(present, wanted)
+}
+
+func need_the_printable_shape() {
+    var key = printable
+    if not context.program.shape_keyed(key) {
+        var made = Model.ShapeModel(key, key)
+        var text = context.text()
+        var shown = Model.FunctionModel(
+            "to_string",
+            key,
+            text,
+            null,
+            null,
+            null,
+            null,
+            null,
+            false,
+            false,
+            false,
+            false,
+        )
+        made.members.append(shown)
+        context.program.shapes[key] = made
+    }
+}
+
+func refill_a_shape(given: Model.Type, wanted: Model.Type) {
+    var link = "{given.name}>{wanted.name}"
+    if not context.shape_links.contains(link) {
+        context.shape_links.append(link)
+        remember_where_it_was_linked(link)
+    }
+    var fillers = context.program.fillers_of(given.name)
+    var index = 0
+    while index < fillers.count() {
+        var filler = fillers[index]
+        filled_shape(filler, wanted)
+        index = index + 1
+    }
+}
+
+func remember_where_it_was_linked(link: String) {
+    context.shape_link_classes[link] = context.current_class
+    context.shape_link_functions[link] = context.current_function
+    context.shape_link_lines[link] = context.line
+}
+
+# ../../../../spite_documentation/control_flow.md#a-value-narrowed-by-a-type-it-may-fit
+func fill_with_the_fitting(given: Model.Type, wanted: Model.Type) {
+    var link = "{given.name}>{wanted.name}>fitting"
+    if not context.shape_links.contains(link) {
+        context.shape_links.append(link)
+        remember_where_it_was_linked(link)
+    }
+    var fillers = context.program.fillers_of(given.name)
+    var already = context.program.fillers_of(wanted.name)
+    var index = 0
+    while index < fillers.count() {
+        var filler = fillers[index]
+        var is_held = filler.kind != 'shape' and filler.name != "Spite.Absent"
+        if is_held and not is_a_filler(already, filler.name) and has_the_shape_members(filler, wanted) {
+            filled_shape(filler, wanted)
+        }
+        index = index + 1
+    }
+}
+
+func is_a_filler(fillers: List<Model.Type>, class_key: String): Boolean {
+    var index = 0
+    while index < fillers.count() {
+        var filler = fillers[index]
+        if filler.name == class_key {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func filled_shape(given: Model.Type, wanted: Model.Type) {
+    if given.kind == 'union' {
+        fill_with_the_members(given, wanted)
+        return
+    }
+    var shape = context.program.shape_keyed(wanted.name)
+    crash shape
+    var shown = context.shown(given)
+    if shape.compares_the_held_class {
+        var equality = Equality(context, values)
+        equality.need_the_held_equals(given)
+    } else if given.kind == 'enumeration' or given.is_a_walked_name {
+        fits_as_an_enum(shape, shown)
+    } else {
+        fits_as_a_class(shape, given, shown)
+    }
+    judge_the_assigned_members(shape, given, shown)
+    var fillers = context.program.fillers_of(shape.key)
+    var known = false
+    var index = 0
+    while index < fillers.count() {
+        var filling = fillers[index]
+        if filling.name == given.name and filling.is_a_walked_name == given.is_a_walked_name {
+            known = true
+        }
+        index = index + 1
+    }
+    if not known {
+        var present = given.present()
+        fillers.append(present)
+        context.fillers_added = context.fillers_added + 1
+    }
+}
+
+func fill_with_the_members(given: Model.Type, wanted: Model.Type) {
+    var united = union_model_of(given)
+    var index = 0
+    while index < united.members.count() {
+        var member = united.members[index]
+        filled_shape(member, wanted)
+        index = index + 1
+    }
+}
+
+func fits_as_an_enum(shape: Model.ShapeModel, shown: String) {
+    var literals = Literals(context, values)
+    var rule = Validators.HighIntermediaryRepresentation.ShapeFit.Validator()
+    var index = 0
+    while index < shape.members.count() {
+        var member = shape.members[index]
+        var rule_answer = rule.check_an_enum_member(context, shown, shape.name, member.name, values)
+        context.tell(rule_answer)
+        index = index + 1
+    }
+    literals.need_text_constants()
+    var text_type = context.text()
+    var text_model = context.class_of(text_type)
+    var joining = text_model.function_named("sum")
+    crash joining
+    context.need(joining)
+}
+
+func fits_as_a_class(shape: Model.ShapeModel, given: Model.Type, shown: String) {
+    var rule = Validators.HighIntermediaryRepresentation.ShapeFit.Validator()
+    var rule_answer = rule.check_a_class(context, given, shown, shape)
+    context.tell(rule_answer)
+    var filler = context.class_of(given)
+    debugged_when_asked(filler, shape)
+    judging_starts(given, shape)
+    var index = 0
+    while index < shape.members.count() {
+        var member = shape.members[index]
+        if member.is_an_attribute {
+            var attribute = filler.attribute_named(member.name)
+            rule_answer = rule.check_an_attribute(context, shown, shape.name, member.name, attribute)
+            context.tell(rule_answer)
+            crash attribute
+            judge_an_attribute_type(attribute, member, shape, shown)
+        } else {
+            need_a_filling_function(filler, member, shown, shape)
+        }
+        index = index + 1
+    }
+    judging_ends()
+}
+
+# ../../../PROOFS.md#a-value-fits-a-type
+func judging_starts(given: Model.Type, shape: Model.ShapeModel) {
+    var present = given.present()
+    var pair = "{present.name}|{shape.key}"
+    values.members_being_compared.append(pair)
+}
+
+func judging_ends() {
+    crash values.members_being_compared.remove_last()
+}
+
+func debugged_when_asked(filler: Model.ClassModel, shape: Model.ShapeModel) {
+    fallback shape.member_named("to_debug")
+    fallback not filler.function_named("to_debug")
+    var held = filler.attribute_named("to_debug")
+    fallback not held or held.attribute_type.kind != 'function'
+    var debugging = Debugging(context, values)
+    debugging.make_to_debug_of(filler)
+}
+
+func need_a_filling_function(
+    filler: Model.ClassModel,
+    member: Model.FunctionModel,
+    shown: String,
+    shape: Model.ShapeModel,
+) {
+    var function = filler.function_named(member.name)
+    var is_shared = filler.is_singleton or filler.key == "String" or values.scalars.is_a_scalar(filler.key)
+    fallback function or not values.is_a_copy_name(member.name) or not is_shared
+    if not function and values.is_a_copy_name(member.name) {
+        var given_count = 0
+        if member.name == "_deep_copy_in" {
+            given_count = 1
+        }
+        function = values.made_copy(filler, member.name, given_count)
+    }
+    if not function {
+        function = held_function_of(filler, member, shown, shape)
+    }
+    if not function {
+        var templates = Templates(context, values)
+        function = templates.member_template_of(filler, member.name)
+    }
+    var rule = Validators.HighIntermediaryRepresentation.ShapeFit.Validator()
+    var rule_answer = rule.check_a_function(context, shown, shape.name, member.name, function)
+    context.tell(rule_answer)
+    crash function
+    judge_the_function_types(function, filler.key, member, shape, shown)
+    context.need(function)
+}
+
+func held_function_of(
+    filler: Model.ClassModel,
+    member: Model.FunctionModel,
+    shown: String,
+    shape: Model.ShapeModel,
+): Model.FunctionModel? {
+    fallback member.is_a_function_member
+    var attribute = filler.attribute_named(member.name)
+    fallback attribute
+    var wanted = type_the_member_holds(member)
+    crash wanted
+    judge_a_held_type(attribute, wanted, member, shape, shown)
+    var rule = Validators.HighIntermediaryRepresentation.ShapeFit.Validator()
+    var rule_answer = rule.check_a_held_function(context, shown, shape.name, member.name, attribute.attribute_type)
+    context.tell(rule_answer)
+    return calling_the_held_function(filler, attribute)
+}
+
+func calling_the_held_function(filler: Model.ClassModel, attribute: Model.AttributeModel): Model.FunctionModel {
+    var held = attribute.attribute_type
+    var signature = held.signature_or_empty()
+    var is_synthetic = true
+    var made = Model.FunctionModel(
+        attribute.name,
+        filler.key,
+        signature.answer,
+        null,
+        null,
+        null,
+        null,
+        null,
+        is_synthetic,
+        false,
+        false,
+        false,
+    )
+    filler.declared_functions.append(made)
+    var passed = List<Compiler.Value>()
+    var index = 0
+    while index < signature.parameters.count() {
+        var taken = signature.parameters[index]
+        var name = "given_{index}"
+        var parameter = Model.ParameterModel(name, taken, false)
+        made.parameters.append(parameter)
+        var read = HighIntermediaryRepresentation.Values.LocalRead(taken, name)
+        passed.append(read)
+        index = index + 1
+    }
+    var own_type = filler.type_of_an_instance()
+    var own = HighIntermediaryRepresentation.Values.ThisRead(own_type)
+    var holding = HighIntermediaryRepresentation.Values.AttributeRead(own, attribute)
+    var value_type = Model.Type('nothing', "")
+    if signature.answer {
+        value_type = signature.answer
+    }
+    var through = HighIntermediaryRepresentation.Values.Function.ValueCall(holding, passed, value_type)
+    var body = HighIntermediaryRepresentation.Statements.Block(0)
+    if signature.answer {
+        var answered = HighIntermediaryRepresentation.Statements.Return(through, 0)
+        body.statements.append(answered)
+    } else {
+        var evaluated = HighIntermediaryRepresentation.Statements.Evaluate(through, 0)
+        body.statements.append(evaluated)
+    }
+    var function = HighIntermediaryRepresentation.HighFunction(made, body)
+    context.synthetic_functions.append(function)
+    return made
+}
+
+func type_the_member_holds(member: Model.FunctionModel): Model.Type? {
+    if not member.is_a_function_member {
+        return member.answer
+    }
+    var parameter_types = member.parameters.map_parameter_types()
+    var signature = Model.Signature(parameter_types, member.answer, false)
+    var made = Model.Type('function', "Spite.Function")
+    made.signature = signature
+    return made
+}
+
+func note_a_member_assigned(shape: Model.ShapeModel, member: Model.FunctionModel) {
+    fallback not shape.assigned_members.contains(member.name)
+    shape.assigned_members.append(member.name)
+    var fillers = context.program.fillers_of(shape.key)
+    var index = 0
+    while index < fillers.count() {
+        var filler = fillers[index]
+        var filler_shown = context.shown(filler)
+        judge_the_assigned_members(shape, filler, filler_shown)
+        index = index + 1
+    }
+}
+
+func judge_the_assigned_members(shape: Model.ShapeModel, given: Model.Type, shown: String) {
+    var rule = Validators.HighIntermediaryRepresentation.ShapeFit.Validator()
+    var index = 0
+    while index < shape.assigned_members.count() {
+        var assigned = shape.assigned_members[index]
+        var member = shape.member_named(assigned)
+        crash member
+        var attribute = assigned_attribute_of(given, assigned)
+        if member.is_a_function_member {
+            var rule_answer = rule.check_an_assigned_member(context, shown, shape.name, assigned, attribute)
+            context.tell(rule_answer)
+        }
+        if attribute {
+            judge_an_assigned_attribute_type(attribute, member, shape, shown)
+        }
+        index = index + 1
+    }
+}
+
+# ../../../PROOFS.md#a-value-written-through-a-type-fits-the-attribute
+func judge_an_assigned_attribute_type(
+    attribute: Model.AttributeModel,
+    member: Model.FunctionModel,
+    shape: Model.ShapeModel,
+    shown: String,
+) {
+    var written = type_the_member_holds(member)
+    crash written
+    var rule = Validators.HighIntermediaryRepresentation.ShapeFit.Validator()
+    var found = attribute.attribute_type
+    var rule_answer = rule.check_an_assigned_attribute_type(
+        context,
+        shown,
+        shape.name,
+        member.name,
+        found,
+        written,
+        this,
+    )
+    context.tell(rule_answer)
+}
+
+func assigned_attribute_of(given: Model.Type, assigned: String): Model.AttributeModel? {
+    fallback context.has_a_class(given)
+    var filler = context.class_of(given)
+    return filler.attribute_named(assigned)
+}
+
+# ../../../PROOFS.md#a-value-fits-a-type
+func is_a_written_member(member: Model.FunctionModel): Boolean {
+    fallback not member.name.starts_with("_") and not values.is_a_copy_name(member.name)
+    return member.name != "to_debug"
+}
+
+func judge_an_attribute_type(
+    attribute: Model.AttributeModel,
+    member: Model.FunctionModel,
+    shape: Model.ShapeModel,
+    shown: String,
+) {
+    fallback is_a_written_member(member)
+    var wanted = type_the_member_holds(member)
+    fallback wanted
+    judge_a_held_type(attribute, wanted, member, shape, shown)
+}
+
+func judge_a_held_type(
+    attribute: Model.AttributeModel,
+    wanted: Model.Type,
+    member: Model.FunctionModel,
+    shape: Model.ShapeModel,
+    shown: String,
+) {
+    var rule = Validators.HighIntermediaryRepresentation.ShapeFit.Validator()
+    var found = attribute.attribute_type
+    var rule_answer = rule.check_an_attribute_type(context, shown, shape.name, member.name, found, wanted, this)
+    context.tell(rule_answer)
+    fill_a_held_type(found, wanted)
+}
+
+# ../../../../spite_documentation/values_and_types.md#what-fits-a-type
+func fill_a_held_type(found: Model.Type, needed: Model.Type) {
+    fallback needed.kind == 'shape'
+    var found_present = found.present()
+    var needed_present = needed.present()
+    fallback not values.is_the_same_type(found_present, needed_present)
+    var is_a_value = found_present.kind == 'object' or found_present.kind == 'scalar' or found_present.kind == 'enumeration'
+    var is_open = found_present.kind == 'union' or found_present.kind == 'shape'
+    fallback is_a_value or is_open
+    var pair = "filling {found_present.name}|{needed_present.name}"
+    fallback not values.members_being_compared.contains(pair)
+    values.members_being_compared.append(pair)
+    if found_present.kind == 'shape' {
+        refill_a_shape(found_present, needed_present)
+    } else {
+        filled_shape(found_present, needed_present)
+    }
+    if found.is_nullable {
+        fill_with_null(needed_present)
+    }
+    crash values.members_being_compared.remove_last()
+}
+
+func judge_the_function_types(
+    function: Model.FunctionModel,
+    filler_key: String,
+    member: Model.FunctionModel,
+    shape: Model.ShapeModel,
+    shown: String,
+) {
+    fallback is_a_written_member(member)
+    var rule = Validators.HighIntermediaryRepresentation.ShapeFit.Validator()
+    var wanted_count = member.parameters.count()
+    var found_count = function.parameters.count()
+    var rule_answer = rule.check_an_argument_count(context, shown, shape.name, member.name, found_count, wanted_count)
+    context.tell(rule_answer)
+    var index = 0
+    while index < member.parameters.count() {
+        var wanted_parameter = member.parameters[index]
+        var found_parameter = function.parameters[index]
+        crash found_parameter
+        var found_type = found_parameter.parameter_type
+        var needed_type = wanted_parameter.parameter_type
+        var place = index + 1
+        rule_answer = rule.check_an_argument_type(
+            context,
+            shown,
+            shape,
+            member.name,
+            place,
+            found_type,
+            needed_type,
+            filler_key,
+            this,
+        )
+        context.tell(rule_answer)
+        index = index + 1
+    }
+    var nothing = Model.Type('nothing', "")
+    var wanted_answer = nothing
+    if member.answer {
+        wanted_answer = member.answer
+    }
+    var found_answer = nothing
+    if function.answer {
+        found_answer = function.answer
+    }
+    rule_answer = rule.check_an_answer_type(context, shown, shape.name, member.name, found_answer, wanted_answer, this)
+    context.tell(rule_answer)
+}
+
+# ../../../../spite_documentation/reflection.md#whether-a-class-satisfies-a-type
+func satisfies(found: Model.Type, needed: Model.Type): Boolean {
+    return fits_the_needed_type(found, needed)
+}
+
+# ../../../../spite_documentation/reflection.md#whether-a-class-satisfies-a-type
+func number_type(): Model.Type {
+    var key = "Number"
+    if not context.program.shape_keyed(key) {
+        make_the_number_type(key)
+    }
+    return Model.Type('shape', key)
+}
+
+func make_the_number_type(key: String) {
+    var made = Model.ShapeModel(key, key)
+    var own = Model.Type('shape', key)
+    var truth = context.boolean()
+    var answering_a_number = ["sum", "subtract", "multiply", "divide", "remainder"]
+    var index = 0
+    while index < answering_a_number.count() {
+        var name = answering_a_number[index]
+        var operator = number_operator(key, name, own)
+        made.members.append(operator)
+        index = index + 1
+    }
+    var comparisons = ["equals", "less_than", "greater_than"]
+    var comparison_index = 0
+    while comparison_index < comparisons.count() {
+        var compared = comparisons[comparison_index]
+        var comparison = number_operator(key, compared, truth)
+        made.members.append(comparison)
+        comparison_index = comparison_index + 1
+    }
+    context.program.shapes[key] = made
+}
+
+func number_operator(key: String, name: String, answer: Model.Type): Model.FunctionModel {
+    var own = Model.Type('shape', key)
+    var operator = Model.FunctionModel(name, key, answer, null, null, null, null, null, false, false, false, true)
+    var other = Model.ParameterModel("other", own, false)
+    operator.parameters.append(other)
+    return operator
+}
+
+# ../../../PROOFS.md#a-value-fits-a-type
+func takes_the_needed_type(found: Model.Type, needed: Model.Type, filler_key: String, shape_key: String): Boolean {
+    if values.is_the_same_type(found, needed) {
+        return true
+    }
+    var is_the_own_name = needed.kind == 'shape' and needed.name == shape_key
+    var is_the_filler = found.kind == 'object' or found.kind == 'scalar' or found.kind == 'shape'
+    fallback is_the_own_name and is_the_filler
+    return found.name == filler_key and found.is_nullable == needed.is_nullable
+}
+
+func fits_the_needed_type(found: Model.Type, needed: Model.Type): Boolean {
+    var is_open = needed.kind == 'shape' or needed.kind == 'union' or needed.kind == 'function'
+    if is_open or found.kind == 'shape' or found.kind == 'union' or found.kind == 'function' {
+        return fits_an_open_type(found, needed)
+    }
+    return found.is_the_same_as(needed)
+}
+
+# ../../../PROOFS.md#a-value-fits-a-type
+func fits_an_open_type(found: Model.Type, needed: Model.Type): Boolean {
+    var found_present = found.present()
+    var needed_present = needed.present()
+    if values.is_the_same_type(found_present, needed_present) {
+        return needed.kind != 'function' or fits_a_function_type(found, needed)
+    }
+    switch needed.kind {
+        'union': return is_a_member_of_the_union(found, needed)
+        'shape': return has_the_shape_members(found, needed)
+        'nothing': return false
+        'scalar': return false
+        'object': return false
+        'enumeration': return false
+        'function': return false
+        'handle': return false
+        'parameters': return false
+        'pattern': return false
+    }
+}
+
+func fits_a_function_type(found: Model.Type, needed: Model.Type): Boolean {
+    var found_signature = found.signature_or_empty()
+    var needed_signature = needed.signature_or_empty()
+    fallback found_signature.parameters.count() == needed_signature.parameters.count()
+    var index = 0
+    while index < needed_signature.parameters.count() {
+        var found_parameter = found_signature.parameters[index]
+        var needed_parameter = needed_signature.parameters[index]
+        crash found_parameter
+        fallback values.is_the_same_type(found_parameter, needed_parameter)
+        index = index + 1
+    }
+    var nothing = Model.Type('nothing', "")
+    var found_answer = nothing
+    if found_signature.answer {
+        found_answer = found_signature.answer
+    }
+    var needed_answer = nothing
+    if needed_signature.answer {
+        needed_answer = needed_signature.answer
+    }
+    return values.is_the_same_type(found_answer, needed_answer)
+}
+
+func is_a_member_of_the_union(found: Model.Type, needed: Model.Type): Boolean {
+    fallback found.kind == 'object'
+    var united = union_model_of(needed)
+    var index = 0
+    while index < united.members.count() {
+        var member = united.members[index]
+        if member.name == found.name {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func has_the_shape_members(found: Model.Type, needed: Model.Type): Boolean {
+    var shape = context.program.shape_keyed(needed.name)
+    if not shape {
+        return true
+    }
+    fallback not found.is_nullable or needed.is_nullable or shape.is_answered_by_null()
+    if found.kind == 'union' {
+        var united = union_model_of(found)
+        var index = 0
+        while index < united.members.count() {
+            var member = united.members[index]
+            fallback has_the_members(member, shape)
+            index = index + 1
+        }
+        return true
+    }
+    return has_the_members(found, shape)
+}
+
+# ../../../../spite_documentation/values_and_types.md#what-fits-a-type
+func has_the_members(found: Model.Type, shape: Model.ShapeModel): Boolean {
+    if found.kind == 'enumeration' or found.is_a_walked_name {
+        return answers_only_text(shape)
+    }
+    var is_a_class = found.kind == 'object' or found.kind == 'scalar'
+    fallback is_a_class and context.has_a_class(found)
+    var model = context.class_of(found)
+    var pair = "{found.name}|{shape.key}"
+    if values.members_being_compared.contains(pair) {
+        return true
+    }
+    values.members_being_compared.append(pair)
+    var answer = has_each_member(found, model, shape)
+    crash values.members_being_compared.remove_last()
+    return answer
+}
+
+# ../../../PROOFS.md#a-value-fits-a-type
+func has_each_member(found: Model.Type, model: Model.ClassModel, shape: Model.ShapeModel): Boolean {
+    var index = 0
+    while index < shape.members.count() {
+        var member = shape.members[index]
+        fallback not is_a_written_member(member) or has_the_member(found, model, member, shape)
+        index = index + 1
+    }
+    return true
+}
+
+func answers_only_text(shape: Model.ShapeModel): Boolean {
+    var index = 0
+    while index < shape.members.count() {
+        var member = shape.members[index]
+        fallback not is_a_written_member(member) or member.name == "to_string"
+        index = index + 1
+    }
+    return true
+}
+
+func has_the_member(
+    found: Model.Type,
+    model: Model.ClassModel,
+    member: Model.FunctionModel,
+    shape: Model.ShapeModel,
+): Boolean {
+    fallback has_a_filling_member(found, member)
+    var attribute = model.attribute_named(member.name)
+    if member.is_an_attribute {
+        crash attribute
+        if not member.answer {
+            return true
+        }
+        return fits_the_needed_type(attribute.attribute_type, member.answer)
+    }
+    var function = model.function_named(member.name)
+    if function {
+        return has_the_function_types(function, model.key, member, shape)
+    }
+    if not attribute {
+        return true
+    }
+    fallback not attribute.attribute_type.is_nullable
+    var wanted = type_the_member_holds(member)
+    crash wanted
+    return fits_the_needed_type(attribute.attribute_type, wanted)
+}
+
+# ../../../../spite_documentation/values_and_types.md#what-fits-a-type
+func has_a_filling_member(given: Model.Type, member: Model.FunctionModel): Boolean {
+    if given.kind == 'enumeration' or given.is_a_walked_name {
+        return member.name == "to_string"
+    }
+    fallback context.has_a_class(given)
+    var filler = context.class_of(given)
+    var attribute = filler.attribute_named(member.name)
+    if member.is_an_attribute {
+        if attribute {
+            return true
+        }
+        return false
+    }
+    var function = filler.function_named(member.name)
+    if function or attribute {
+        return true
+    }
+    var templates = Templates(context, values)
+    var template = templates.member_template_of(filler, member.name)
+    if template {
+        return true
+    }
+    return false
+}
+
+func has_the_function_types(
+    function: Model.FunctionModel,
+    filler_key: String,
+    member: Model.FunctionModel,
+    shape: Model.ShapeModel,
+): Boolean {
+    fallback function.parameters.count() == member.parameters.count()
+    var index = 0
+    while index < member.parameters.count() {
+        var wanted_parameter = member.parameters[index]
+        var found_parameter = function.parameters[index]
+        crash found_parameter
+        var found_type = found_parameter.parameter_type
+        var needed_type = wanted_parameter.parameter_type
+        fallback takes_the_needed_type(found_type, needed_type, filler_key, shape.key)
+        index = index + 1
+    }
+    var nothing = Model.Type('nothing', "")
+    var wanted_answer = nothing
+    if member.answer {
+        wanted_answer = member.answer
+    }
+    var found_answer = nothing
+    if function.answer {
+        found_answer = function.answer
+    }
+    return fits_the_needed_type(found_answer, wanted_answer)
+}
+
+func is_a_part_of(given: Model.Type, wanted: Model.Type): Boolean {
+    var part = union_model_of(given)
+    var index = 0
+    while index < part.members.count() {
+        var member = part.members[index]
+        fallback values.is_a_member_of(member, wanted)
+        index = index + 1
+    }
+    return true
+}
+
+# ../../../../spite_documentation/values_and_types.md#unions
+func judge_the_union_members(given: Model.Type, wanted: Model.Type) {
+    fallback given.kind == 'union' and wanted.kind == 'union' and not given.is_nullable
+    var part = union_model_of(given)
+    var missing = List<String>()
+    var index = 0
+    while index < part.members.count() {
+        var member = part.members[index]
+        if not values.is_a_member_of(member, wanted) {
+            var shown_member = context.shown(member)
+            missing.append(shown_member)
+        }
+        index = index + 1
+    }
+    var rule = Validators.HighIntermediaryRepresentation.UnionFit.Validator()
+    var rule_answer = rule.check_the_members(context, given, wanted, missing)
+    context.tell(rule_answer)
+}
+
+# ../../../../spite_documentation/values_and_types.md#unions
+func judge_the_unions_inside(given: Model.Type, wanted: Model.Type) {
+    fallback given.kind == 'object' and wanted.kind == 'object' and not given.is_nullable
+    var given_model = context.program.class_named(given.name)
+    var wanted_model = context.program.class_named(wanted.name)
+    fallback given_model and wanted_model
+    fallback given_model.file.path == wanted_model.file.path
+    var rule = Validators.HighIntermediaryRepresentation.UnionFit.Validator()
+    var names = given_model.bound_types.keys()
+    var index = 0
+    while index < names.count() {
+        var name = names[index]
+        var inside = given_model.bound_types[name]
+        var wanted_inside = wanted_model.bound_types[name]
+        crash inside
+        crash wanted_inside
+        var rule_answer = rule.check_a_union_inside(context, given, wanted, inside, wanted_inside, this)
+        context.tell(rule_answer)
+        index = index + 1
+    }
+}
+
+func union_model_of(union_type: Model.Type): Model.UnionModel {
+    var parts = union_type.name.split(".")
+    var last = parts.count() - 1
+    parts.remove_at(last)
+    var owner_key = parts.join(".")
+    var owner = context.program.class_named(owner_key)
+    crash owner
+    var owner_length = owner_key.length()
+    var name_length = union_type.name.length()
+    var simple = union_type.name.slice(owner_length + 1, name_length)
+    crash simple
+    var made = owner.union_named(simple)
+    crash made
+    return made
+}
+
+# ../../../../spite_documentation/values_and_types.md#a-number-that-may-be-null-is-zeroed-on-its-own-line
+func is_zeroed_on_its_own_line(given: Model.Type, wanted: Model.Type): Boolean {
+    fallback is_on_its_own_line and given.is_nullable and not wanted.is_nullable
+    var given_present = given.present()
+    return context.is_a_number(given_present) and context.is_a_number(wanted)
+}
+
+func widened_into(value: Compiler.Value, wanted: Model.Type): Compiler.Value {
+    var given = value.value_type
+    if given.is_nullable and not wanted.is_nullable {
+        values.note_a_maybe_null("fit", value, "", wanted)
+        var present = values.as_present(value)
+        return HighIntermediaryRepresentation.Values.Conversion(wanted, 'widen', present, "")
+    }
+    return HighIntermediaryRepresentation.Values.Conversion(wanted, 'widen', value, "")
+}
+
+func is_wider(wanted: Model.Type, given: Model.Type): Boolean {
+    var both_scalars = wanted.kind == 'scalar' and given.kind == 'scalar'
+    fallback both_scalars
+    var wanted_scalar = values.scalars.of(wanted.name)
+    var given_scalar = values.scalars.of(given.name)
+    crash wanted_scalar
+    crash given_scalar
+    var same_family = wanted_scalar.is_decimal == given_scalar.is_decimal
+    var keeps_the_sign = wanted_scalar.is_signed or not given_scalar.is_signed
+    var grows = wanted_scalar.size > given_scalar.size and not context.is_a_truth_value(given)
+    return same_family and grows and keeps_the_sign
+}
+
+func are_numbers(wanted: Model.Type, given: Model.Type): Boolean {
+    var both_scalars = wanted.kind == 'scalar' and given.kind == 'scalar'
+    var neither_nullable = not wanted.is_nullable and not given.is_nullable
+    fallback both_scalars and neither_nullable
+    return not context.is_a_truth_value(wanted) and not context.is_a_truth_value(given)
+}
+
+func decimal_conversion(given: Model.Type, wanted: Model.Type, value: Compiler.Value): Compiler.Value {
+    if values.is_a_whole_number(given) {
+        return HighIntermediaryRepresentation.Values.Conversion(wanted, 'to_decimal', value, "")
+    }
+    var kind: HighIntermediaryRepresentation.Values.Conversion.Kind = 'narrow_decimal'
+    if values.is_a_whole_number(wanted) {
+        kind = 'to_whole'
+    }
+    var converted = HighIntermediaryRepresentation.Values.Conversion(wanted, kind, value, "")
+    converted.is_on_its_own_line = is_on_its_own_line
+    converted.is_written_by_the_program = true
+    return converted
+}
+
+func handle_debugged(value: Compiler.Value, wanted: Model.Type): Compiler.Value? {
+    fallback wanted.kind == 'shape'
+    var shape = context.program.shape_keyed(wanted.name)
+    fallback shape
+    fallback shape.members.count() == 1
+    var member = shape.members[0]
+    fallback member.name == "to_debug"
+    var carrier_type = Model.Type('object', value.value_type.carrier)
+    var carrier = context.class_of(carrier_type)
+    values.need_the_work_text(carrier)
+    var carried = HighIntermediaryRepresentation.Values.Conversion(carrier_type, 'proven', value, "")
+    return fitted(carried, wanted)
+}
+
+# ../../../../spite_documentation/values_and_types.md#enums
+func number_read_into_an_enum(receiver: Compiler.Value, found: Model.Type): Compiler.Value {
+    var operators = Operators(context, values)
+    var literals = Literals(context, values)
+    var wanted = found.nullable()
+    var held = operators.held_operand(receiver)
+    var nothing = HighIntermediaryRepresentation.Values.NullConstant(wanted)
+    values.temporary_count = values.temporary_count + 1
+    var local_name = context.scope.declare("numbered_{values.temporary_count}", wanted)
+    var declared = HighIntermediaryRepresentation.Statements.Declare(local_name, wanted, nothing, context.line, "")
+    context.pending.append(declared)
+    var enumeration = values.enum_model_of(found)
+    var boolean = context.boolean()
+    var index = 0
+    while index < enumeration.values.count() {
+        var value_name = enumeration.values[index]
+        var number = enumeration.numbers[index]
+        crash number
+        var compared = HighIntermediaryRepresentation.Values.WholeNumber(held.value_type, number, false)
+        var tested = HighIntermediaryRepresentation.Values.MachineOperation(boolean, 'equal', held, compared, null)
+        var value = literals.enum_value(value_name, found)
+        var fitted_value = fitted(value, wanted)
+        var assigned = HighIntermediaryRepresentation.Statements.Assign(local_name, fitted_value, context.line)
+        var branch = HighIntermediaryRepresentation.Statements.Block(0)
+        branch.statements.append(assigned)
+        var test = HighIntermediaryRepresentation.Statements.If(tested, branch, null, context.line, "")
+        context.pending.append(test)
+        index = index + 1
+    }
+    return HighIntermediaryRepresentation.Values.LocalRead(wanted, local_name)
+}
+
+func fill_with_null(wanted: Model.Type) {
+    var absent_type = absent_stand_in()
+    var shape = context.program.shape_keyed(wanted.name)
+    crash shape
+    if shape.is_answered_by_null() {
+        filled_shape(absent_type, wanted)
+    }
+}
+
+func absent_stand_in(): Model.Type {
+    var literals = Literals(context, values)
+    var key = "Spite.Absent"
+    var made = Model.Type('object', key)
+    if context.program.has(key) {
+        return made
+    }
+    var no_file = AbstractSyntaxTree.Shapes.SourceFile("", "")
+    var absent = Model.ClassModel(key, key, no_file, false)
+    context.program.add(absent)
+    literals.need_text_constants()
+    answer_null(absent, "to_string")
+    answer_null(absent, "to_debug")
+    return made
+}
+
+func answer_null(absent: Model.ClassModel, name: String) {
+    var text = context.text()
+    var is_synthetic = true
+    var function = Model.FunctionModel(
+        name,
+        absent.key,
+        text,
+        null,
+        null,
+        null,
+        null,
+        null,
+        is_synthetic,
+        false,
+        false,
+        false,
+    )
+    absent.declared_functions.append(function)
+    var null_text = HighIntermediaryRepresentation.Values.TextConstant("null", text, false)
+    var answered = HighIntermediaryRepresentation.Statements.Return(null_text, 0)
+    var body = HighIntermediaryRepresentation.Statements.Block(0)
+    body.statements.append(answered)
+    var built = HighIntermediaryRepresentation.HighFunction(function, body)
+    context.synthetic_functions.append(built)
+}
+
+func fits_the_pattern(name: String, pattern: String): Boolean {
+    var opening = pattern.index_of("<")
+    var closing = pattern.index_of(">")
+    if not opening or not closing or closing < opening {
+        return name == pattern
+    }
+    var pattern_length = pattern.length()
+    var prefix = pattern.slice(0, opening)
+    crash prefix
+    var suffix = pattern.slice(closing + 1, pattern_length)
+    crash suffix
+    var prefix_length = prefix.length()
+    var suffix_length = suffix.length()
+    var name_length = name.length()
+    var long_enough = name_length > prefix_length + suffix_length
+    return long_enough and name.starts_with(prefix) and name.ends_with(suffix)
+}

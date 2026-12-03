@@ -1,0 +1,217 @@
+# ../../../PROOFS.md#a-call-keeps-a-proof-it-cannot-change
+
+var no_model = Model.ProgramModel()
+var high = HighIntermediaryRepresentation.HighProgram(no_model)
+var assignments = HighIntermediaryRepresentation.Assignments(high)
+var rule = Validators.HighIntermediaryRepresentation.KeptNarrowing.Validator()
+var writes = HighIntermediaryRepresentation.Writes()
+
+func check(starting: HighIntermediaryRepresentation.HighProgram) {
+    high = starting
+    fallback not high.narrowed_reads.is_empty()
+    var no_program = HighIntermediaryRepresentation.HighProgram(no_model)
+    assignments = HighIntermediaryRepresentation.Assignments(no_program)
+    assignments.read_for_narrowings(high)
+    high.narrowed_reads.each(check_a_read)
+}
+
+func check_a_read(read: HighIntermediaryRepresentation.NarrowedRead) {
+    fallback read.copy_line == 0 and not read.is_a_new_check
+    assignments.logged_function_key = read.function_key
+    if not read.getter.is_empty() {
+        check_a_getter_read(read)
+        return
+    }
+    if not read.watched_lists.is_empty() {
+        check_an_item_read(read)
+        return
+    }
+    var attributes = writes.attributes_of(read, high.model)
+    var index = read.start
+    while index < read.loop_end {
+        var value = read.calls[index]
+        crash value
+        if not read.is_left_behind(index) {
+            check_what_reaches(read, index, value, attributes)
+        }
+        index = index + 1
+    }
+}
+
+# ../../../PROOFS.md#a-getter-narrows-while-it-only-reads
+func check_a_getter_read(read: HighIntermediaryRepresentation.NarrowedRead) {
+    var rule_answer = rule.check_a_getter_with_an_effect(read, assignments)
+    rule_answer.tell()
+    var has_an_effect = assignments.may_have_an_effect(read.getter)
+    fallback not has_an_effect
+    var attributes = assignments.attributes_read_by(read.getter)
+    var index = read.start
+    while index < read.loop_end {
+        var value = read.calls[index]
+        crash value
+        if not read.is_left_behind(index) {
+            check_what_reaches_a_getter(read, index, value, attributes)
+        }
+        index = index + 1
+    }
+}
+
+func check_what_reaches_a_getter(
+    read: HighIntermediaryRepresentation.NarrowedRead,
+    index: Integer,
+    value: Compiler.Value,
+    attributes: List<Model.AttributeModel>,
+) {
+    var written = writes.attribute_a_getter_reads(read, index, attributes)
+    if written {
+        var rule_answer = rule.check_a_getter_write(read, written.name, index)
+        rule_answer.tell()
+    }
+    var attribute_index = 0
+    while attribute_index < attributes.count() {
+        var attribute = attributes[attribute_index]
+        if assignments.value_may_assign(value, attribute) {
+            var called = called_in(value)
+            var rule_answer = rule.check_a_getter_change(read, called, attribute.name, index)
+            rule_answer.tell()
+        }
+        attribute_index = attribute_index + 1
+    }
+}
+
+func check_an_item_read(read: HighIntermediaryRepresentation.NarrowedRead) {
+    read.watched_lists = read.lists_to_watch()
+    var attributes = List<Model.AttributeModel>()
+    if read.object {
+        attributes = writes.attributes_of(read, high.model)
+    }
+    var index = read.start
+    while index < read.loop_end {
+        var value = read.calls[index]
+        crash value
+        if not read.is_left_behind(index) {
+            check_what_reaches_a_list(read, index, value, attributes)
+        }
+        index = index + 1
+    }
+}
+
+# ../../../PROOFS.md#a-call-keeps-a-proof-it-cannot-change
+func check_what_reaches_a_list(
+    read: HighIntermediaryRepresentation.NarrowedRead,
+    index: Integer,
+    value: Compiler.Value,
+    attributes: List<Model.AttributeModel>,
+) {
+    if assignments.value_may_shrink(value, read.watched_lists) {
+        report_a_shrink(read, index)
+    }
+    if read.writes and writes.renews_a_list(read, index) {
+        var rule_answer = rule.check_a_shrinking_write(read, index)
+        rule_answer.tell()
+    }
+    var attribute_index = 0
+    while attribute_index < attributes.count() {
+        var attribute = attributes[attribute_index]
+        if assignments.value_may_assign(value, attribute) {
+            var called = called_in(value)
+            var rule_answer = rule.check_a_shrink(read, called, index)
+            rule_answer.tell()
+        }
+        attribute_index = attribute_index + 1
+    }
+}
+
+func report_a_shrink(read: HighIntermediaryRepresentation.NarrowedRead, index: Integer) {
+    var called = assignments.shrink_shown(read.watched_lists)
+    var rule_answer = rule.check_a_shrink(read, called, index)
+    rule_answer.tell()
+}
+
+func check_what_reaches(
+    read: HighIntermediaryRepresentation.NarrowedRead,
+    index: Integer,
+    value: Compiler.Value,
+    attributes: List<Model.AttributeModel>,
+) {
+    if writes.undoes(read, index) {
+        report_a_write(read, index)
+    }
+    var attribute_index = 0
+    while attribute_index < attributes.count() {
+        var attribute = attributes[attribute_index]
+        if assignments.value_may_assign(value, attribute) {
+            report(read, index, value, attribute)
+        }
+        attribute_index = attribute_index + 1
+    }
+}
+
+func report_a_write(read: HighIntermediaryRepresentation.NarrowedRead, index: Integer) {
+    var written_name = writes.written_name(read, index)
+    var rule_answer = rule.check_a_write(read, written_name, index)
+    rule_answer.tell()
+}
+
+func report(
+    read: HighIntermediaryRepresentation.NarrowedRead,
+    index: Integer,
+    value: Compiler.Value,
+    attribute: Model.AttributeModel,
+) {
+    var called = called_in(value)
+    var writer = assignments.writer_reached(attribute)
+    if not writer.is_empty() and not is_the_call(value, writer) {
+        called = "{called}, which reaches '{writer}',"
+    }
+    var rule_answer = rule.check(read, attribute.name, called, index)
+    rule_answer.tell()
+}
+
+func called_in(value: Compiler.Value): String {
+    switch value {
+        HighIntermediaryRepresentation.Values.Call: return named_call(value)
+        HighIntermediaryRepresentation.Values.MakeObject: return "making a '{value.value_type.name}'"
+        HighIntermediaryRepresentation.Values.Function.ValueCall: return "a call through a function value"
+        HighIntermediaryRepresentation.Values.ShapeCall: return "'{value.member.name}(...)' through a type"
+        HighIntermediaryRepresentation.Values.Conversion: return converted_call_in(value)
+        HighIntermediaryRepresentation.Values.WholeNumber: return "a call here"
+        HighIntermediaryRepresentation.Values.DecimalNumber: return "a call here"
+        HighIntermediaryRepresentation.Values.TextConstant: return "a call here"
+        HighIntermediaryRepresentation.Values.NullConstant: return "a call here"
+        HighIntermediaryRepresentation.Values.LocalRead: return "a call here"
+        HighIntermediaryRepresentation.Values.ThisRead: return "a call here"
+        HighIntermediaryRepresentation.Values.AttributeRead: return "a call here"
+        HighIntermediaryRepresentation.Values.MachineOperation: return "a call here"
+        HighIntermediaryRepresentation.Values.Negation: return "a call here"
+        HighIntermediaryRepresentation.Values.ForeignCall: return "a call here"
+        HighIntermediaryRepresentation.Values.Class.Membership: return "a call here"
+        HighIntermediaryRepresentation.Values.PresenceTest: return "a call here"
+        HighIntermediaryRepresentation.Values.Function.Value: return "a call here"
+        HighIntermediaryRepresentation.Values.NumberRoom: return "a call here"
+        HighIntermediaryRepresentation.Values.EnumText: return "a call here"
+        HighIntermediaryRepresentation.Values.EnumFromText: return "a call here"
+        HighIntermediaryRepresentation.Values.Class.Object: return "a call here"
+        HighIntermediaryRepresentation.Values.Class.OfValue: return "a call here"
+        HighIntermediaryRepresentation.Values.Function.Fact: return "a call here"
+    }
+}
+
+# ../../../../spite_documentation/functions_and_operators.md#a-function-taking-a-union-or-a-type-is-copied-per-argument-type
+func named_call(call: HighIntermediaryRepresentation.Values.Call): String {
+    var name = call.function.written_name()
+    return "'{name}(...)'"
+}
+
+func converted_call_in(conversion: HighIntermediaryRepresentation.Values.Conversion): String {
+    crash conversion.converted
+    return called_in(conversion.converted)
+}
+
+func is_the_call(value: Compiler.Value, writer: String): Boolean {
+    if value.class == HighIntermediaryRepresentation.Values.Call {
+        var key = value.function.key()
+        return key == writer
+    }
+    return false
+}

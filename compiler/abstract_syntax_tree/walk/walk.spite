@@ -1,0 +1,295 @@
+var file = AbstractSyntaxTree.Shapes.SourceFile("", "")
+var function_declarations = List<AbstractSyntaxTree.Shapes.Declarations.FunctionDeclaration>()
+var attribute_declarations = List<AbstractSyntaxTree.Shapes.Declarations.AttributeDeclaration>()
+var blocks = List<Found.Block>()
+var statements = List<Found.Statement>()
+var expressions = List<Found.Expression>()
+var function_name = ""
+var line = 0
+var holder: AbstractSyntaxTree.Shapes.Statements.Block? = null
+var is_in_a_crash = false
+
+func Walk(starting_file: AbstractSyntaxTree.Shapes.SourceFile) {
+    file = starting_file
+    file.declarations.each(read_declaration)
+}
+
+func read_declaration(declaration: Compiler.Declaration) {
+    if declaration.class == AbstractSyntaxTree.Shapes.Declarations.FunctionDeclaration {
+        read_function(declaration)
+    }
+    if declaration.class == AbstractSyntaxTree.Shapes.Declarations.AttributeDeclaration {
+        read_attribute(declaration)
+    }
+}
+
+func read_attribute(attribute: AbstractSyntaxTree.Shapes.Declarations.AttributeDeclaration) {
+    attribute_declarations.append(attribute)
+    function_name = ""
+    line = attribute.line
+    read_expression(attribute.value)
+}
+
+func read_function(function: AbstractSyntaxTree.Shapes.Declarations.FunctionDeclaration) {
+    function_declarations.append(function)
+    function_name = function.declared_key()
+    fallback function.body
+    read_block(function.body)
+}
+
+func read_block(block: AbstractSyntaxTree.Shapes.Statements.Block?) {
+    fallback block
+    var found = Found.Block(block, function_name)
+    blocks.append(found)
+    var outer = holder
+    holder = block
+    block.statements.each(read_statement)
+    holder = outer
+}
+
+func read_statement(statement: Compiler.WrittenStatement) {
+    var found = Found.Statement(statement, function_name)
+    found.holder = holder
+    statements.append(found)
+    line = statement.line
+    switch statement {
+        AbstractSyntaxTree.Shapes.Statements.AssignmentStatement: read_assignment(statement)
+        AbstractSyntaxTree.Shapes.Statements.IfStatement: read_if(statement)
+        AbstractSyntaxTree.Shapes.Statements.WhileStatement: read_while(statement)
+        AbstractSyntaxTree.Shapes.Statements.SwitchStatement: read_switch(statement)
+        AbstractSyntaxTree.Shapes.Statements.FallbackStatement: read_assert(statement)
+        AbstractSyntaxTree.Shapes.Statements.CrashStatement: read_crash(statement)
+        AbstractSyntaxTree.Shapes.Statements.LoadStatement: read_expression(statement.folder)
+        AbstractSyntaxTree.Shapes.Statements.Block: read_block(statement)
+        AbstractSyntaxTree.Shapes.Statements.ExpressionStatement: read_expression(statement.value)
+        AbstractSyntaxTree.Shapes.Statements.VariableStatement: read_expression(statement.value)
+        AbstractSyntaxTree.Shapes.Statements.ReturnStatement: read_expression(statement.value)
+    }
+    found.expressions_after = expressions.count()
+}
+
+func read_assert(statement: AbstractSyntaxTree.Shapes.Statements.FallbackStatement) {
+    read_expression(statement.condition)
+}
+
+func read_crash(statement: AbstractSyntaxTree.Shapes.Statements.CrashStatement) {
+    is_in_a_crash = true
+    read_expression(statement.condition)
+    is_in_a_crash = false
+}
+
+func read_assignment(statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement) {
+    read_expression(statement.target)
+    read_expression(statement.value)
+}
+
+# ../../../ARCHITECTURE.md#an-else-if-chain-is-walked-in-a-loop
+func read_if(statement: AbstractSyntaxTree.Shapes.Statements.IfStatement) {
+    var opened = List<Found.Statement>()
+    var outer = holder
+    var link: AbstractSyntaxTree.Shapes.Statements.IfStatement? = statement
+    while link {
+        var current = link
+        read_expression(current.condition)
+        read_block(current.then_branch)
+        link = current.else_if()
+        if link {
+            if opened.is_empty() {
+                outer = holder
+            }
+            var found = entered_link(current, link)
+            opened.append(found)
+        } else {
+            read_block(current.else_branch)
+        }
+    }
+    fallback not opened.is_empty()
+    var count = expressions.count()
+    var index = opened.count() - 1
+    while index >= 0 {
+        var found = opened[index]
+        crash found
+        found.expressions_after = count
+        index = index - 1
+    }
+    holder = outer
+}
+
+func entered_link(
+    statement: AbstractSyntaxTree.Shapes.Statements.IfStatement,
+    inner: AbstractSyntaxTree.Shapes.Statements.IfStatement,
+): Found.Statement {
+    crash statement.else_branch
+    var block_found = Found.Block(statement.else_branch, function_name)
+    blocks.append(block_found)
+    holder = statement.else_branch
+    var found = Found.Statement(inner, function_name)
+    found.holder = holder
+    statements.append(found)
+    line = inner.line
+    return found
+}
+
+func read_while(statement: AbstractSyntaxTree.Shapes.Statements.WhileStatement) {
+    read_expression(statement.condition)
+    read_block(statement.body)
+}
+
+func read_switch(statement: AbstractSyntaxTree.Shapes.Statements.SwitchStatement) {
+    read_expression(statement.value)
+    statement.cases.each(read_case)
+}
+
+func read_case(switch_case: AbstractSyntaxTree.Shapes.Statements.SwitchCase) {
+    read_expression(switch_case.value)
+    read_block(switch_case.body)
+}
+
+func read_expression(expression: Compiler.Expression?) {
+    fallback expression
+    var found = Found.Expression(expression, line, function_name)
+    found.place = expressions.count()
+    expressions.append(found)
+    switch expression {
+        AbstractSyntaxTree.Shapes.Expressions.TextLiteral: expression.pieces.each(read_piece)
+        AbstractSyntaxTree.Shapes.Expressions.MemberExpression: read_expression(expression.target)
+        AbstractSyntaxTree.Shapes.Expressions.CallExpression: read_call(expression)
+        AbstractSyntaxTree.Shapes.Expressions.IndexExpression: read_index(expression)
+        AbstractSyntaxTree.Shapes.Expressions.BinaryExpression: read_binary(expression)
+        AbstractSyntaxTree.Shapes.Expressions.UnaryExpression: read_expression(expression.operand)
+        AbstractSyntaxTree.Shapes.Expressions.ListLiteral: expression.entries.each(read_present_expression)
+        AbstractSyntaxTree.Shapes.Expressions.DictionaryLiteral: expression.pairs.each(read_present_expression)
+        AbstractSyntaxTree.Shapes.Expressions.EntryLiteral: read_entry(expression)
+        AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression: return
+        AbstractSyntaxTree.Shapes.Expressions.LiteralExpression: return
+    }
+}
+
+func read_present_expression(expression: Compiler.Expression) {
+    read_expression(expression)
+}
+
+func read_piece(piece: AbstractSyntaxTree.Shapes.Expressions.TextPiece) {
+    read_expression(piece.hole)
+}
+
+func read_call(call: AbstractSyntaxTree.Shapes.Expressions.CallExpression) {
+    var place_of_the_callee = expressions.count()
+    read_expression(call.callee)
+    var callee = expressions[place_of_the_callee]
+    if callee {
+        callee.is_called = true
+    }
+    call.arguments.each(read_present_expression)
+}
+
+func read_index(index: AbstractSyntaxTree.Shapes.Expressions.IndexExpression) {
+    read_expression(index.target)
+    read_expression(index.index)
+}
+
+# ../../../ARCHITECTURE.md#an-operator-chain-is-walked-in-a-loop
+func read_binary(binary: AbstractSyntaxTree.Shapes.Expressions.BinaryExpression) {
+    var links = [binary]
+    var places_of_the_left = List<Integer>()
+    var link: AbstractSyntaxTree.Shapes.Expressions.BinaryExpression? = binary
+    while link {
+        var current = link
+        link = null
+        var place_of_the_left = expressions.count()
+        places_of_the_left.append(place_of_the_left)
+        var left = current.left
+        if left.class == AbstractSyntaxTree.Shapes.Expressions.BinaryExpression {
+            var found = Found.Expression(left, line, function_name)
+            found.place = expressions.count()
+            expressions.append(found)
+            links.append(left)
+            link = left
+        } else {
+            read_expression(left)
+        }
+    }
+    var index = links.count() - 1
+    while index >= 0 {
+        var current = links[index]
+        var place_of_the_left = places_of_the_left[index]
+        crash current
+        crash place_of_the_left
+        read_the_right(current, place_of_the_left)
+        index = index - 1
+    }
+}
+
+func read_the_right(binary: AbstractSyntaxTree.Shapes.Expressions.BinaryExpression, place_of_the_left: Integer) {
+    var place_of_the_right = expressions.count()
+    read_expression(binary.right)
+    fallback is_in_a_crash and is_a_comparison(binary.operator)
+    if binary.left {
+        mark_compared(place_of_the_left)
+    }
+    fallback binary.right
+    mark_compared(place_of_the_right)
+}
+
+func mark_compared(place: Integer) {
+    var compared = expressions[place]
+    fallback compared
+    compared.is_compared_in_a_crash = true
+}
+
+func is_a_comparison(operator: AbstractSyntaxTree.Tokens.Token.Kind): Boolean {
+    var is_an_equality = operator == 'equal_equal' or operator == 'not_equal'
+    var is_an_identity = operator == 'equal_equal_equal' or operator == 'not_equal_equal'
+    var is_an_order = operator == 'less' or operator == 'greater'
+    var is_an_order_or_same = operator == 'less_or_equal' or operator == 'greater_or_equal'
+    return is_an_equality or is_an_identity or is_an_order or is_an_order_or_same
+}
+
+func read_entry(entry: AbstractSyntaxTree.Shapes.Expressions.EntryLiteral) {
+    read_expression(entry.key)
+    read_expression(entry.value)
+}
+
+func function_named(name: String): AbstractSyntaxTree.Shapes.Declarations.FunctionDeclaration? {
+    return function_declarations.find_by_declared_key(name)
+}
+
+# ../../../PROOFS.md#a-write-to-an-object-only-this-function-holds-must-be-read
+func names(name: String): Boolean {
+    var index = 0
+    while index < expressions.count() {
+        var found = expressions[index]
+        if is_the_name(found.expression, name) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+# ../../../PROOFS.md#a-write-to-an-object-only-this-function-holds-must-be-read
+func assigns(name: String): Boolean {
+    var index = 0
+    while index < statements.count() {
+        var found = statements[index]
+        if is_an_assignment_to(found.statement, name) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func is_an_assignment_to(statement: Compiler.WrittenStatement?, name: String): Boolean {
+    if statement.class == AbstractSyntaxTree.Shapes.Statements.AssignmentStatement {
+        return is_the_name(statement.target, name)
+    }
+    return false
+}
+
+func is_the_name(expression: Compiler.Expression?, name: String): Boolean {
+    if expression.class == AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression {
+        return expression.name == name
+    }
+    return false
+}

@@ -230,7 +230,7 @@ build() {
     if [ "${3:-}" = by_position ]; then
         (cd "$parent" && "$1" "$name" --build --executable-path="$name/.spite/bootstrap/spite_$2.exe")
     else
-        (cd "$root" && "$1" --build --executable-path=".spite/bootstrap/spite_$2.exe")
+        (cd "$root/compiler" && "$1" --build --executable-path="../.spite/bootstrap/spite_$2.exe")
     fi
     [ -f "$work/spite_$2.exe" ] || fail "$1 wrote no compiler"
 }

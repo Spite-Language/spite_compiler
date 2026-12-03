@@ -1,0 +1,1834 @@
+var program = Model.ProgramModel()
+var bodies = Dictionary<String, HighIntermediaryRepresentation.HighFunction>()
+var excluded = List<String>()
+var studied = List<String>()
+var pending = List<String>()
+var studied_callees = Dictionary<String, List<String>>()
+var waits_callees = Dictionary<String, List<String>>()
+var waiting_keys = List<String>()
+var written = Dictionary<String, List<String>>()
+var returned = Dictionary<String, List<String>>()
+var stored = Dictionary<String, List<String>>()
+var contents = Dictionary<String, List<String>>()
+var joined = Dictionary<String, String>()
+var read = Dictionary<String, List<String>>()
+var written_through_values = Dictionary<String, Dictionary<String, List<List<String>>>>()
+var changed = false
+var starting = false
+var current_key = ""
+var current_owner = ""
+var current_parameters = List<String>()
+var current_path = ""
+var current_line = 0
+var write_paths = Dictionary<String, Dictionary<String, String>>()
+var write_lines = Dictionary<String, Dictionary<String, Integer>>()
+var aliases = Aliases()
+var held_work = HighIntermediaryRepresentation.HeldWork(program)
+var studied_everything = false
+var held_locals = List<String>()
+var moved_locals = List<String>()
+var singleton_writes = Dictionary<String, List<String>>()
+var library_names = Symbols.LibraryNames()
+var library = Mapping.LibraryFile()
+var attribute_slots = AttributeSlots()
+var untold_observers = List<String>()
+var follows_attributes = false
+var attribute_reads = Dictionary<String, List<String>>()
+var attribute_writes = Dictionary<String, List<String>>()
+var attribute_reaches = Dictionary<String, List<String>>()
+
+func Facts(
+    starting_program: Model.ProgramModel,
+    built: List<HighIntermediaryRepresentation.HighFunction>,
+    starting_excluded: List<String>,
+) {
+    program = starting_program
+    held_work = HighIntermediaryRepresentation.HeldWork(program)
+    held_work.counts_only_a_concurrent = true
+    excluded = starting_excluded
+    var untold = HighIntermediaryRepresentation.UntoldObservers()
+    untold_observers = untold.of(built, program)
+    var index = 0
+    while index < built.count() {
+        var high = built[index]
+        var key = high.function.key()
+        bodies[key] = high
+        index = index + 1
+    }
+}
+
+func waits(key: String): Boolean {
+    var asked = List<String>()
+    asked.append(key)
+    study(asked)
+    var seen = List<String>()
+    return waits_through(key, seen)
+}
+
+func waits_through(key: String, seen: List<String>): Boolean {
+    if waiting_keys.contains(key) {
+        return true
+    }
+    fallback not seen.contains(key)
+    seen.append(key)
+    if key.starts_with("$value") {
+        study_everything()
+    }
+    var called = waits_callees[key]
+    fallback called
+    var index = 0
+    while index < called.count() {
+        var callee = called[index]
+        if waits_through(callee, seen) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+# ../../../PROOFS.md#whether-a-class-keeps-state
+func writes_a_singleton(function: Model.FunctionModel): Boolean {
+    var asked = List<String>()
+    var key = function.key()
+    asked.append(key)
+    study(asked)
+    var found = singleton_writes[key]
+    if found and not found.is_empty() {
+        return true
+    }
+    var through = slots_written_through_values(key)
+    return through.any(is_a_singleton_slot)
+}
+
+func is_a_singleton_slot(slot: String): Boolean {
+    return slot.starts_with("s:")
+}
+
+func writes(function: Model.FunctionModel, slot: String): Boolean {
+    var asked = List<String>()
+    var key = function.key()
+    asked.append(key)
+    study(asked)
+    if callee_writes(function, slot) {
+        return true
+    }
+    var held_slot = held_slot_of(slot)
+    if not held_slot.is_empty() and callee_writes(function, held_slot) {
+        return true
+    }
+    var through = slots_written_through_values(key)
+    return through.contains(slot)
+}
+
+# ../../../PROOFS.md#whether-a-function-writes-a-parameter
+func held_slot_of(slot: String): String {
+    if slot == "this" {
+        return "h:this"
+    }
+    fallback slot.starts_with("p:")
+    var slot_end = slot.length()
+    var name = slot.slice(2, slot_end)
+    crash name
+    return "h:{name}"
+}
+
+# ../../../PROOFS.md#whether-a-function-writes-a-parameter
+func slots_written_through_values(key: String): List<String> {
+    var found = List<String>()
+    var by_parameter = written_through_values[key]
+    fallback by_parameter
+    var parameters = by_parameter.keys()
+    var index = 0
+    while index < parameters.count() {
+        var parameter = parameters[index]
+        var by_argument = by_parameter[parameter]
+        crash by_argument
+        var place = 0
+        while place < by_argument.count() {
+            var slots = by_argument[place]
+            aliases.add_all(found, slots)
+            place = place + 1
+        }
+        index = index + 1
+    }
+    return found
+}
+
+func accesses(key: String, slot: String, is_a_write: Boolean): Boolean {
+    var asked = List<String>()
+    asked.append(key)
+    study(asked)
+    if slot.starts_with("o:") {
+        var reached = attribute_reach(key, is_a_write)
+        return reached.contains(slot)
+    }
+    return lists_an_access(key, slot, is_a_write)
+}
+
+func lists_an_access(key: String, slot: String, is_a_write: Boolean): Boolean {
+    if is_a_write and lists_a_write(key, slot) {
+        return true
+    }
+    var held_slot = held_slot_of(slot)
+    if is_a_write and not held_slot.is_empty() and lists_a_write(key, held_slot) {
+        return true
+    }
+    if is_a_write {
+        var through = slots_written_through_values(key)
+        return through.contains(slot)
+    }
+    var slots = read[key]
+    fallback slots
+    return slots.contains(slot)
+}
+
+func lists_a_write(key: String, slot: String): Boolean {
+    var slots = written[key]
+    fallback slots
+    return slots.contains(slot)
+}
+
+func lists_a_return(key: String, slot: String): Boolean {
+    var slots = returned[key]
+    fallback slots
+    return slots.contains(slot)
+}
+
+# ../../../PROOFS.md#what-a-function-reads-and-writes
+func attribute_reach(key: String, is_a_write: Boolean): List<String> {
+    crash follows_attributes
+    var asked = List<String>()
+    asked.append(key)
+    study(asked)
+    var kind = "r"
+    var noted = attribute_reads
+    if is_a_write {
+        kind = "w"
+        noted = attribute_writes
+    }
+    var remembered = attribute_reaches["{kind}|{key}"]
+    if remembered {
+        return remembered
+    }
+    var found = List<String>()
+    var seen = Dictionary<String, Boolean>()
+    var waiting = List<String>()
+    waiting.append(key)
+    while not waiting.is_empty() {
+        var next = waiting.remove_last()
+        crash next
+        if not seen.contains(next) {
+            seen[next] = true
+            add_the_noted(found, noted[next])
+            add_the_callees(waiting, studied_callees[next])
+        }
+    }
+    attribute_reaches["{kind}|{key}"] = found
+    return found
+}
+
+# ../../../PROOFS.md#what-a-function-reads-and-writes
+func program_attribute_reach(key: String, is_a_write: Boolean): List<String> {
+    var reached = attribute_reach(key, is_a_write)
+    return reached.filter(is_a_program_attribute)
+}
+
+func is_a_program_attribute(slot: String): Boolean {
+    var owner = attribute_slots.owner_of(slot)
+    var model = program.class_named(owner)
+    fallback model
+    fallback not model.file.path.is_empty() and not library.holds(model.file.path)
+    var name = attribute_slots.name_of(slot)
+    var attribute = model.declared_attributes.find_by_name(name)
+    fallback attribute
+    return true
+}
+
+# ../../../PROOFS.md#who-calls-whom
+func written_callees(key: String): List<String> {
+    var copies = copies_of(key)
+    study(copies)
+    var found = List<String>()
+    var index = 0
+    while index < copies.count() {
+        var copy_key = copies[index]
+        var called = studied_callees[copy_key]
+        if called {
+            add_the_written_slots(found, called)
+        }
+        index = index + 1
+    }
+    return found
+}
+
+# ../../../PROOFS.md#who-calls-whom
+func written_callers(key: String): List<String> {
+    var found = List<String>()
+    var own = written_slot_of(key)
+    fallback not own.is_empty()
+    study_everything()
+    var callers = studied_callees.keys()
+    var index = 0
+    while index < callers.count() {
+        var caller = callers[index]
+        var called = studied_callees[caller]
+        var slot = written_slot_of(caller)
+        var is_new = not slot.is_empty() and not found.contains(slot)
+        if called and is_new and calls_the_slot(called, own) {
+            found.append(slot)
+        }
+        index = index + 1
+    }
+    return found
+}
+
+# ../../../PROOFS.md#who-calls-whom
+func calls_written(key: String, slot: String): Boolean {
+    var callees = written_callees(key)
+    return callees.contains(slot)
+}
+
+func copies_of(key: String): List<String> {
+    var found = List<String>()
+    found.append(key)
+    var high = bodies[key]
+    if not high {
+        return found
+    }
+    var owner = high.function.owner
+    var name = high.function.name
+    var known = bodies.keys()
+    var index = 0
+    while index < known.count() {
+        var other_key = known[index]
+        var other = bodies[other_key]
+        if other and other_key != key and is_a_copy_named(other.function, owner, name) {
+            found.append(other_key)
+        }
+        index = index + 1
+    }
+    return found
+}
+
+func is_a_copy_named(function: Model.FunctionModel, owner: String, name: String): Boolean {
+    fallback function.owner == owner and function.typed_copy
+    return function.typed_copy.written_name == name
+}
+
+func add_the_written_slots(found: List<String>, called: List<String>) {
+    var index = 0
+    while index < called.count() {
+        var callee = called[index]
+        var slot = written_slot_of(callee)
+        if not slot.is_empty() and not found.contains(slot) {
+            found.append(slot)
+        }
+        index = index + 1
+    }
+}
+
+func calls_the_slot(called: List<String>, slot: String): Boolean {
+    var index = 0
+    while index < called.count() {
+        var callee = called[index]
+        var callee_slot = written_slot_of(callee)
+        if callee_slot == slot {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+# ../../../PROOFS.md#who-calls-whom
+func written_slot_of(key: String): String {
+    var high = bodies[key]
+    fallback high
+    var function = high.function
+    fallback function.declaration and not function.is_synthetic and not function.is_written_by_the_compiler
+    var model = program.class_named(function.owner)
+    fallback model
+    fallback not model.file.path.is_empty() and not library.holds(model.file.path)
+    var name = function.name
+    if function.typed_copy {
+        name = function.typed_copy.written_name
+    }
+    var written = model.function_named(name)
+    fallback written
+    return attribute_slots.slot_of(function.owner, name)
+}
+
+func add_the_noted(found: List<String>, noted: List<String>?) {
+    fallback noted
+    aliases.add_all(found, noted)
+}
+
+func add_the_callees(waiting: List<String>, called: List<String>?) {
+    fallback called
+    var index = 0
+    while index < called.count() {
+        var callee = called[index]
+        waiting.append(callee)
+        index = index + 1
+    }
+}
+
+func study(asked: List<String>) {
+    var before = studied.count()
+    asked.each(add_pending)
+    while not pending.is_empty() {
+        var key = pending.remove_last()
+        crash key
+        if not studied.contains(key) {
+            studied.append(key)
+            read_function(key)
+        }
+    }
+    fallback studied.count() != before
+    changed = true
+    while changed {
+        changed = false
+        studied.each(read_function)
+    }
+    attribute_reaches = Dictionary<String, List<String>>()
+}
+
+# ../../../PROOFS.md#whether-a-function-waits
+func study_everything() {
+    fallback not studied_everything
+    studied_everything = true
+    var unread = List<String>()
+    var known = bodies.keys()
+    var index = 0
+    while index < known.count() {
+        var key = known[index]
+        if not studied.contains(key) and not excluded.contains(key) {
+            unread.append(key)
+        }
+        index = index + 1
+    }
+    if not unread.is_empty() {
+        study(unread)
+    }
+}
+
+func add_pending(key: String) {
+    pending.append(key)
+}
+
+func read_function(key: String) {
+    fallback not excluded.contains(key)
+    var high = bodies[key]
+    fallback high
+    current_key = key
+    current_owner = high.function.owner
+    current_path = path_of(high.function)
+    current_parameters = List<String>()
+    aliases = Aliases()
+    contents = Dictionary<String, List<String>>()
+    joined = Dictionary<String, String>()
+    var held_by_this = List<String>()
+    held_by_this.append("h:this")
+    contents["this"] = held_by_this
+    var index = 0
+    while index < high.function.parameters.count() {
+        var parameter = high.function.parameters[index]
+        current_parameters.append(parameter.name)
+        var own = List<String>()
+        own.append("p:{parameter.name}")
+        var held = List<String>()
+        held.append("h:{parameter.name}")
+        var passed_type = parameter.parameter_type
+        if is_a_singleton(passed_type) {
+            own = List<String>()
+            own.append("s:{passed_type.name}")
+            held = own.copy()
+        }
+        aliases.set(parameter.name, own)
+        contents[parameter.name] = held
+        index = index + 1
+    }
+    ensure_lists(key)
+    held_locals = List<String>()
+    moved_locals = List<String>()
+    read_block(high.body)
+    held_locals.each(let_go_at_the_end)
+}
+
+# ../../../PROOFS.md#whether-a-function-waits
+func let_go_at_the_end(name: String) {
+    if not moved_locals.contains(name) {
+        note_waiting()
+    }
+}
+
+func note_a_move(value: Compiler.Value?) {
+    fallback value
+    if value.class == HighIntermediaryRepresentation.Values.LocalRead {
+        moved_locals.append(value.name)
+    }
+}
+
+func path_of(function: Model.FunctionModel): String {
+    var path = ""
+    var owner = program.class_named(function.owner)
+    if owner {
+        path = owner.file.path
+    }
+    if function.declaration {
+        path = declared_path_or(function.declaration, path)
+    }
+    return path
+}
+
+func declared_path_or(
+    declaration: AbstractSyntaxTree.Shapes.Declarations.FunctionDeclaration,
+    otherwise: String,
+): String {
+    if declaration.path.is_empty() {
+        return otherwise
+    }
+    return declaration.path
+}
+
+func place_of_a_write(function: Model.FunctionModel, slot: String): String {
+    var key = function.key()
+    var paths = write_paths[key]
+    var lines = write_lines[key]
+    fallback paths and lines
+    var path = paths[slot]
+    var line = lines[slot]
+    if path and line and not path.is_empty() {
+        return "{path}:{line}"
+    }
+    return ""
+}
+
+# ../../../../spite_documentation/style.md#what-the-formatter-rewrites
+func source_of_a_write(function: Model.FunctionModel, slot: String): String {
+    var key = function.key()
+    var lines = write_lines[key]
+    crash lines
+    var line = lines[slot]
+    crash line
+    crash function.declaration
+    var holder = AbstractSyntaxTree.Shapes.SourceFile("", "")
+    holder.declarations.append(function.declaration)
+    var walk = AbstractSyntaxTree.Walk(holder)
+    var written_in_its_function = written_on_the_line(walk, line)
+    crash written_in_its_function
+    return printed_line(written_in_its_function)
+}
+
+func written_on_the_line(walk: AbstractSyntaxTree.Walk, line: Integer): Compiler.WrittenStatement? {
+    var index = 0
+    while index < walk.statements.count() {
+        var found = walk.statements[index]
+        crash found.statement
+        if found.statement.line == line {
+            return found.statement
+        }
+        index = index + 1
+    }
+    return null
+}
+
+func printed_line(statement: Compiler.WrittenStatement): String {
+    if statement.class == AbstractSyntaxTree.Shapes.Statements.IfStatement {
+        var condition = Printers.Spite.ExpressionPrinter(statement.condition)
+        var shown_condition = condition.text()
+        return "if {shown_condition}"
+    }
+    if statement.class == AbstractSyntaxTree.Shapes.Statements.WhileStatement {
+        var looped = Printers.Spite.ExpressionPrinter(statement.condition)
+        var shown_loop = looped.text()
+        return "while {shown_loop}"
+    }
+    var printer = Printers.Spite.StatementPrinter(statement)
+    return printer.text()
+}
+
+func ensure_lists(key: String) {
+    if not studied_callees[key] {
+        studied_callees[key] = List<String>()
+    }
+    if not waits_callees[key] {
+        waits_callees[key] = List<String>()
+    }
+}
+
+func callee_writes(function: Model.FunctionModel, slot: String): Boolean {
+    var key = function.key()
+    fallback not excluded.contains(key)
+    if bodies[key] {
+        return lists_a_write(key, slot)
+    }
+    if function.has_a_body() {
+        return true
+    }
+    return supplied_writes(function.name, slot)
+}
+
+func supplied_writes(name: String, slot: String): Boolean {
+    fallback not name.starts_with("_read") and name != "_item_size"
+    if name.starts_with("_forget") or name.starts_with("_resize") or name == "_write_value" {
+        return slot == "this"
+    }
+    return true
+}
+
+# ../../../PROOFS.md#whether-a-function-writes-a-parameter
+func callee_stores(function: Model.FunctionModel, key: String): List<String> {
+    var listed = stored[key]
+    if listed and not excluded.contains(key) {
+        return listed
+    }
+    var found = List<String>()
+    var is_unread = not bodies[key] and not excluded.contains(key)
+    if is_unread and function.has_a_body() {
+        found.append("this")
+    }
+    if is_unread and (function.has_a_body() or function.name == "_write_value") {
+        var index = 0
+        while index < function.parameters.count() {
+            var parameter = function.parameters[index]
+            found.append("p:{parameter.name}")
+            index = index + 1
+        }
+    }
+    return found
+}
+
+func add_callee(key: String) {
+    var called = studied_callees[current_key]
+    crash called
+    if not called.contains(key) {
+        called.append(key)
+    }
+    if not studied.contains(key) and bodies[key] and not excluded.contains(key) {
+        pending.append(key)
+    }
+    fallback not starting
+    var waited = waits_callees[current_key]
+    crash waited
+    if not waited.contains(key) {
+        waited.append(key)
+    }
+}
+
+func add_a_called_key(key: String, owner: String) {
+    var is_the_compilers = owner.starts_with("Spite.Work_of_")
+    if not is_the_compilers {
+        add_callee(key)
+        return
+    }
+    var outer = starting
+    starting = true
+    add_callee(key)
+    starting = outer
+}
+
+func note_waiting() {
+    fallback not starting
+    if not waiting_keys.contains(current_key) {
+        waiting_keys.append(current_key)
+    }
+}
+
+func mark(slots: List<String>) {
+    var index = 0
+    while index < slots.count() {
+        var slot = slots[index]
+        if slot.starts_with("o:") {
+            note_an_attribute(attribute_writes, slot)
+        } else {
+            mark_one(slot)
+        }
+        index = index + 1
+    }
+}
+
+func mark_one(slot: String) {
+    if not written[current_key] {
+        written[current_key] = List<String>()
+    }
+    var marked = written[current_key]
+    crash marked
+    if not marked.contains(slot) {
+        marked.append(slot)
+        note_a_singleton_write(slot)
+        note_the_place(slot)
+        changed = true
+    }
+}
+
+func note_the_place(slot: String) {
+    if not write_paths[current_key] {
+        write_paths[current_key] = Dictionary<String, String>()
+    }
+    if not write_lines[current_key] {
+        write_lines[current_key] = Dictionary<String, Integer>()
+    }
+    var paths = write_paths[current_key]
+    var lines = write_lines[current_key]
+    crash paths
+    crash lines
+    paths[slot] = current_path
+    lines[slot] = current_line
+}
+
+func note_a_singleton_write(slot: String) {
+    fallback slot.starts_with("s:")
+    var listed = singleton_writes[current_key]
+    if not listed {
+        listed = List<String>()
+        singleton_writes[current_key] = listed
+    }
+    crash listed
+    if not listed.contains(slot) {
+        listed.append(slot)
+    }
+}
+
+# ../../../PROOFS.md#what-a-function-reads-and-writes
+func note_an_attribute(noted: Dictionary<String, List<String>>, slot: String) {
+    var listed = noted[current_key]
+    if not listed {
+        listed = List<String>()
+        noted[current_key] = listed
+    }
+    crash listed
+    if not listed.contains(slot) {
+        listed.append(slot)
+    }
+}
+
+func attribute_slot(attribute: Model.AttributeModel): List<String> {
+    var found = List<String>()
+    if follows_attributes {
+        var slot = attribute_slots.slot_of(attribute.owner, attribute.name)
+        found.append(slot)
+    }
+    return found
+}
+
+func note_read(slot: String) {
+    if not read[current_key] {
+        read[current_key] = List<String>()
+    }
+    var noted = read[current_key]
+    crash noted
+    if not noted.contains(slot) {
+        noted.append(slot)
+    }
+}
+
+func read_block(block: HighIntermediaryRepresentation.Statements.Block?) {
+    fallback block
+    block.statements.each(read_statement)
+}
+
+func read_statement(statement: Compiler.Statement) {
+    current_line = statement.line
+    switch statement {
+        HighIntermediaryRepresentation.Statements.Declare: read_a_naming(statement.name, statement.value)
+        HighIntermediaryRepresentation.Statements.Assign: read_a_reassignment(statement.name, statement.value)
+        HighIntermediaryRepresentation.Statements.Assign.Attribute: read_an_attribute_write(statement)
+        HighIntermediaryRepresentation.Statements.Assign.ThroughShape: read_a_shape_write(statement)
+        HighIntermediaryRepresentation.Statements.Evaluate: look(statement.value)
+        HighIntermediaryRepresentation.Statements.Return: read_a_return(statement.value)
+        HighIntermediaryRepresentation.Statements.If: read_an_if(statement)
+        HighIntermediaryRepresentation.Statements.While: read_a_while(statement)
+        HighIntermediaryRepresentation.Statements.Block: read_block(statement)
+        HighIntermediaryRepresentation.Statements.Stop: return
+    }
+}
+
+func read_a_return(value: Compiler.Value?) {
+    fallback value
+    note_a_move(value)
+    look(value)
+    var found = roots(value)
+    var held = contents_of(value)
+    aliases.add_all(found, held)
+    var index = 0
+    while index < found.count() {
+        var slot = found[index]
+        if not slot.starts_with("o:") {
+            note_a_return(slot)
+        }
+        index = index + 1
+    }
+}
+
+func note_a_return(slot: String) {
+    if not returned[current_key] {
+        returned[current_key] = List<String>()
+    }
+    var answered = returned[current_key]
+    crash answered
+    if not answered.contains(slot) {
+        answered.append(slot)
+        changed = true
+    }
+}
+
+func read_a_reassignment(name: String, value: Compiler.Value?) {
+    crash value
+    if held_work.holds(value.value_type) {
+        note_waiting()
+    }
+    read_a_naming(name, value)
+}
+
+func read_a_naming(name: String, value: Compiler.Value?) {
+    crash value
+    if held_work.holds(value.value_type) and not held_locals.contains(name) {
+        held_locals.append(name)
+    }
+    note_a_move(value)
+    look(value)
+    var found = roots(value)
+    aliases.set(name, found)
+    var holders = holders_in(value)
+    var index = 0
+    while index < holders.count() {
+        var holder = holders[index]
+        join(name, holder)
+        index = index + 1
+    }
+}
+
+func read_an_attribute_write(statement: HighIntermediaryRepresentation.Statements.Assign.Attribute) {
+    if held_work.holds(statement.attribute.attribute_type) {
+        note_waiting()
+    }
+    look(statement.object)
+    note_a_move(statement.value)
+    look(statement.value)
+    var target = statement.object
+    var written_attribute = attribute_slot(statement.attribute)
+    mark(written_attribute)
+    if target.class == HighIntermediaryRepresentation.Values.ThisRead {
+        var own = own_slot()
+        mark(own)
+    } else {
+        var reached = roots(target)
+        mark(reached)
+    }
+    note_a_store_into(target, statement.value)
+}
+
+func read_a_shape_write(statement: HighIntermediaryRepresentation.Statements.Assign.ThroughShape) {
+    look(statement.object)
+    note_a_move(statement.value)
+    look(statement.value)
+    if follows_attributes {
+        var fillers = program.fillers_of(statement.shape.key)
+        var filler_index = 0
+        while filler_index < fillers.count() {
+            var filler = fillers[filler_index]
+            write_through_a_filler(filler, statement.member)
+            filler_index = filler_index + 1
+        }
+    }
+    var reached = roots(statement.object)
+    mark(reached)
+    note_a_store_into(statement.object, statement.value)
+}
+
+# ../../../ARCHITECTURE.md#an-else-if-chain-is-walked-in-a-loop
+func read_an_if(branch: HighIntermediaryRepresentation.Statements.If) {
+    var after_thens = List<Aliases>()
+    var link: HighIntermediaryRepresentation.Statements.If? = branch
+    while link {
+        var current = link
+        look(current.condition)
+        var before = aliases.copy()
+        read_block(current.then_branch)
+        after_thens.append(aliases)
+        aliases = before
+        link = current.else_if()
+        if link {
+            current_line = link.line
+        } else if current.else_branch {
+            read_block(current.else_branch)
+        }
+    }
+    var index = after_thens.count() - 1
+    while index >= 0 {
+        var after_then = after_thens[index]
+        crash after_then
+        aliases.merge(after_then)
+        index = index - 1
+    }
+}
+
+func read_a_while(loop: HighIntermediaryRepresentation.Statements.While) {
+    look(loop.condition)
+    var before = aliases.copy()
+    read_block(loop.body)
+    aliases.merge(before)
+    read_block(loop.body)
+    aliases.merge(before)
+}
+
+func look(value: Compiler.Value?) {
+    fallback value
+    switch value {
+        HighIntermediaryRepresentation.Values.Call: look_a_call(value)
+        HighIntermediaryRepresentation.Values.Conversion: look_a_conversion(value)
+        HighIntermediaryRepresentation.Values.AttributeRead: look_an_attribute(value)
+        HighIntermediaryRepresentation.Values.LocalRead: note_a_local(value.name)
+        HighIntermediaryRepresentation.Values.Class.OfValue: look(value.described)
+        HighIntermediaryRepresentation.Values.Class.Membership: look(value.tested)
+        HighIntermediaryRepresentation.Values.EnumFromText: look(value.text)
+        HighIntermediaryRepresentation.Values.EnumText: look(value.number)
+        HighIntermediaryRepresentation.Values.ForeignCall: value.arguments.each(look_a_foreign_argument)
+        HighIntermediaryRepresentation.Values.Function.Value: look_a_taken_function(value)
+        HighIntermediaryRepresentation.Values.Function.ValueCall: look_a_value_call(value)
+        HighIntermediaryRepresentation.Values.MachineOperation: look_in_a_chain(value)
+        HighIntermediaryRepresentation.Values.MakeObject: look_a_making(value)
+        HighIntermediaryRepresentation.Values.Negation: look(value.negated)
+        HighIntermediaryRepresentation.Values.NumberRoom: look_both(value.made, value.number)
+        HighIntermediaryRepresentation.Values.PresenceTest: look(value.tested)
+        HighIntermediaryRepresentation.Values.ShapeCall: look_a_shape_call(value)
+        HighIntermediaryRepresentation.Values.WholeNumber: return
+        HighIntermediaryRepresentation.Values.DecimalNumber: return
+        HighIntermediaryRepresentation.Values.TextConstant: return
+        HighIntermediaryRepresentation.Values.NullConstant: return
+        HighIntermediaryRepresentation.Values.ThisRead: return
+        HighIntermediaryRepresentation.Values.Class.Object: return
+        HighIntermediaryRepresentation.Values.Function.Fact: return
+    }
+}
+
+# ../../../ARCHITECTURE.md#an-operator-chain-is-walked-in-a-loop
+func look_in_a_chain(operation: HighIntermediaryRepresentation.Values.MachineOperation) {
+    var links = [operation]
+    var lowest = operation
+    var next = look_left_link_of(lowest)
+    while next {
+        links.append(next)
+        lowest = next
+        next = look_left_link_of(lowest)
+    }
+    look(lowest.left)
+    var index = links.count() - 1
+    while index >= 0 {
+        var link = links[index]
+        crash link
+        look(link.right)
+        index = index - 1
+    }
+}
+
+func look_left_link_of(
+    operation: HighIntermediaryRepresentation.Values.MachineOperation,
+): HighIntermediaryRepresentation.Values.MachineOperation? {
+    var left = operation.left
+    fallback left.class == HighIntermediaryRepresentation.Values.MachineOperation
+    return left
+}
+
+func look_both(first: Compiler.Value?, second: Compiler.Value?) {
+    look(first)
+    look(second)
+}
+
+func look_present(value: Compiler.Value) {
+    note_a_move(value)
+    look(value)
+    if follows_attributes and value.class == HighIntermediaryRepresentation.Values.Function.Value {
+        var handed = value.function.key()
+        add_a_reached_key(handed)
+    }
+}
+
+# ../../../PROOFS.md#what-a-function-reads-and-writes
+func add_a_reached_key(key: String) {
+    var called = studied_callees[current_key]
+    crash called
+    if not called.contains(key) {
+        called.append(key)
+    }
+    if not studied.contains(key) and bodies[key] and not excluded.contains(key) {
+        pending.append(key)
+    }
+}
+
+func note_a_local(name: String) {
+    if current_parameters.contains(name) {
+        note_read("p:{name}")
+    }
+}
+
+func look_an_attribute(attribute_read: HighIntermediaryRepresentation.Values.AttributeRead) {
+    look(attribute_read.object)
+    fallback follows_attributes
+    var attribute = attribute_read.attribute
+    var slot = attribute_slots.slot_of(attribute.owner, attribute.name)
+    note_an_attribute(attribute_reads, slot)
+}
+
+func look_a_conversion(conversion: HighIntermediaryRepresentation.Values.Conversion) {
+    crash conversion.converted
+    if conversion.kind == 'join' {
+        var joined_type = conversion.converted.value_type
+        if joined_type.kind == 'handle' and joined_type.name == "Concurrent" {
+            note_waiting()
+        }
+    }
+    if conversion.kind == 'into_handle' {
+        var outer = starting
+        starting = true
+        look(conversion.converted)
+        starting = outer
+        return
+    }
+    look(conversion.converted)
+}
+
+func look_a_foreign_argument(argument: Compiler.Value) {
+    note_a_move(argument)
+    look(argument)
+    var reached = roots(argument)
+    var held = contents_of(argument)
+    aliases.add_all(reached, held)
+    mark(reached)
+}
+
+func look_a_call(call: HighIntermediaryRepresentation.Values.Call) {
+    look(call.receiver)
+    call.arguments.each(look_present)
+    var key = call.function.key()
+    note_a_cleared_holder(call)
+    var touches_a_file = library_names.file_reads.contains(key) or library_names.file_writes.contains(key)
+    if key == library_names.sleep or library_names.waits.contains(key) or touches_a_file {
+        note_waiting()
+    }
+    add_a_called_key(key, call.function.owner)
+    fallback not is_left_out(call.function)
+    map_the_writes(call.function, call.receiver, call.arguments)
+}
+
+# ../../../OPTIMIZATIONS.md#an-observer-nothing-subscribes-to-is-never-told
+func is_left_out(function: Model.FunctionModel): Boolean {
+    var tells = function.name == "notify" or function.name == "unsubscribe"
+    return tells and untold_observers.contains(function.owner)
+}
+
+func note_a_cleared_holder(call: HighIntermediaryRepresentation.Values.Call) {
+    fallback call.function.name == "clear" and call.receiver
+    if held_work.holds(call.receiver.value_type) {
+        note_waiting()
+    }
+}
+
+func map_the_writes(
+    function: Model.FunctionModel,
+    receiver: Compiler.Value?,
+    arguments: List<Compiler.Value>,
+) {
+    var key = function.key()
+    var listed = written[key]
+    if bodies[key] and not excluded.contains(key) {
+        if listed {
+            var reached = written_in_the_caller(function, receiver, arguments, listed)
+            mark(reached)
+        }
+    } else {
+        map_the_unread_writes(function, receiver, arguments)
+    }
+    map_the_stores(function, key, receiver, arguments)
+    var singletons = singleton_writes[key]
+    if singletons and key != current_key {
+        var written_there = singletons.copy()
+        mark(written_there)
+    }
+    map_the_writes_through_values(function, receiver, arguments)
+}
+
+# ../../../PROOFS.md#whether-a-function-writes-a-parameter
+func written_in_the_caller(
+    function: Model.FunctionModel,
+    receiver: Compiler.Value?,
+    arguments: List<Compiler.Value>,
+    slots: List<String>,
+): List<String> {
+    var found = List<String>()
+    if receiver and slots.contains("this") {
+        var reached = roots(receiver)
+        aliases.add_all(found, reached)
+    }
+    if receiver and slots.contains("h:this") {
+        var reached_inside = contents_of(receiver)
+        aliases.add_all(found, reached_inside)
+    }
+    var index = 0
+    while index < function.parameters.count() and index < arguments.count() {
+        var parameter = function.parameters[index]
+        var argument = arguments[index]
+        if slots.contains("p:{parameter.name}") {
+            var passed = roots(argument)
+            aliases.add_all(found, passed)
+        }
+        if slots.contains("h:{parameter.name}") {
+            var passed_inside = contents_of(argument)
+            aliases.add_all(found, passed_inside)
+        }
+        index = index + 1
+    }
+    return found
+}
+
+func map_the_unread_writes(
+    function: Model.FunctionModel,
+    receiver: Compiler.Value?,
+    arguments: List<Compiler.Value>,
+) {
+    if receiver and callee_writes(function, "this") {
+        var reached = roots(receiver)
+        mark(reached)
+    }
+    if receiver and callee_writes(function, "h:this") {
+        var reached_inside = contents_of(receiver)
+        mark(reached_inside)
+    }
+    var index = 0
+    while index < function.parameters.count() and index < arguments.count() {
+        var parameter = function.parameters[index]
+        var argument = arguments[index]
+        if callee_writes(function, "p:{parameter.name}") {
+            var passed = roots(argument)
+            mark(passed)
+        }
+        if callee_writes(function, "h:{parameter.name}") {
+            var passed_inside = contents_of(argument)
+            mark(passed_inside)
+        }
+        index = index + 1
+    }
+}
+
+# ../../../PROOFS.md#whether-a-function-writes-a-parameter
+func map_the_writes_through_values(
+    function: Model.FunctionModel,
+    receiver: Compiler.Value?,
+    arguments: List<Compiler.Value>,
+) {
+    var key = function.key()
+    var by_parameter = written_through_values[key]
+    fallback by_parameter
+    var index = 0
+    while index < function.parameters.count() and index < arguments.count() {
+        var parameter = function.parameters[index]
+        var argument = arguments[index]
+        var by_argument = by_parameter[parameter.name]
+        if by_argument {
+            map_a_value_handed_on(function, receiver, arguments, argument, by_argument)
+        }
+        index = index + 1
+    }
+}
+
+func map_a_value_handed_on(
+    function: Model.FunctionModel,
+    receiver: Compiler.Value?,
+    arguments: List<Compiler.Value>,
+    handed: Compiler.Value,
+    by_argument: List<List<String>>,
+) {
+    var through = parameter_called(handed)
+    var place = 0
+    while place < by_argument.count() {
+        var slots = by_argument[place]
+        var mapped = slots_in_the_caller(function, receiver, arguments, slots)
+        if not through.is_empty() {
+            note_a_write_through_a_value(through, place, mapped)
+        } else if handed_function_writes(handed, place) {
+            mark(mapped)
+        }
+        place = place + 1
+    }
+}
+
+func handed_function_writes(handed: Compiler.Value, place: Integer): Boolean {
+    if handed.class == HighIntermediaryRepresentation.Values.Function.Value {
+        return taken_function_writes(handed, place)
+    }
+    if handed.class == HighIntermediaryRepresentation.Values.Conversion {
+        return converted_function_writes(handed.converted, place)
+    }
+    return true
+}
+
+func converted_function_writes(converted: Compiler.Value?, place: Integer): Boolean {
+    crash converted
+    return handed_function_writes(converted, place)
+}
+
+func taken_function_writes(taken: HighIntermediaryRepresentation.Values.Function.Value, place: Integer): Boolean {
+    var parameter = taken.function.parameters[place]
+    fallback parameter
+    if callee_writes(taken.function, "p:{parameter.name}") {
+        return true
+    }
+    var taken_key = taken.function.key()
+    var through = slots_written_through_values(taken_key)
+    return through.contains("p:{parameter.name}")
+}
+
+func slots_in_the_caller(
+    function: Model.FunctionModel,
+    receiver: Compiler.Value?,
+    arguments: List<Compiler.Value>,
+    slots: List<String>,
+): List<String> {
+    var found = List<String>()
+    var index = 0
+    while index < slots.count() {
+        var slot = slots[index]
+        if slot == "this" or slot == "h:this" {
+            var reached = roots(receiver)
+            aliases.add_all(found, reached)
+        }
+        if slot == "h:this" {
+            var reached_inside = contents_of(receiver)
+            aliases.add_all(found, reached_inside)
+        }
+        if slot.starts_with("s:") and not found.contains(slot) {
+            found.append(slot)
+        }
+        if slot.starts_with("p:") {
+            var passed = argument_named(function, arguments, slot)
+            aliases.add_all(found, passed)
+        }
+        if slot.starts_with("h:") and slot != "h:this" {
+            var held = held_in_an_argument(function, arguments, slot)
+            aliases.add_all(found, held)
+        }
+        index = index + 1
+    }
+    return found
+}
+
+# ../../../PROOFS.md#whether-a-function-writes-a-parameter
+func held_in_an_argument(
+    function: Model.FunctionModel,
+    arguments: List<Compiler.Value>,
+    slot: String,
+): List<String> {
+    var index = 0
+    while index < function.parameters.count() and index < arguments.count() {
+        var parameter = function.parameters[index]
+        if slot == "h:{parameter.name}" {
+            var argument = arguments[index]
+            var found = roots(argument)
+            var held = contents_of(argument)
+            aliases.add_all(found, held)
+            return found
+        }
+        index = index + 1
+    }
+    return List<String>()
+}
+
+func argument_named(function: Model.FunctionModel, arguments: List<Compiler.Value>, slot: String): List<String> {
+    var index = 0
+    while index < function.parameters.count() and index < arguments.count() {
+        var parameter = function.parameters[index]
+        if slot == "p:{parameter.name}" {
+            var argument = arguments[index]
+            return roots(argument)
+        }
+        index = index + 1
+    }
+    return List<String>()
+}
+
+func look_a_taken_function(taken: HighIntermediaryRepresentation.Values.Function.Value) {
+    look(taken.receiver)
+    var key = taken.function.key()
+    var counted = taken.function.parameters.count()
+    var through = "$value:{counted}"
+    var listed = waits_callees[through]
+    if not listed {
+        listed = List<String>()
+        waits_callees[through] = listed
+    }
+    crash listed
+    if not listed.contains(key) {
+        listed.append(key)
+    }
+    if not studied.contains(key) and bodies[key] and not excluded.contains(key) {
+        pending.append(key)
+    }
+}
+
+func look_a_value_call(call: HighIntermediaryRepresentation.Values.Function.ValueCall) {
+    look(call.called)
+    call.arguments.each(look_present)
+    var called = call.called
+    if called.class == HighIntermediaryRepresentation.Values.Function.Value {
+        look_a_known_value_call(called, call.arguments)
+        return
+    }
+    var waited = waits_callees[current_key]
+    crash waited
+    var passed = call.arguments.count()
+    var through = "$value:{passed}"
+    var is_told = not untold_observers.contains(current_owner)
+    if not starting and is_told and not waited.contains(through) {
+        waited.append(through)
+    }
+    fallback is_told
+    var reached = mentions(called)
+    mark(reached)
+    var through = parameter_called(called)
+    var index = 0
+    while index < call.arguments.count() {
+        var argument = call.arguments[index]
+        var passed = mentions(argument)
+        if through.is_empty() {
+            mark(passed)
+        } else {
+            note_a_write_through_a_value(through, index, passed)
+        }
+        index = index + 1
+    }
+}
+
+func parameter_called(called: Compiler.Value?): String {
+    fallback called
+    if called.class == HighIntermediaryRepresentation.Values.Conversion {
+        return parameter_called(called.converted)
+    }
+    fallback called.class == HighIntermediaryRepresentation.Values.LocalRead
+    fallback current_parameters.contains(called.name)
+    fallback not aliases_were_changed(called.name)
+    return called.name
+}
+
+func aliases_were_changed(name: String): Boolean {
+    var held = aliases.slots_of(name)
+    return held.count() != 1 or not held.contains("p:{name}")
+}
+
+# ../../../PROOFS.md#whether-a-function-writes-a-parameter
+func note_a_write_through_a_value(parameter: String, place: Integer, slots: List<String>) {
+    fallback not slots.is_empty()
+    if not written_through_values[current_key] {
+        written_through_values[current_key] = Dictionary<String, List<List<String>>>()
+    }
+    var by_parameter = written_through_values[current_key]
+    crash by_parameter
+    if not by_parameter[parameter] {
+        by_parameter[parameter] = List<List<String>>()
+    }
+    var by_argument = by_parameter[parameter]
+    crash by_argument
+    while by_argument.count() <= place {
+        var nothing_yet = List<String>()
+        by_argument.append(nothing_yet)
+    }
+    var noted = by_argument[place]
+    crash noted
+    note_the_places(slots)
+    var index = 0
+    while index < slots.count() {
+        var slot = slots[index]
+        if not noted.contains(slot) {
+            noted.append(slot)
+            changed = true
+        }
+        index = index + 1
+    }
+}
+
+func note_the_places(slots: List<String>) {
+    if not write_paths[current_key] {
+        write_paths[current_key] = Dictionary<String, String>()
+    }
+    if not write_lines[current_key] {
+        write_lines[current_key] = Dictionary<String, Integer>()
+    }
+    var paths = write_paths[current_key]
+    var lines = write_lines[current_key]
+    crash paths
+    crash lines
+    var index = 0
+    while index < slots.count() {
+        var slot = slots[index]
+        if not paths[slot] {
+            paths[slot] = current_path
+            lines[slot] = current_line
+        }
+        index = index + 1
+    }
+}
+
+func look_a_known_value_call(
+    called: HighIntermediaryRepresentation.Values.Function.Value,
+    arguments: List<Compiler.Value>,
+) {
+    var key = called.function.key()
+    add_callee(key)
+    map_the_writes(called.function, called.receiver, arguments)
+}
+
+func look_a_shape_call(call: HighIntermediaryRepresentation.Values.ShapeCall) {
+    look(call.receiver)
+    call.arguments.each(look_present)
+    var fillers = program.fillers_of(call.shape.key)
+    var dispatched = 0
+    var filler_index = 0
+    while filler_index < fillers.count() {
+        var filler = fillers[filler_index]
+        if dispatch_to(filler, call) {
+            dispatched = dispatched + 1
+        }
+        filler_index = filler_index + 1
+    }
+    fallback dispatched == 0 and not call.member.is_an_attribute
+    var reached = roots(call.receiver)
+    mark(reached)
+    var index = 0
+    while index < call.arguments.count() {
+        var argument = call.arguments[index]
+        var passed = roots(argument)
+        mark(passed)
+        index = index + 1
+    }
+}
+
+func dispatch_to(filler: Model.Type, call: HighIntermediaryRepresentation.Values.ShapeCall): Boolean {
+    fallback not filler.is_a_walked_name
+    var model = program.class_named(filler.name)
+    fallback model
+    var reached = model.function_named(call.member.name)
+    if not reached and call.member.is_an_attribute {
+        reached = model.function_named("get_{call.member.name}")
+    }
+    if not reached and call.member.is_an_attribute {
+        note_a_filler_attribute(attribute_reads, model, call.member.name)
+    }
+    fallback reached
+    var key = reached.key()
+    add_a_called_key(key, reached.owner)
+    map_the_writes(reached, call.receiver, call.arguments)
+    return true
+}
+
+func look_a_making(made: HighIntermediaryRepresentation.Values.MakeObject) {
+    made.arguments.each(look_present)
+    var class_key = made.value_type.name
+    var defaults = "{class_key}._attribute_defaults"
+    add_callee(defaults)
+    fallback made.constructor
+    var constructor: Model.FunctionModel = made.constructor
+    var key = constructor.key()
+    add_callee(key)
+    map_the_writes(constructor, null, made.arguments)
+}
+
+# ../../../PROOFS.md#what-a-function-reads-and-writes
+func write_through_a_filler(filler: Model.Type, member: String) {
+    fallback not filler.is_a_walked_name
+    var model = program.class_named(filler.name)
+    fallback model
+    var setter = model.function_named("set_{member}")
+    if setter {
+        var key = setter.key()
+        add_a_reached_key(key)
+        return
+    }
+    note_a_filler_attribute(attribute_writes, model, member)
+}
+
+func note_a_filler_attribute(noted: Dictionary<String, List<String>>, model: Model.ClassModel, member: String) {
+    fallback follows_attributes
+    var attribute = model.attribute_named(member)
+    fallback attribute
+    var slot = attribute_slots.slot_of(attribute.owner, attribute.name)
+    note_an_attribute(noted, slot)
+}
+
+func is_immutable(of_type: Model.Type): Boolean {
+    var plain = of_type.kind == 'scalar' or of_type.kind == 'enumeration' or of_type.kind == 'nothing'
+    return plain or of_type.kind == 'object' and of_type.name == "String"
+}
+
+func is_a_singleton(of_type: Model.Type): Boolean {
+    fallback of_type.kind == 'object'
+    var model = program.class_named(of_type.name)
+    fallback model
+    return model.is_singleton
+}
+
+func roots(value: Compiler.Value?): List<String> {
+    var found = List<String>()
+    if not value {
+        return found
+    }
+    if is_immutable(value.value_type) {
+        return found
+    }
+    switch value {
+        HighIntermediaryRepresentation.Values.LocalRead: return aliases.slots_of(value.name)
+        HighIntermediaryRepresentation.Values.ThisRead: return own_slot()
+        HighIntermediaryRepresentation.Values.AttributeRead: return roots_of_an_attribute(value)
+        HighIntermediaryRepresentation.Values.Conversion: return roots(value.converted)
+        HighIntermediaryRepresentation.Values.Call: return roots_of_a_known_call(value)
+        HighIntermediaryRepresentation.Values.ShapeCall: return roots_of_a_call(value.receiver, value.arguments)
+        HighIntermediaryRepresentation.Values.Function.ValueCall: return roots_of_a_call(value.called, value.arguments)
+        HighIntermediaryRepresentation.Values.MakeObject: return roots_of_a_making(value)
+        HighIntermediaryRepresentation.Values.WholeNumber: return found
+        HighIntermediaryRepresentation.Values.DecimalNumber: return found
+        HighIntermediaryRepresentation.Values.TextConstant: return found
+        HighIntermediaryRepresentation.Values.NullConstant: return found
+        HighIntermediaryRepresentation.Values.MachineOperation: return found
+        HighIntermediaryRepresentation.Values.Negation: return found
+        HighIntermediaryRepresentation.Values.ForeignCall: return found
+        HighIntermediaryRepresentation.Values.Class.Membership: return found
+        HighIntermediaryRepresentation.Values.PresenceTest: return found
+        HighIntermediaryRepresentation.Values.Function.Value: return found
+        HighIntermediaryRepresentation.Values.NumberRoom: return found
+        HighIntermediaryRepresentation.Values.EnumText: return found
+        HighIntermediaryRepresentation.Values.EnumFromText: return found
+        HighIntermediaryRepresentation.Values.Class.Object: return found
+        HighIntermediaryRepresentation.Values.Class.OfValue: return found
+        HighIntermediaryRepresentation.Values.Function.Fact: return found
+    }
+}
+
+func is_gathered(parameter: Model.ParameterModel): Boolean {
+    return parameter.is_variadic
+}
+
+func roots_of_a_known_call(call: HighIntermediaryRepresentation.Values.Call): List<String> {
+    var function = call.function
+    var receiver = call.receiver
+    var arguments = call.arguments
+    var key = function.key()
+    var body = bodies[key]
+    var gathers = function.parameters.any(is_gathered)
+    if not body or excluded.contains(key) or gathers {
+        return roots_of_a_call(receiver, arguments)
+    }
+    var found = List<String>()
+    if lists_a_return(key, "this") or lists_a_return(key, "h:this") {
+        var from_the_receiver = roots(receiver)
+        aliases.add_all(found, from_the_receiver)
+        var held_by_the_receiver = contents_of(receiver)
+        aliases.add_all(found, held_by_the_receiver)
+    }
+    var index = 0
+    while index < function.parameters.count() and index < arguments.count() {
+        var parameter = function.parameters[index]
+        var argument = arguments[index]
+        if lists_a_return(key, "p:{parameter.name}") or lists_a_return(key, "h:{parameter.name}") {
+            var passed = roots(argument)
+            aliases.add_all(found, passed)
+            var held = contents_of(argument)
+            aliases.add_all(found, held)
+        }
+        index = index + 1
+    }
+    return found
+}
+
+func roots_of_a_making(made: HighIntermediaryRepresentation.Values.MakeObject): List<String> {
+    if is_a_singleton(made.value_type) {
+        var found = List<String>()
+        found.append("s:{made.value_type.name}")
+        return found
+    }
+    return roots_of_a_call(null, made.arguments)
+}
+
+func own_slot(): List<String> {
+    var found = List<String>()
+    found.append("this")
+    return found
+}
+
+func roots_of_an_attribute(attribute_read: HighIntermediaryRepresentation.Values.AttributeRead): List<String> {
+    var found = List<String>()
+    var held = attribute_read.attribute.attribute_type
+    if is_a_singleton(held) {
+        found.append("s:{held.name}")
+        return found
+    }
+    var object = attribute_read.object
+    var reached_attribute = attribute_slot(attribute_read.attribute)
+    if object.class == HighIntermediaryRepresentation.Values.ThisRead {
+        found.append("this")
+        aliases.add_all(found, reached_attribute)
+        return found
+    }
+    var reached = roots(object)
+    aliases.add_all(reached, reached_attribute)
+    return reached
+}
+
+func roots_of_a_call(receiver: Compiler.Value?, arguments: List<Compiler.Value>): List<String> {
+    var found = roots(receiver)
+    var held_by_the_receiver = contents_of(receiver)
+    aliases.add_all(found, held_by_the_receiver)
+    var index = 0
+    while index < arguments.count() {
+        var argument = arguments[index]
+        var passed = roots(argument)
+        aliases.add_all(found, passed)
+        var held = contents_of(argument)
+        aliases.add_all(found, held)
+        index = index + 1
+    }
+    return found
+}
+
+func mentions(value: Compiler.Value?): List<String> {
+    var found = List<String>()
+    if not value {
+        return found
+    }
+    switch value {
+        HighIntermediaryRepresentation.Values.LocalRead: return mentions_of_a_local(value.name)
+        HighIntermediaryRepresentation.Values.ThisRead: return mentions_of_a_local("this")
+        HighIntermediaryRepresentation.Values.AttributeRead: return mentions_of_an_attribute(value)
+        HighIntermediaryRepresentation.Values.Conversion: return mentions(value.converted)
+        HighIntermediaryRepresentation.Values.Call: return roots_of_a_call(value.receiver, value.arguments)
+        HighIntermediaryRepresentation.Values.WholeNumber: return found
+        HighIntermediaryRepresentation.Values.DecimalNumber: return found
+        HighIntermediaryRepresentation.Values.TextConstant: return found
+        HighIntermediaryRepresentation.Values.NullConstant: return found
+        HighIntermediaryRepresentation.Values.MakeObject: return found
+        HighIntermediaryRepresentation.Values.MachineOperation: return found
+        HighIntermediaryRepresentation.Values.Negation: return found
+        HighIntermediaryRepresentation.Values.ForeignCall: return found
+        HighIntermediaryRepresentation.Values.Class.Membership: return found
+        HighIntermediaryRepresentation.Values.PresenceTest: return found
+        HighIntermediaryRepresentation.Values.Function.Value: return found
+        HighIntermediaryRepresentation.Values.Function.ValueCall: return found
+        HighIntermediaryRepresentation.Values.NumberRoom: return found
+        HighIntermediaryRepresentation.Values.ShapeCall: return found
+        HighIntermediaryRepresentation.Values.EnumText: return found
+        HighIntermediaryRepresentation.Values.EnumFromText: return found
+        HighIntermediaryRepresentation.Values.Class.Object: return found
+        HighIntermediaryRepresentation.Values.Class.OfValue: return found
+        HighIntermediaryRepresentation.Values.Function.Fact: return found
+    }
+}
+
+func mentions_of_an_attribute(attribute_read: HighIntermediaryRepresentation.Values.AttributeRead): List<String> {
+    var object = attribute_read.object
+    var reached_attribute = attribute_slot(attribute_read.attribute)
+    if object.class == HighIntermediaryRepresentation.Values.ThisRead {
+        var found = own_slot()
+        aliases.add_all(found, reached_attribute)
+        return found
+    }
+    var reached = mentions(object)
+    aliases.add_all(reached, reached_attribute)
+    return reached
+}
+
+func mentions_of_a_local(name: String): List<String> {
+    var found = own_slot()
+    if name != "this" {
+        found = aliases.slots_of(name)
+    }
+    var group = group_of(name)
+    var held = contents[group]
+    if held {
+        aliases.add_all(found, held)
+    }
+    return found
+}
+
+# ../../../PROOFS.md#whether-a-function-writes-a-parameter
+func group_of(name: String): String {
+    var found = name
+    var next = joined[found]
+    while next {
+        found = next
+        next = joined[found]
+    }
+    return found
+}
+
+func join(name: String, other: String) {
+    var mine = group_of(name)
+    var theirs = group_of(other)
+    if mine != theirs {
+        joined[theirs] = mine
+        add_the_contents_of(mine, theirs)
+    }
+}
+
+func add_the_contents_of(group: String, other: String) {
+    var moved = contents[other]
+    fallback moved
+    add_contents(group, moved)
+}
+
+func add_contents(group: String, slots: List<String>) {
+    if not contents[group] {
+        contents[group] = List<String>()
+    }
+    var kept = contents[group]
+    crash kept
+    aliases.add_all(kept, slots)
+}
+
+# ../../../PROOFS.md#whether-a-function-writes-a-parameter
+func holders_in(value: Compiler.Value?): List<String> {
+    var found = List<String>()
+    if not value {
+        return found
+    }
+    if is_immutable(value.value_type) {
+        return found
+    }
+    switch value {
+        HighIntermediaryRepresentation.Values.LocalRead: found.append(value.name)
+        HighIntermediaryRepresentation.Values.ThisRead: found.append("this")
+        HighIntermediaryRepresentation.Values.AttributeRead: return holders_of_an_attribute(value)
+        HighIntermediaryRepresentation.Values.Conversion: return holders_in(value.converted)
+        HighIntermediaryRepresentation.Values.Call: return holders_of_a_call(value.receiver, value.arguments)
+        HighIntermediaryRepresentation.Values.ShapeCall: return holders_of_a_call(value.receiver, value.arguments)
+        HighIntermediaryRepresentation.Values.Function.ValueCall: return holders_of_a_call(value.called, value.arguments)
+        HighIntermediaryRepresentation.Values.MakeObject: return holders_of_a_call(null, value.arguments)
+        HighIntermediaryRepresentation.Values.WholeNumber: return found
+        HighIntermediaryRepresentation.Values.DecimalNumber: return found
+        HighIntermediaryRepresentation.Values.TextConstant: return found
+        HighIntermediaryRepresentation.Values.NullConstant: return found
+        HighIntermediaryRepresentation.Values.MachineOperation: return found
+        HighIntermediaryRepresentation.Values.Negation: return found
+        HighIntermediaryRepresentation.Values.ForeignCall: return found
+        HighIntermediaryRepresentation.Values.Class.Membership: return found
+        HighIntermediaryRepresentation.Values.PresenceTest: return found
+        HighIntermediaryRepresentation.Values.Function.Value: return found
+        HighIntermediaryRepresentation.Values.NumberRoom: return found
+        HighIntermediaryRepresentation.Values.EnumText: return found
+        HighIntermediaryRepresentation.Values.EnumFromText: return found
+        HighIntermediaryRepresentation.Values.Class.Object: return found
+        HighIntermediaryRepresentation.Values.Class.OfValue: return found
+        HighIntermediaryRepresentation.Values.Function.Fact: return found
+    }
+    return found
+}
+
+func holders_of_an_attribute(attribute_read: HighIntermediaryRepresentation.Values.AttributeRead): List<String> {
+    var held = attribute_read.attribute.attribute_type
+    fallback not is_a_singleton(held)
+    return holders_in(attribute_read.object)
+}
+
+func holders_of_a_call(receiver: Compiler.Value?, arguments: List<Compiler.Value>): List<String> {
+    var found = holders_in(receiver)
+    var index = 0
+    while index < arguments.count() {
+        var argument = arguments[index]
+        var passed = holders_in(argument)
+        aliases.add_all(found, passed)
+        index = index + 1
+    }
+    return found
+}
+
+# ../../../PROOFS.md#whether-a-function-writes-a-parameter
+func contents_of(value: Compiler.Value?): List<String> {
+    var found = List<String>()
+    var holders = holders_in(value)
+    var index = 0
+    while index < holders.count() {
+        var holder = holders[index]
+        var group = group_of(holder)
+        var held = contents[group]
+        if held {
+            aliases.add_all(found, held)
+        }
+        index = index + 1
+    }
+    return found
+}
+
+# ../../../PROOFS.md#whether-a-function-writes-a-parameter
+func map_the_stores(
+    function: Model.FunctionModel,
+    key: String,
+    receiver: Compiler.Value?,
+    arguments: List<Compiler.Value>,
+) {
+    var stored_there = callee_stores(function, key)
+    if not stored_there.is_empty() {
+        var kept = slots_in_the_caller(function, receiver, arguments, stored_there)
+        keep_in(receiver, kept)
+        var index = 0
+        while index < arguments.count() {
+            var argument = arguments[index]
+            keep_in(argument, kept)
+            index = index + 1
+        }
+    }
+}
+
+# ../../../PROOFS.md#whether-a-function-writes-a-parameter
+func note_a_store_into(holder: Compiler.Value?, value: Compiler.Value?) {
+    var kept = roots(value)
+    var held = contents_of(value)
+    aliases.add_all(kept, held)
+    keep_in(holder, kept)
+}
+
+func keep_in(holder: Compiler.Value?, kept: List<String>) {
+    if not kept.is_empty() {
+        keep_each(holder, kept)
+    }
+}
+
+func keep_each(holder: Compiler.Value?, kept: List<String>) {
+    var holders = holders_in(holder)
+    var index = 0
+    while index < holders.count() {
+        var name = holders[index]
+        var group = group_of(name)
+        add_contents(group, kept)
+        index = index + 1
+    }
+    var reached = roots(holder)
+    if reached.any(is_seen_by_the_caller) {
+        note_a_store(kept)
+    }
+}
+
+func is_seen_by_the_caller(slot: String): Boolean {
+    return slot == "this" or slot.starts_with("p:") or slot.starts_with("h:") or slot.starts_with("s:")
+}
+
+# ../../../PROOFS.md#whether-a-function-writes-a-parameter
+func note_a_store(slots: List<String>) {
+    var index = 0
+    while index < slots.count() {
+        var slot = slots[index]
+        if is_seen_by_the_caller(slot) {
+            note_one_store(slot)
+        }
+        index = index + 1
+    }
+}
+
+func note_one_store(slot: String) {
+    if not stored[current_key] {
+        stored[current_key] = List<String>()
+    }
+    var kept = stored[current_key]
+    crash kept
+    if not kept.contains(slot) {
+        kept.append(slot)
+        changed = true
+    }
+}

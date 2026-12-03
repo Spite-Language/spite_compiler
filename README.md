@@ -16,9 +16,11 @@ Clone the repositories side by side under one folder, under their own names:
 The script downloads the seed compiler (the last one this source built itself) into `spite_compiler/.spite/`,
 builds the source with it until two builds write the same bytes, and installs that compiler as
 `spite_compiler/.spite/spite.exe` (`ARCHITECTURE.md`, "How the compiler is built"). After that the compiler
-builds itself, run in this folder (the compiler builds the folder it runs in):
+builds itself, run in its program's folder, `compiler/` (the compiler builds the folder it runs in; `spite/` beside
+it holds the compiler's settings, which `compiler/compiler.spite` loads with `load "../spite"`):
 
-    .spite/spite.exe --build --executable-path=.spite/spite_next.exe
+    cd compiler
+    ../.spite/spite.exe --build --executable-path=../.spite/spite_next.exe
 
 The compiler carries every class it adds to a program inside its own executable (`ARCHITECTURE.md`), so a release
 is `spite.exe` and the library.

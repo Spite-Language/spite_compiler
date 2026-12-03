@@ -1,0 +1,918 @@
+# ../../../OPTIMIZATIONS.md#a-copy-is-read-through-wherever-it-still-holds
+
+var function = LowIntermediaryRepresentation.LowFunction("", 0)
+var operands = LowOptimizationPasses.Operands()
+var edges = LowOptimizationPasses.BlockEdges()
+var renaming = LowOptimizationPasses.Renaming()
+var register_total = 0
+var copy_targets = List<Integer>()
+var copy_sources = List<Integer>()
+var copy_numbers = Dictionary<Long, Integer>()
+var touching = List<List<Integer>>()
+var targeting = List<List<Integer>>()
+var word_count = 0
+var leaving = List<Long>()
+var current = List<Long>()
+var largest_cells = 4000000
+var definition_counts = List<Integer>()
+var constant_values = List<Long>()
+var constant_known = List<Boolean>()
+var narrow = List<Boolean>()
+var narrowing_changed = false
+var reading_counts = List<Integer>()
+var shapes_the_blocks = false
+var steady_states = List<Integer>()
+var steady_values = List<Long>()
+var reversed_sources = List<Integer>()
+var reversed_targets = List<Integer>()
+var _low_32_bits_mask: Long = 4294967295
+
+func Pass(starting_function: LowIntermediaryRepresentation.LowFunction) {
+    function = starting_function
+}
+
+func transformed(): LowIntermediaryRepresentation.LowFunction {
+    if function.is_resumable or function.blocks.is_empty() {
+        return function
+    }
+    edges.read_the_function(function)
+    if not edges.is_regular {
+        return function
+    }
+    register_total = operands.most_register_of(function)
+    drop_the_narrow_masks()
+    if shapes_the_blocks {
+        invert_the_tests()
+        fold_the_steady_constants()
+        merge_the_straight_blocks()
+    }
+    edges.read_the_function(function)
+    register_total = operands.most_register_of(function)
+    count_the_definitions()
+    number_the_copies()
+    if copy_targets.is_empty() {
+        return function
+    }
+    word_count = copy_targets.count() / 64 + 1
+    if word_count * function.blocks.count() > largest_cells {
+        return function
+    }
+    var index = 0
+    while index < register_total {
+        renaming.renames.append(-1)
+        index = index + 1
+    }
+    find_the_available()
+    var block_index = 0
+    while block_index < function.blocks.count() {
+        read_through_in(block_index)
+        block_index = block_index + 1
+    }
+    return function
+}
+
+# ../../../OPTIMIZATIONS.md#a-decimal-is-never-masked-to-its-own-width
+func drop_the_narrow_masks() {
+    var index = 0
+    while index < register_total {
+        definition_counts.append(0)
+        reading_counts.append(0)
+        constant_values.append(0)
+        constant_known.append(false)
+        narrow.append(true)
+        index = index + 1
+    }
+    var block_index = 0
+    while block_index < function.blocks.count() {
+        var block = function.blocks[block_index]
+        block.instructions.each(note_a_definition)
+        block_index = block_index + 1
+    }
+    index = 0
+    while index < function.parameter_count and index < register_total {
+        narrow[index] = false
+        index = index + 1
+    }
+    narrowing_changed = true
+    while narrowing_changed {
+        narrowing_changed = false
+        block_index = 0
+        while block_index < function.blocks.count() {
+            var copying = function.blocks[block_index]
+            copying.instructions.each(narrow_through_a_copy)
+            block_index = block_index + 1
+        }
+    }
+    block_index = 0
+    while block_index < function.blocks.count() {
+        var block = function.blocks[block_index]
+        var position = 0
+        while position < block.instructions.count() {
+            var instruction = block.instructions[position]
+            var replaced = unmasked(instruction)
+            if replaced {
+                block.instructions[position] = replaced
+            }
+            position = position + 1
+        }
+        block_index = block_index + 1
+    }
+}
+
+# ../../../OPTIMIZATIONS.md#a-comparison-tested-against-zero-is-the-opposite-comparison
+func invert_the_tests() {
+    var block_index = 0
+    while block_index < function.blocks.count() {
+        var block = function.blocks[block_index]
+        var position = 1
+        while position < block.instructions.count() {
+            var earlier = block.instructions[position - 1]
+            var instruction = block.instructions[position]
+            crash earlier
+            var inverted = inverted_test(earlier, instruction)
+            if inverted {
+                block.instructions[position] = inverted
+            }
+            position = position + 1
+        }
+        block_index = block_index + 1
+    }
+}
+
+func inverted_test(
+    earlier: Compiler.Instruction,
+    instruction: Compiler.Instruction,
+): Compiler.Instruction? {
+    if earlier.class == LowIntermediaryRepresentation.Instructions.Compare and instruction.class == LowIntermediaryRepresentation.Instructions.Compare {
+        return inverted_compare(earlier, instruction)
+    }
+    return null
+}
+
+func inverted_compare(
+    earlier: LowIntermediaryRepresentation.Instructions.Compare,
+    test: LowIntermediaryRepresentation.Instructions.Compare,
+): Compiler.Instruction? {
+    var tested = earlier.target
+    fallback test.left == tested and tested >= function.parameter_count and test.right >= 0
+    fallback definition_counts[tested] == 1 and reading_counts[tested] == 1 and is_zero(test.right)
+    fallback earlier.left != earlier.target and earlier.right != earlier.target
+    if test.comparison == 'not_equal' {
+        return LowIntermediaryRepresentation.Instructions.Copy(test.target, tested)
+    }
+    fallback test.comparison == 'equal'
+    var opposite = opposite_of(earlier.comparison)
+    var made = earlier.copy()
+    made.target = test.target
+    made.comparison = opposite
+    return made
+}
+
+func is_zero(register: Integer): Boolean {
+    fallback definition_counts[register] == 1 and constant_known[register] == true
+    var value = constant_values[register]
+    crash value
+    return value == 0
+}
+
+func opposite_of(
+    comparison: LowIntermediaryRepresentation.Instructions.Compare.Comparison,
+): LowIntermediaryRepresentation.Instructions.Compare.Comparison {
+    switch comparison {
+        'equal': return 'not_equal'
+        'not_equal': return 'equal'
+        'less': return 'greater_or_equal'
+        'less_or_equal': return 'greater'
+        'greater': return 'less_or_equal'
+        'greater_or_equal': return 'less'
+    }
+}
+
+# ../../../OPTIMIZATIONS.md#a-register-that-only-ever-holds-one-constant-is-that-constant
+func fold_the_steady_constants() {
+    var index = 0
+    while index < register_total {
+        steady_states.append(0)
+        steady_values.append(0)
+        index = index + 1
+    }
+    index = 0
+    while index < function.parameter_count and index < register_total {
+        steady_states[index] = 2
+        index = index + 1
+    }
+    var changed = true
+    while changed {
+        changed = false
+        var block_index = 0
+        while block_index < function.blocks.count() {
+            var block = function.blocks[block_index]
+            var position = 0
+            while position < block.instructions.count() {
+                var instruction = block.instructions[position]
+                if follow_a_steady(instruction) {
+                    changed = true
+                }
+                position = position + 1
+            }
+            block_index = block_index + 1
+        }
+    }
+    var first_block = function.blocks[0]
+    crash first_block
+    var made = List<Compiler.Instruction>()
+    var total = register_total
+    index = 0
+    while index < total {
+        var state = steady_states[index]
+        var count = definition_counts[index]
+        crash state
+        crash count
+        if state == 1 and count > 1 {
+            var value = steady_values[index]
+            crash value
+            var held = register_total
+            register_total = register_total + 1
+            var constant = LowIntermediaryRepresentation.Instructions.Constant(held, value)
+            made.append(constant)
+            rename_every_use(index, held)
+        }
+        index = index + 1
+    }
+    fallback not made.is_empty()
+    first_block.instructions.each(made.append)
+    first_block.instructions = made
+    function.register_count = register_total
+}
+
+func rename_every_use(register: Integer, replacement: Integer) {
+    while renaming.renames.count() <= register {
+        renaming.renames.append(-1)
+    }
+    renaming.renames[register] = replacement
+    var block_index = 0
+    while block_index < function.blocks.count() {
+        var block = function.blocks[block_index]
+        block.instructions.each(renaming.rename)
+        block_index = block_index + 1
+    }
+    renaming.renames[register] = -1
+}
+
+func follow_a_steady(instruction: Compiler.Instruction): Boolean {
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Constant {
+        return meet_a_steady(instruction.target, 1, instruction.number)
+    }
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Copy {
+        return follow_a_steady_copy(instruction.target, instruction.source)
+    }
+    operands.read(instruction)
+    var changed = false
+    var index = 0
+    while index < operands.defines.count() {
+        var register = operands.defines[index]
+        if meet_a_steady(register, 2, 0) {
+            changed = true
+        }
+        index = index + 1
+    }
+    return changed
+}
+
+func follow_a_steady_copy(target: Integer, source: Integer): Boolean {
+    if source < 0 {
+        return meet_a_steady(target, 2, 0)
+    }
+    var state = steady_states[source]
+    crash state
+    fallback state != 0
+    var value = steady_values[source]
+    crash value
+    return meet_a_steady(target, state, value)
+}
+
+func meet_a_steady(register: Integer, state: Integer, value: Long): Boolean {
+    fallback register >= 0
+    var known = steady_states[register]
+    crash known
+    fallback known != 2
+    if known == 0 {
+        steady_states[register] = state
+        steady_values[register] = value
+        return true
+    }
+    if state == 2 {
+        steady_states[register] = 2
+        return true
+    }
+    var before = steady_values[register]
+    crash before
+    fallback before != value
+    steady_states[register] = 2
+    return true
+}
+
+# ../../../OPTIMIZATIONS.md#straight-runs-of-blocks-are-one-block
+func merge_the_straight_blocks() {
+    var block_index = 0
+    while block_index < function.blocks.count() {
+        if edges.is_reachable(block_index) {
+            var merging = true
+            while merging {
+                merging = merged_the_next(block_index)
+            }
+        }
+        block_index = block_index + 1
+    }
+}
+
+func merged_the_next(block_index: Integer): Boolean {
+    var block = function.blocks[block_index]
+    crash block
+    var last = block.instructions.last()
+    var next = block_index + 1
+    var jumps = false
+    if last {
+        if last.class == LowIntermediaryRepresentation.Instructions.Jump {
+            next = last.block
+            jumps = true
+        } else {
+            fallback not edges.ends_the_block(last)
+        }
+    }
+    fallback next > 0 and next < function.blocks.count() and next != block_index
+    fallback edges.reachable_predecessor_count(next) == 1
+    var following = function.blocks[next]
+    fallback shares_a_place(block, following)
+    var falls_on = falls_through(following)
+    fallback not falls_on or next + 1 < function.blocks.count()
+    var joined = List<Compiler.Instruction>()
+    var index = 0
+    var kept_count = block.instructions.count()
+    if jumps {
+        kept_count = kept_count - 1
+    }
+    while index < kept_count {
+        var instruction = block.instructions[index]
+        crash instruction
+        joined.append(instruction)
+        index = index + 1
+    }
+    following.instructions.each(joined.append)
+    if falls_on {
+        var onward = LowIntermediaryRepresentation.Instructions.Jump(next + 1)
+        joined.append(onward)
+    }
+    block.instructions = joined
+    following.instructions = List<Compiler.Instruction>()
+    move_the_edges(block_index, next)
+    return true
+}
+
+func shares_a_place(
+    block: LowIntermediaryRepresentation.LowBlock,
+    following: LowIntermediaryRepresentation.LowBlock,
+): Boolean {
+    if following.place == block.place or not following.instructions.any(may_fault) {
+        return true
+    }
+    fallback not block.instructions.any(may_fault)
+    block.place = following.place
+    return true
+}
+
+func may_fault(instruction: Compiler.Instruction): Boolean {
+    switch instruction {
+        LowIntermediaryRepresentation.Instructions.Constant: return false
+        LowIntermediaryRepresentation.Instructions.Copy: return false
+        LowIntermediaryRepresentation.Instructions.Compare: return false
+        LowIntermediaryRepresentation.Instructions.Arithmetic: return not operands.is_pure(instruction)
+        LowIntermediaryRepresentation.Instructions.Check: return true
+        LowIntermediaryRepresentation.Instructions.Decimal.Arithmetic: return false
+        LowIntermediaryRepresentation.Instructions.Decimal.Compare: return false
+        LowIntermediaryRepresentation.Instructions.Decimal.Conversion: return false
+        LowIntermediaryRepresentation.Instructions.Select: return false
+        LowIntermediaryRepresentation.Instructions.FunctionAddress: return false
+        LowIntermediaryRepresentation.Instructions.DataAddress: return false
+        LowIntermediaryRepresentation.Instructions.Jump: return false
+        LowIntermediaryRepresentation.Instructions.Branch: return false
+        LowIntermediaryRepresentation.Instructions.Load: return true
+        LowIntermediaryRepresentation.Instructions.Store: return true
+        LowIntermediaryRepresentation.Instructions.Call: return true
+        LowIntermediaryRepresentation.Instructions.CallAt: return true
+        LowIntermediaryRepresentation.Instructions.ForeignAddress: return true
+        LowIntermediaryRepresentation.Instructions.Allocate: return true
+        LowIntermediaryRepresentation.Instructions.Retain: return true
+        LowIntermediaryRepresentation.Instructions.Free: return true
+        LowIntermediaryRepresentation.Instructions.Resize: return true
+        LowIntermediaryRepresentation.Instructions.CopyBytes: return true
+        LowIntermediaryRepresentation.Instructions.OpenLibrary: return true
+        LowIntermediaryRepresentation.Instructions.Return: return true
+        LowIntermediaryRepresentation.Instructions.FrameAddress: return true
+        LowIntermediaryRepresentation.Instructions.ThreadIdentity: return true
+        LowIntermediaryRepresentation.Instructions.FrameRoom: return true
+        LowIntermediaryRepresentation.Instructions.StartThread: return true
+        LowIntermediaryRepresentation.Instructions.JoinThread: return true
+        LowIntermediaryRepresentation.Instructions.AtomicAdd: return true
+        LowIntermediaryRepresentation.Instructions.ImportCall: return true
+        LowIntermediaryRepresentation.Instructions.CompareExchange: return true
+        LowIntermediaryRepresentation.Instructions.Stop: return true
+        LowIntermediaryRepresentation.Instructions.Exit: return true
+        LowIntermediaryRepresentation.Instructions.VectorLoop: return true
+    }
+}
+
+func falls_through(block: LowIntermediaryRepresentation.LowBlock): Boolean {
+    var ending = block.instructions.last()
+    if not ending {
+        return true
+    }
+    fallback ending.class != LowIntermediaryRepresentation.Instructions.Branch
+    return not edges.ends_the_block(ending)
+}
+
+func move_the_edges(block_index: Integer, next: Integer) {
+    var leaving = edges.successors[next]
+    crash leaving
+    var index = 0
+    while index < leaving.count() {
+        var successor = leaving[index]
+        var arriving = edges.predecessors[successor]
+        crash arriving
+        var position = 0
+        while position < arriving.count() {
+            if arriving[position] == next {
+                arriving[position] = block_index
+            }
+            position = position + 1
+        }
+        index = index + 1
+    }
+    edges.successors[block_index] = leaving
+    var emptied = List<Integer>()
+    edges.successors[next] = emptied
+    edges.reachable[next] = false
+}
+
+func count_the_definitions() {
+    definition_counts = List<Integer>()
+    var index = 0
+    while index < register_total {
+        definition_counts.append(0)
+        index = index + 1
+    }
+    var block_index = 0
+    while block_index < function.blocks.count() {
+        var block = function.blocks[block_index]
+        block.instructions.each(count_a_definition)
+        block_index = block_index + 1
+    }
+}
+
+func count_a_definition(instruction: Compiler.Instruction) {
+    operands.read(instruction)
+    var index = 0
+    while index < operands.defines.count() {
+        var register = operands.defines[index]
+        var count = definition_counts[register]
+        crash count
+        definition_counts[register] = count + 1
+        index = index + 1
+    }
+}
+
+func note_a_definition(instruction: Compiler.Instruction) {
+    operands.read(instruction)
+    var used = 0
+    while used < operands.uses.count() {
+        var reader = operands.uses[used]
+        var readings = reading_counts[reader]
+        crash readings
+        reading_counts[reader] = readings + 1
+        used = used + 1
+    }
+    var index = 0
+    while index < operands.defines.count() {
+        var register = operands.defines[index]
+        var count = definition_counts[register]
+        crash count
+        definition_counts[register] = count + 1
+        if not is_narrow(instruction) {
+            narrow[register] = false
+        }
+        index = index + 1
+    }
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Constant {
+        constant_known[instruction.target] = true
+        constant_values[instruction.target] = instruction.number
+    }
+}
+
+func narrow_through_a_copy(instruction: Compiler.Instruction) {
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Copy {
+        var narrowed = instruction.source >= 0 and narrow[instruction.source] == true
+        if not narrowed and narrow[instruction.target] == true {
+            narrow[instruction.target] = false
+            narrowing_changed = true
+        }
+    }
+}
+
+func is_narrow(instruction: Compiler.Instruction): Boolean {
+    switch instruction {
+        LowIntermediaryRepresentation.Instructions.Constant: return instruction.number >= 0 and instruction.number <= _low_32_bits_mask
+        LowIntermediaryRepresentation.Instructions.Copy: return true
+        LowIntermediaryRepresentation.Instructions.Check: return false
+        LowIntermediaryRepresentation.Instructions.Decimal.Arithmetic: return not instruction.is_double
+        LowIntermediaryRepresentation.Instructions.Decimal.Conversion: return instruction.to_decimal_size == 4
+        LowIntermediaryRepresentation.Instructions.Load: return instruction.width == 'bits_32' and not instruction.is_signed
+        LowIntermediaryRepresentation.Instructions.Compare: return false
+        LowIntermediaryRepresentation.Instructions.Decimal.Compare: return false
+        LowIntermediaryRepresentation.Instructions.Store: return false
+        LowIntermediaryRepresentation.Instructions.Call: return false
+        LowIntermediaryRepresentation.Instructions.CallAt: return false
+        LowIntermediaryRepresentation.Instructions.ForeignAddress: return false
+        LowIntermediaryRepresentation.Instructions.DataAddress: return false
+        LowIntermediaryRepresentation.Instructions.FunctionAddress: return false
+        LowIntermediaryRepresentation.Instructions.Allocate: return false
+        LowIntermediaryRepresentation.Instructions.Retain: return false
+        LowIntermediaryRepresentation.Instructions.Free: return false
+        LowIntermediaryRepresentation.Instructions.Resize: return false
+        LowIntermediaryRepresentation.Instructions.CopyBytes: return false
+        LowIntermediaryRepresentation.Instructions.OpenLibrary: return false
+        LowIntermediaryRepresentation.Instructions.Jump: return false
+        LowIntermediaryRepresentation.Instructions.Branch: return false
+        LowIntermediaryRepresentation.Instructions.Return: return false
+        LowIntermediaryRepresentation.Instructions.FrameAddress: return false
+        LowIntermediaryRepresentation.Instructions.ThreadIdentity: return false
+        LowIntermediaryRepresentation.Instructions.FrameRoom: return false
+        LowIntermediaryRepresentation.Instructions.StartThread: return false
+        LowIntermediaryRepresentation.Instructions.JoinThread: return false
+        LowIntermediaryRepresentation.Instructions.AtomicAdd: return false
+        LowIntermediaryRepresentation.Instructions.ImportCall: return false
+        LowIntermediaryRepresentation.Instructions.CompareExchange: return false
+        LowIntermediaryRepresentation.Instructions.Stop: return false
+        LowIntermediaryRepresentation.Instructions.Exit: return false
+        LowIntermediaryRepresentation.Instructions.VectorLoop: return false
+        LowIntermediaryRepresentation.Instructions.Arithmetic: return false
+        LowIntermediaryRepresentation.Instructions.Select: return false
+    }
+}
+
+func unmasked(instruction: Compiler.Instruction): Compiler.Instruction? {
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Arithmetic {
+        return unmasked_arithmetic(instruction)
+    }
+    return null
+}
+
+func unmasked_arithmetic(
+    arithmetic: LowIntermediaryRepresentation.Instructions.Arithmetic,
+): Compiler.Instruction? {
+    fallback arithmetic.operator == 'bits_and' and arithmetic.left >= 0 and arithmetic.right >= 0
+    if is_the_low_mask(arithmetic.right) and narrow[arithmetic.left] == true {
+        return LowIntermediaryRepresentation.Instructions.Copy(arithmetic.target, arithmetic.left)
+    }
+    fallback is_the_low_mask(arithmetic.left) and narrow[arithmetic.right] == true
+    return LowIntermediaryRepresentation.Instructions.Copy(arithmetic.target, arithmetic.right)
+}
+
+func is_the_low_mask(register: Integer): Boolean {
+    fallback definition_counts[register] == 1 and constant_known[register] == true
+    var value = constant_values[register]
+    crash value
+    return value == _low_32_bits_mask
+}
+
+func number_the_copies() {
+    var index = 0
+    while index < register_total {
+        var touched = List<Integer>()
+        touching.append(touched)
+        var targeted = List<Integer>()
+        targeting.append(targeted)
+        index = index + 1
+    }
+    var block_index = 0
+    while block_index < function.blocks.count() {
+        var block = function.blocks[block_index]
+        block.instructions.each(number_a_copy)
+        block_index = block_index + 1
+    }
+}
+
+func number_a_copy(instruction: Compiler.Instruction) {
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Copy {
+        number_the_copy(instruction.target, instruction.source)
+    }
+}
+
+func is_an_alias(target: Integer): Boolean {
+    fallback target >= function.parameter_count
+    return definition_counts[target] == 1
+}
+
+func number_the_copy(target: Integer, source: Integer) {
+    fallback target >= 0 and source >= 0 and target != source and is_an_alias(target)
+    var key: Long = target
+    key = key * 1048576 + source
+    fallback not copy_numbers.contains(key)
+    var number = copy_targets.count()
+    copy_numbers[key] = number
+    copy_targets.append(target)
+    copy_sources.append(source)
+    var by_target = touching[target]
+    crash by_target
+    by_target.append(number)
+    var by_source = touching[source]
+    crash by_source
+    by_source.append(number)
+    var targeted = targeting[target]
+    crash targeted
+    targeted.append(number)
+}
+
+# ../../../OPTIMIZATIONS.md#a-copy-is-read-through-wherever-it-still-holds
+func is_reversed(target: Integer, source: Integer): Boolean {
+    fallback source >= function.parameter_count
+    var target_count = definition_counts[target]
+    var source_count = definition_counts[source]
+    crash target_count
+    crash source_count
+    return target_count > 1 and source_count == 1
+}
+
+func find_the_available() {
+    leaving = List<Long>()
+    var total = word_count * function.blocks.count()
+    var full: Long = 0
+    full = full.bits_inverted()
+    var index = 0
+    while index < total {
+        leaving.append(full)
+        index = index + 1
+    }
+    current = List<Long>()
+    index = 0
+    while index < word_count {
+        current.append(0)
+        index = index + 1
+    }
+    var changed = true
+    while changed {
+        changed = false
+        var block_index = 0
+        while block_index < function.blocks.count() {
+            if walk_forward(block_index) {
+                changed = true
+            }
+            block_index = block_index + 1
+        }
+    }
+}
+
+func gather_the_entering(block_index: Integer) {
+    var word = 0
+    var arriving = edges.predecessors[block_index]
+    crash arriving
+    var start: Long = 0
+    if block_index != 0 and edges.is_reachable(block_index) {
+        start = start.bits_inverted()
+    }
+    while word < word_count {
+        current[word] = start
+        word = word + 1
+    }
+    fallback block_index != 0
+    var index = 0
+    while index < arriving.count() {
+        var predecessor = arriving[index]
+        if edges.is_reachable(predecessor) {
+            meet_the_leaving(predecessor)
+        }
+        index = index + 1
+    }
+}
+
+func meet_the_leaving(predecessor: Integer) {
+    var base = predecessor * word_count
+    var word = 0
+    while word < word_count {
+        var mine = current[word]
+        var theirs = leaving[base + word]
+        crash mine
+        crash theirs
+        current[word] = mine.bits_and(theirs)
+        word = word + 1
+    }
+}
+
+func walk_forward(block_index: Integer): Boolean {
+    gather_the_entering(block_index)
+    var block = function.blocks[block_index]
+    crash block
+    var index = 0
+    while index < block.instructions.count() {
+        var instruction = block.instructions[index]
+        pass_over(instruction)
+        index = index + 1
+    }
+    var base = block_index * word_count
+    var changed = false
+    var word = 0
+    while word < word_count {
+        var now = current[word]
+        var before = leaving[base + word]
+        crash now
+        crash before
+        if now != before {
+            leaving[base + word] = now
+            changed = true
+        }
+        word = word + 1
+    }
+    return changed
+}
+
+func pass_over(instruction: Compiler.Instruction) {
+    operands.read(instruction)
+    var index = 0
+    while index < operands.defines.count() {
+        var register = operands.defines[index]
+        var touched = touching[register]
+        crash touched
+        touched.each(clear_a_copy)
+        index = index + 1
+    }
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Copy {
+        var target = instruction.target
+        var source = instruction.source
+        if target >= 0 and source >= 0 and target != source {
+            var key: Long = target
+            key = key * 1048576 + source
+            var number = copy_numbers[key]
+            if number {
+                mark_a_copy(number)
+            }
+        }
+    }
+}
+
+func read_through_in(block_index: Integer) {
+    gather_the_entering(block_index)
+    reversed_sources = List<Integer>()
+    reversed_targets = List<Integer>()
+    var block = function.blocks[block_index]
+    crash block
+    var index = 0
+    while index < block.instructions.count() {
+        var instruction = block.instructions[index]
+        read_through(instruction)
+        read_back(instruction)
+        pass_over(instruction)
+        pass_over_backwards(instruction)
+        index = index + 1
+    }
+}
+
+func read_back(instruction: Compiler.Instruction) {
+    fallback not reversed_sources.is_empty()
+    operands.read(instruction)
+    var used = operands.uses.copy()
+    var changed = List<Integer>()
+    var index = 0
+    while index < used.count() {
+        var register = used[index]
+        var found = reversed_sources.index_of(register)
+        if found and not changed.contains(register) {
+            var target = reversed_targets[found]
+            crash target
+            renaming.renames[register] = target
+            changed.append(register)
+        }
+        index = index + 1
+    }
+    fallback not changed.is_empty()
+    renaming.rename(instruction)
+    index = 0
+    while index < changed.count() {
+        var register = changed[index]
+        renaming.renames[register] = -1
+        index = index + 1
+    }
+}
+
+func pass_over_backwards(instruction: Compiler.Instruction) {
+    operands.read(instruction)
+    var index = 0
+    while index < operands.defines.count() {
+        var register = operands.defines[index]
+        forget_a_reversal(register)
+        index = index + 1
+    }
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Copy {
+        note_a_reversal(instruction.target, instruction.source)
+    }
+}
+
+func note_a_reversal(target: Integer, source: Integer) {
+    if target >= 0 and source >= 0 and target != source and is_reversed(target, source) {
+        reversed_sources.append(source)
+        reversed_targets.append(target)
+    }
+}
+
+func forget_a_reversal(register: Integer) {
+    var index = reversed_sources.count() - 1
+    while index >= 0 {
+        var source = reversed_sources[index]
+        var target = reversed_targets[index]
+        if source == register or target == register {
+            reversed_sources.remove_at(index)
+            reversed_targets.remove_at(index)
+        }
+        index = index - 1
+    }
+}
+
+func read_through(instruction: Compiler.Instruction) {
+    operands.read(instruction)
+    var used = operands.uses.copy()
+    var changed = List<Integer>()
+    var index = 0
+    while index < used.count() {
+        var register = used[index]
+        var source = held_source(register)
+        if source >= 0 and not changed.contains(register) {
+            renaming.renames[register] = source
+            changed.append(register)
+        }
+        index = index + 1
+    }
+    fallback not changed.is_empty()
+    renaming.rename(instruction)
+    index = 0
+    while index < changed.count() {
+        var register = changed[index]
+        renaming.renames[register] = -1
+        index = index + 1
+    }
+}
+
+# ../../../OPTIMIZATIONS.md#every-loop-after-lowering-settles-with-no-round-limit
+func held_source(register: Integer): Integer {
+    var found = -1
+    var looking = available_source(register)
+    while looking >= 0 and looking != register {
+        found = looking
+        looking = available_source(found)
+    }
+    return found
+}
+
+func available_source(register: Integer): Integer {
+    var targeted = targeting[register]
+    crash targeted
+    var index = 0
+    while index < targeted.count() {
+        var number = targeted[index]
+        if is_set(number) {
+            var source = copy_sources[number]
+            crash source
+            return source
+        }
+        index = index + 1
+    }
+    return -1
+}
+
+func is_set(number: Integer): Boolean {
+    var word = number / 64
+    var bit = number - word * 64
+    var value = current[word]
+    crash value
+    var mask: Long = 1
+    mask = mask.shifted_left(bit)
+    return value.bits_and(mask) != 0
+}
+
+func mark_a_copy(number: Integer) {
+    var word = number / 64
+    var bit = number - word * 64
+    var value = current[word]
+    crash value
+    var mask: Long = 1
+    mask = mask.shifted_left(bit)
+    current[word] = value.bits_or(mask)
+}
+
+func clear_a_copy(number: Integer) {
+    var word = number / 64
+    var bit = number - word * 64
+    var value = current[word]
+    crash value
+    var mask: Long = 1
+    mask = mask.shifted_left(bit)
+    var inverted = mask.bits_inverted()
+    current[word] = value.bits_and(inverted)
+}

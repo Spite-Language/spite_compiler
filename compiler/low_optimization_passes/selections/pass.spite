@@ -1,0 +1,636 @@
+# ../../../OPTIMIZATIONS.md#an-if-that-only-adds-or-picks-a-value-has-no-branch
+
+var function = LowIntermediaryRepresentation.LowFunction("", 0)
+var operands = LowOptimizationPasses.Operands()
+var checks = LowIntermediaryRepresentation.Checks()
+var definitions = List<Integer>()
+var readings = List<Integer>()
+var compared = List<Boolean>()
+var predecessors = List<Integer>()
+var next_register = 0
+var largest_side = 12
+var inside_definitions = Dictionary<Integer, Integer>()
+var inside_readings = Dictionary<Integer, Integer>()
+var chain_ops = List<Integer>()
+var runs_on_the_left = Dictionary<Integer, Boolean>()
+var found_sides = Dictionary<Integer, Boolean>()
+var chain_copies = List<Integer>()
+var refused = false
+var picking_condition = -1
+var picks_when_true = true
+var condition_holds = true
+
+func Pass(starting_function: LowIntermediaryRepresentation.LowFunction) {
+    function = starting_function
+}
+
+func transformed(): LowIntermediaryRepresentation.LowFunction {
+    if function.is_resumable or holds_decimals() {
+        return function
+    }
+    var register_total = operands.most_register_of(function)
+    next_register = register_total
+    var index = 0
+    while index < register_total {
+        definitions.append(0)
+        readings.append(0)
+        compared.append(false)
+        index = index + 1
+    }
+    count_the_operands()
+    count_the_predecessors()
+    var block_index = 0
+    while block_index < function.blocks.count() {
+        var block = function.blocks[block_index]
+        convert_after(block)
+        block_index = block_index + 1
+    }
+    if next_register > function.register_count {
+        function.register_count = next_register
+    }
+    return function
+}
+
+func holds_decimals(): Boolean {
+    var block_index = 0
+    while block_index < function.blocks.count() {
+        var block = function.blocks[block_index]
+        if block.instructions.any(is_a_decimal) {
+            return true
+        }
+        block_index = block_index + 1
+    }
+    return false
+}
+
+func is_a_decimal(instruction: Compiler.Instruction): Boolean {
+    var is_decimal = instruction.class == LowIntermediaryRepresentation.Instructions.Decimal.Arithmetic
+    is_decimal = is_decimal or instruction.class == LowIntermediaryRepresentation.Instructions.Decimal.Compare
+    return is_decimal or instruction.class == LowIntermediaryRepresentation.Instructions.Decimal.Conversion
+}
+
+func count_the_operands() {
+    var block_index = 0
+    while block_index < function.blocks.count() {
+        var block = function.blocks[block_index]
+        var index = 0
+        while index < block.instructions.count() {
+            var instruction = block.instructions[index]
+            operands.read(instruction)
+            operands.defines.each(count_a_definition)
+            operands.uses.each(count_a_reading)
+            if instruction.class == LowIntermediaryRepresentation.Instructions.Compare {
+                compared[instruction.target] = true
+            }
+            index = index + 1
+        }
+        block_index = block_index + 1
+    }
+}
+
+func count_a_definition(register: Integer) {
+    var count = definitions[register]
+    crash count
+    definitions[register] = count + 1
+}
+
+func count_a_reading(register: Integer) {
+    var count = readings[register]
+    crash count
+    readings[register] = count + 1
+}
+
+func count_the_predecessors() {
+    var index = 0
+    while index < function.blocks.count() {
+        predecessors.append(0)
+        index = index + 1
+    }
+    var block_index = 0
+    while block_index < function.blocks.count() {
+        var block = function.blocks[block_index]
+        var last = block.instructions.last()
+        if last {
+            count_the_targets(last)
+        }
+        block_index = block_index + 1
+    }
+}
+
+func count_the_targets(last: Compiler.Instruction) {
+    if last.class == LowIntermediaryRepresentation.Instructions.Jump {
+        note_a_predecessor(last.block)
+    }
+    if last.class == LowIntermediaryRepresentation.Instructions.Branch {
+        note_a_predecessor(last.when_true)
+        note_a_predecessor(last.when_false)
+    }
+}
+
+func note_a_predecessor(block: Integer) {
+    var count = predecessors[block]
+    crash count
+    predecessors[block] = count + 1
+}
+
+func convert_after(block: LowIntermediaryRepresentation.LowBlock) {
+    var last = block.instructions.last()
+    fallback last
+    fallback last.class == LowIntermediaryRepresentation.Instructions.Branch
+    var condition = last.condition
+    fallback condition >= 0 and condition < compared.count()
+    fallback compared[condition] == true and definitions[condition] == 1
+    if converts(block, last.when_true, last.when_false, condition, true) {
+        replace_the_branch(block, last.when_true)
+        return
+    }
+    if converts(block, last.when_false, last.when_true, condition, false) {
+        replace_the_branch(block, last.when_false)
+    }
+}
+
+func replace_the_branch(block: LowIntermediaryRepresentation.LowBlock, side: Integer) {
+    var at = block.instructions.count() - 1
+    var jumped = LowIntermediaryRepresentation.Instructions.Jump(side)
+    block.instructions[at] = jumped
+}
+
+func converts(
+    before: LowIntermediaryRepresentation.LowBlock,
+    side_index: Integer,
+    after_index: Integer,
+    condition: Integer,
+    runs_when_true: Boolean,
+): Boolean {
+    fallback side_index != after_index and predecessors[side_index] == 1
+    var side = function.blocks[side_index]
+    crash side
+    var count = checks.operation_count(side.instructions)
+    fallback count >= 2 and count <= largest_side + 1
+    var last = side.instructions.last()
+    fallback jumps_to(last, after_index)
+    var bases = loaded_bases(before)
+    fallback reads_the_side(side, bases, condition)
+    rewrite(side, condition, runs_when_true)
+    return true
+}
+
+func jumps_to(last: Compiler.Instruction?, target: Integer): Boolean {
+    if last.class == LowIntermediaryRepresentation.Instructions.Jump {
+        return last.block == target
+    }
+    return false
+}
+
+func loaded_bases(block: LowIntermediaryRepresentation.LowBlock): List<Integer> {
+    var bases = List<Integer>()
+    var index = 0
+    while index < block.instructions.count() {
+        var instruction = block.instructions[index]
+        if instruction.class == LowIntermediaryRepresentation.Instructions.Load {
+            bases.append(instruction.address)
+        }
+        index = index + 1
+    }
+    return bases
+}
+
+func reads_the_side(side: LowIntermediaryRepresentation.LowBlock, bases: List<Integer>, condition: Integer): Boolean {
+    inside_definitions = Dictionary<Integer, Integer>()
+    inside_readings = Dictionary<Integer, Integer>()
+    chain_ops = List<Integer>()
+    runs_on_the_left = Dictionary<Integer, Boolean>()
+    chain_copies = List<Integer>()
+    refused = false
+    var last_index = side.instructions.count() - 1
+    var index = 0
+    while index < last_index {
+        var instruction = side.instructions[index]
+        check_an_instruction(instruction, bases)
+        operands.read(instruction)
+        operands.defines.each(note_inside_definition)
+        operands.uses.each(note_inside_reading)
+        index = index + 1
+    }
+    fallback not refused and not inside_definitions.contains(condition)
+    var defined = inside_definitions.keys()
+    var defined_index = 0
+    while defined_index < defined.count() {
+        var register = defined[defined_index]
+        if not is_a_temporary(register) {
+            check_a_definition(side, register)
+        }
+        defined_index = defined_index + 1
+    }
+    var temporary_index = 0
+    while temporary_index < defined.count() {
+        var register = defined[temporary_index]
+        if is_a_temporary(register) {
+            check_a_definition(side, register)
+        }
+        temporary_index = temporary_index + 1
+    }
+    return not refused
+}
+
+func check_an_instruction(instruction: Compiler.Instruction, bases: List<Integer>) {
+    switch instruction {
+        LowIntermediaryRepresentation.Instructions.Constant: return
+        LowIntermediaryRepresentation.Instructions.Copy: return
+        LowIntermediaryRepresentation.Instructions.Load: check_a_load(instruction, bases)
+        LowIntermediaryRepresentation.Instructions.Arithmetic: check_an_arithmetic(instruction)
+        LowIntermediaryRepresentation.Instructions.Check: return
+        LowIntermediaryRepresentation.Instructions.Compare: rule_out()
+        LowIntermediaryRepresentation.Instructions.Decimal.Compare: rule_out()
+        LowIntermediaryRepresentation.Instructions.Decimal.Conversion: rule_out()
+        LowIntermediaryRepresentation.Instructions.Store: rule_out()
+        LowIntermediaryRepresentation.Instructions.Call: rule_out()
+        LowIntermediaryRepresentation.Instructions.CallAt: rule_out()
+        LowIntermediaryRepresentation.Instructions.ForeignAddress: rule_out()
+        LowIntermediaryRepresentation.Instructions.DataAddress: rule_out()
+        LowIntermediaryRepresentation.Instructions.FunctionAddress: rule_out()
+        LowIntermediaryRepresentation.Instructions.Allocate: rule_out()
+        LowIntermediaryRepresentation.Instructions.Retain: rule_out()
+        LowIntermediaryRepresentation.Instructions.Free: rule_out()
+        LowIntermediaryRepresentation.Instructions.Resize: rule_out()
+        LowIntermediaryRepresentation.Instructions.CopyBytes: rule_out()
+        LowIntermediaryRepresentation.Instructions.OpenLibrary: rule_out()
+        LowIntermediaryRepresentation.Instructions.Jump: rule_out()
+        LowIntermediaryRepresentation.Instructions.Branch: rule_out()
+        LowIntermediaryRepresentation.Instructions.Return: rule_out()
+        LowIntermediaryRepresentation.Instructions.FrameAddress: rule_out()
+        LowIntermediaryRepresentation.Instructions.ThreadIdentity: rule_out()
+        LowIntermediaryRepresentation.Instructions.FrameRoom: rule_out()
+        LowIntermediaryRepresentation.Instructions.StartThread: rule_out()
+        LowIntermediaryRepresentation.Instructions.JoinThread: rule_out()
+        LowIntermediaryRepresentation.Instructions.AtomicAdd: rule_out()
+        LowIntermediaryRepresentation.Instructions.ImportCall: rule_out()
+        LowIntermediaryRepresentation.Instructions.CompareExchange: rule_out()
+        LowIntermediaryRepresentation.Instructions.Stop: rule_out()
+        LowIntermediaryRepresentation.Instructions.Exit: rule_out()
+        LowIntermediaryRepresentation.Instructions.VectorLoop: rule_out()
+        LowIntermediaryRepresentation.Instructions.Decimal.Arithmetic: rule_out()
+        LowIntermediaryRepresentation.Instructions.Select: rule_out()
+    }
+}
+
+func rule_out() {
+    refused = true
+}
+
+func check_a_load(loaded: LowIntermediaryRepresentation.Instructions.Load, bases: List<Integer>) {
+    var is_defined_inside = inside_definitions.contains(loaded.address)
+    var is_safe = loaded.cannot_fault or bases.contains(loaded.address)
+    if is_defined_inside or not is_safe {
+        rule_out()
+    }
+}
+
+func check_an_arithmetic(arithmetic: LowIntermediaryRepresentation.Instructions.Arithmetic) {
+    var operator = arithmetic.operator
+    var faults = operator == 'divide' or operator == 'remainder' or operator == 'square_root'
+    if faults {
+        rule_out()
+    }
+}
+
+func note_inside_definition(register: Integer) {
+    var before = inside_definitions[register]
+    var now = 1
+    if before {
+        now = before + 1
+    }
+    inside_definitions[register] = now
+}
+
+func note_inside_reading(register: Integer) {
+    var before = inside_readings[register]
+    var now = 1
+    if before {
+        now = before + 1
+    }
+    inside_readings[register] = now
+}
+
+func check_a_definition(side: LowIntermediaryRepresentation.LowBlock, register: Integer) {
+    var inside = inside_definitions[register]
+    crash inside
+    if inside != 1 {
+        rule_out()
+        return
+    }
+    var defining = defining_index(side, register)
+    var instruction = side.instructions[defining]
+    crash instruction
+    if is_a_temporary(register) {
+        check_a_temporary(side, defining)
+        return
+    }
+    fallback not accumulates_in(side, instruction, register, defining)
+    check_a_temporary(side, defining)
+}
+
+func accumulates_in(
+    side: LowIntermediaryRepresentation.LowBlock,
+    instruction: Compiler.Instruction,
+    held: Integer,
+    defining: Integer,
+): Boolean {
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Arithmetic {
+        return accumulates(side, instruction, held, defining)
+    }
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Copy {
+        return accumulates_through(side, instruction, held, defining)
+    }
+    return false
+}
+
+func accumulates_through(
+    side: LowIntermediaryRepresentation.LowBlock,
+    copied: LowIntermediaryRepresentation.Instructions.Copy,
+    held: Integer,
+    defining: Integer,
+): Boolean {
+    var source = copied.source
+    fallback inside_definitions.contains(source) and is_a_temporary(source)
+    var source_index = defining_index(side, source)
+    fallback source_index >= 0 and source_index < defining
+    var instruction = side.instructions[source_index]
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Arithmetic {
+        var reaches = accumulates(side, instruction, held, source_index)
+        if reaches {
+            chain_copies.append(held)
+        }
+        return reaches
+    }
+    return false
+}
+
+func is_unchained_checked(side: LowIntermediaryRepresentation.LowBlock, index: Integer): Boolean {
+    var instruction = side.instructions[index]
+    crash instruction
+    fallback checks.is_checked_at(side.instructions, index)
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Arithmetic {
+        return not chain_ops.contains(instruction.target)
+    }
+    return false
+}
+
+func is_a_temporary(register: Integer): Boolean {
+    var read_inside = inside_readings[register]
+    var inside_count = 0
+    if read_inside {
+        inside_count = read_inside
+    }
+    return definitions[register] == 1 and readings[register] == inside_count
+}
+
+func check_a_temporary(side: LowIntermediaryRepresentation.LowBlock, defining: Integer) {
+    if is_unchained_checked(side, defining) {
+        rule_out()
+    }
+}
+
+func defining_index(side: LowIntermediaryRepresentation.LowBlock, register: Integer): Integer {
+    var index = 0
+    while index < side.instructions.count() {
+        var instruction = side.instructions[index]
+        operands.read(instruction)
+        if operands.defines.contains(register) {
+            return index
+        }
+        index = index + 1
+    }
+    return -1
+}
+
+func accumulates(
+    side: LowIntermediaryRepresentation.LowBlock,
+    arithmetic: LowIntermediaryRepresentation.Instructions.Arithmetic,
+    held: Integer,
+    defining: Integer,
+): Boolean {
+    var found = List<Integer>()
+    found_sides = Dictionary<Integer, Boolean>()
+    var reaches = runs_from(side, arithmetic, held, defining, found)
+    if reaches {
+        found.each(keep_a_chain_op)
+    }
+    return reaches
+}
+
+func keep_a_chain_op(target: Integer) {
+    chain_ops.append(target)
+    var on_the_left = found_sides[target]
+    crash on_the_left
+    runs_on_the_left[target] = on_the_left
+}
+
+func runs_from(
+    side: LowIntermediaryRepresentation.LowBlock,
+    arithmetic: LowIntermediaryRepresentation.Instructions.Arithmetic,
+    held: Integer,
+    at: Integer,
+    found: List<Integer>,
+): Boolean {
+    var operator = arithmetic.operator
+    fallback operator == 'add' or operator == 'subtract'
+    found.append(arithmetic.target)
+    found_sides[arithmetic.target] = true
+    if is_the_run(side, arithmetic.left, held, at, found) {
+        return true
+    }
+    found_sides[arithmetic.target] = false
+    return operator == 'add' and is_the_run(side, arithmetic.right, held, at, found)
+}
+
+func is_the_run(
+    side: LowIntermediaryRepresentation.LowBlock,
+    register: Integer,
+    held: Integer,
+    before: Integer,
+    found: List<Integer>,
+): Boolean {
+    if register == held {
+        return true
+    }
+    fallback inside_definitions.contains(register) and is_a_temporary(register)
+    var defining = defining_index(side, register)
+    fallback defining >= 0 and defining < before
+    var instruction = side.instructions[defining]
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Arithmetic {
+        return runs_from(side, instruction, held, defining, found)
+    }
+    return false
+}
+
+func rewrite(side: LowIntermediaryRepresentation.LowBlock, condition: Integer, runs_when_true: Boolean) {
+    picking_condition = condition
+    picks_when_true = runs_when_true
+    condition_holds = true
+    var checking = LowOptimizationPasses.Operands()
+    var at = 0
+    while at < side.instructions.count() {
+        var inside = side.instructions[at]
+        checking.read(inside)
+        if checking.defines.contains(condition) {
+            condition_holds = false
+        }
+        at = at + 1
+    }
+    var made = List<Compiler.Instruction>()
+    var mask = new_register()
+    write_the_mask(made, mask, condition, runs_when_true)
+    var last_index = side.instructions.count() - 1
+    var index = 0
+    while index < last_index {
+        var instruction = side.instructions[index]
+        rewrite_an_instruction(made, instruction, mask)
+        index = index + 1
+    }
+    var last = side.instructions.last()
+    crash last
+    made.append(last)
+    side.instructions = made
+}
+
+func new_register(): Integer {
+    var made = next_register
+    next_register = next_register + 1
+    return made
+}
+
+func write_the_mask(made: List<Compiler.Instruction>, mask: Integer, condition: Integer, runs_when_true: Boolean) {
+    var number = new_register()
+    if runs_when_true {
+        var zero = LowIntermediaryRepresentation.Instructions.Constant(number, 0)
+        made.append(zero)
+        var negated = LowIntermediaryRepresentation.Instructions.Arithmetic(
+            mask,
+            'subtract',
+            number,
+            condition,
+            'bits_64',
+            true,
+            false,
+        )
+        made.append(negated)
+        return
+    }
+    var one = LowIntermediaryRepresentation.Instructions.Constant(number, 1)
+    made.append(one)
+    var lowered = LowIntermediaryRepresentation.Instructions.Arithmetic(
+        mask,
+        'subtract',
+        condition,
+        number,
+        'bits_64',
+        true,
+        false,
+    )
+    made.append(lowered)
+}
+
+func rewrite_an_instruction(
+    made: List<Compiler.Instruction>,
+    instruction: Compiler.Instruction,
+    mask: Integer,
+) {
+    operands.read(instruction)
+    if operands.defines.is_empty() {
+        made.append(instruction)
+        return
+    }
+    var defined = operands.defines[0]
+    crash defined
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Arithmetic and chain_ops.contains(defined) {
+        mask_the_addend(made, instruction, mask)
+        return
+    }
+    if is_a_temporary(defined) or chain_copies.contains(defined) {
+        made.append(instruction)
+        return
+    }
+    pick(made, instruction, defined, mask)
+}
+
+func mask_the_addend(
+    made: List<Compiler.Instruction>,
+    arithmetic: LowIntermediaryRepresentation.Instructions.Arithmetic,
+    mask: Integer,
+) {
+    var masked = new_register()
+    var run_side = runs_on_the_left[arithmetic.target]
+    crash run_side
+    var addend = arithmetic.left
+    if run_side {
+        addend = arithmetic.right
+    }
+    var cut = LowIntermediaryRepresentation.Instructions.Arithmetic(
+        masked,
+        'bits_and',
+        addend,
+        mask,
+        'bits_64',
+        true,
+        false,
+    )
+    made.append(cut)
+    if run_side {
+        arithmetic.right = masked
+    } else {
+        arithmetic.left = masked
+    }
+    made.append(arithmetic)
+}
+
+func pick(made: List<Compiler.Instruction>, instruction: Compiler.Instruction, held: Integer, mask: Integer) {
+    var fresh = new_register()
+    var retargeting = LowOptimizationPasses.Operands()
+    var retargeted = retargeting.retarget(instruction, held, fresh)
+    crash retargeted
+    made.append(instruction)
+    if condition_holds {
+        var when_true = fresh
+        var when_false = held
+        if not picks_when_true {
+            when_true = held
+            when_false = fresh
+        }
+        var selected = LowIntermediaryRepresentation.Instructions.Select(held, picking_condition, when_true, when_false)
+        made.append(selected)
+        return
+    }
+    var differing = new_register()
+    var apart = LowIntermediaryRepresentation.Instructions.Arithmetic(
+        differing,
+        'bits_xor',
+        fresh,
+        held,
+        'bits_64',
+        true,
+        false,
+    )
+    made.append(apart)
+    var kept = new_register()
+    var masked = LowIntermediaryRepresentation.Instructions.Arithmetic(
+        kept,
+        'bits_and',
+        differing,
+        mask,
+        'bits_64',
+        true,
+        false,
+    )
+    made.append(masked)
+    var picked = LowIntermediaryRepresentation.Instructions.Arithmetic(
+        held,
+        'bits_xor',
+        held,
+        kept,
+        'bits_64',
+        true,
+        false,
+    )
+    made.append(picked)
+}

@@ -1,0 +1,413 @@
+# ../../../PROOFS.md#state-every-pass-writes-before-reading-is-dead-after-a-fixed-point-loop
+
+var candidates = List<String>()
+var scratch = List<String>()
+var restored = List<String>()
+var entries = Dictionary<String, List<String>>()
+var is_settled = false
+var ended = false
+var current_key = ""
+var reason = ""
+var walk = ValueWalk()
+var group: PassGroup
+var flag: String
+
+func Scratch(starting_group: PassGroup, starting_flag: String) {
+    group = starting_group
+    flag = starting_flag
+}
+
+func proven(): String {
+    find_the_candidates()
+    find_the_restored()
+    var no_one = List<String>()
+    var pass_key = group.keys[0]
+    crash pass_key
+    entries[pass_key] = no_one
+    group.called_from_outside.each(enter_with_nothing)
+    is_settled = false
+    while not is_settled {
+        is_settled = true
+        group.keys.each(walk_a_function)
+    }
+    reason = ""
+    group.keys.each(check_a_function)
+    if not reason.is_empty() {
+        return reason
+    }
+    var index = 0
+    while index < candidates.count() {
+        var name = candidates[index]
+        if group.touched_outside.contains(name) {
+            var outside = group.touched_from[name]
+            crash outside
+            return "`{name}` is written by a pass and read outside the passes, in `{outside}`"
+        }
+        if not restored.contains(name) {
+            scratch.append(name)
+        }
+        index = index + 1
+    }
+    return ""
+}
+
+func enter_with_nothing(key: String) {
+    var no_one = List<String>()
+    entries[key] = no_one
+}
+
+func find_the_candidates() {
+    var index = 0
+    while index < group.keys.count() {
+        var key = group.keys[index]
+        var built = group.bodies[key]
+        crash built
+        var statements = walk.statements_in(built.body)
+        statements.each(note_a_candidate)
+        index = index + 1
+    }
+}
+
+func note_a_candidate(statement: Compiler.Statement) {
+    fallback statement.class == HighIntermediaryRepresentation.Statements.Assign.Attribute
+    fallback is_this(statement.object)
+    var name = statement.attribute.name
+    fallback name != flag and not candidates.contains(name)
+    candidates.append(name)
+}
+
+func find_the_restored() {
+    var bracketed = List<String>()
+    var unbracketed = List<String>()
+    var index = 0
+    while index < group.keys.count() {
+        var key = group.keys[index]
+        var built = group.bodies[key]
+        crash built
+        var blocks = blocks_in(built.body)
+        var block_index = 0
+        while block_index < blocks.count() {
+            var block = blocks[block_index]
+            sort_the_writes(block, bracketed, unbracketed)
+            block_index = block_index + 1
+        }
+        index = index + 1
+    }
+    index = 0
+    while index < bracketed.count() {
+        var name = bracketed[index]
+        if not unbracketed.contains(name) {
+            restored.append(name)
+        }
+        index = index + 1
+    }
+}
+
+func blocks_in(
+    block: HighIntermediaryRepresentation.Statements.Block,
+): List<HighIntermediaryRepresentation.Statements.Block> {
+    var found = List<HighIntermediaryRepresentation.Statements.Block>()
+    found.append(block)
+    var statements = walk.statements_in(block)
+    var index = 0
+    while index < statements.count() {
+        var statement = statements[index]
+        if statement.class == HighIntermediaryRepresentation.Statements.If {
+            found.append(statement.then_branch)
+            add_a_present_block(found, statement.else_branch)
+        }
+        if statement.class == HighIntermediaryRepresentation.Statements.While {
+            found.append(statement.body)
+        }
+        index = index + 1
+    }
+    return found
+}
+
+func add_a_present_block(
+    found: List<HighIntermediaryRepresentation.Statements.Block>,
+    block: HighIntermediaryRepresentation.Statements.Block?,
+) {
+    fallback block
+    found.append(block)
+}
+
+func sort_the_writes(
+    block: HighIntermediaryRepresentation.Statements.Block,
+    bracketed: List<String>,
+    unbracketed: List<String>,
+) {
+    var index = 0
+    while index < block.statements.count() {
+        var statement = block.statements[index]
+        var name = written_own_attribute(statement)
+        if not name.is_empty() and candidates.contains(name) {
+            if is_bracketed(block, index, name) {
+                if not bracketed.contains(name) {
+                    bracketed.append(name)
+                }
+            } else if not unbracketed.contains(name) {
+                unbracketed.append(name)
+            }
+        }
+        index = index + 1
+    }
+}
+
+func written_own_attribute(statement: Compiler.Statement): String {
+    fallback statement.class == HighIntermediaryRepresentation.Statements.Assign.Attribute
+    fallback is_this(statement.object)
+    return statement.attribute.name
+}
+
+func is_bracketed(block: HighIntermediaryRepresentation.Statements.Block, place: Integer, name: String): Boolean {
+    var saved = ""
+    var saved_at = place - 1
+    while saved_at >= 0 and saved.is_empty() {
+        var statement = block.statements[saved_at]
+        crash statement
+        saved = saving_local(statement, name)
+        if saved.is_empty() {
+            saved_at = saved_at - 1
+        }
+    }
+    fallback not saved.is_empty()
+    var written = block.statements[place]
+    crash written
+    if puts_back(written, name, saved) {
+        return no_return_between(block, saved_at, place)
+    }
+    var put_back = place + 1
+    while put_back < block.statements.count() {
+        var statement = block.statements[put_back]
+        if puts_back(statement, name, saved) {
+            return no_return_between(block, saved_at, put_back)
+        }
+        put_back = put_back + 1
+    }
+    return false
+}
+
+func saving_local(statement: Compiler.Statement, name: String): String {
+    fallback statement.class == HighIntermediaryRepresentation.Statements.Declare
+    fallback statement.value
+    fallback statement.value.class == HighIntermediaryRepresentation.Values.AttributeRead
+    fallback is_this(statement.value.object) and statement.value.attribute.name == name
+    return statement.name
+}
+
+func puts_back(statement: Compiler.Statement, name: String, saved: String): Boolean {
+    fallback written_own_attribute(statement) == name
+    fallback statement.class == HighIntermediaryRepresentation.Statements.Assign.Attribute
+    fallback statement.value
+    fallback statement.value.class == HighIntermediaryRepresentation.Values.LocalRead
+    return statement.value.name == saved
+}
+
+func no_return_between(block: HighIntermediaryRepresentation.Statements.Block, first: Integer, last: Integer): Boolean {
+    var index = first
+    while index <= last {
+        var statement = block.statements[index]
+        crash statement
+        fallback not ends_anywhere(statement)
+        index = index + 1
+    }
+    return true
+}
+
+func ends_anywhere(statement: Compiler.Statement): Boolean {
+    if ends_here(statement) {
+        return true
+    }
+    var inner = List<Compiler.Statement>()
+    walk.add_inner_statements(inner, statement)
+    return inner.any(ends_here)
+}
+
+func ends_here(statement: Compiler.Statement): Boolean {
+    if statement.class == HighIntermediaryRepresentation.Statements.Return {
+        return true
+    }
+    return statement.class == HighIntermediaryRepresentation.Statements.Stop
+}
+
+func walk_a_function(key: String) {
+    var entered = entries[key]
+    fallback entered
+    current_key = key
+    var built = group.bodies[key]
+    crash built
+    var defined = entered.copy()
+    walk_a_block(built.body, defined, false)
+}
+
+func check_a_function(key: String) {
+    fallback reason.is_empty()
+    var entered = entries[key]
+    fallback entered
+    current_key = key
+    var built = group.bodies[key]
+    crash built
+    var defined = entered.copy()
+    walk_a_block(built.body, defined, true)
+}
+
+func walk_a_block(block: HighIntermediaryRepresentation.Statements.Block?, defined: List<String>, is_checked: Boolean) {
+    ended = false
+    fallback block
+    var index = 0
+    while index < block.statements.count() and not ended {
+        var statement = block.statements[index]
+        walk_a_statement(statement, defined, is_checked)
+        index = index + 1
+    }
+}
+
+func walk_a_statement(statement: Compiler.Statement, defined: List<String>, is_checked: Boolean) {
+    var own = walk.values_of(statement)
+    read_the_values(own, defined, is_checked)
+    if statement.class == HighIntermediaryRepresentation.Statements.If {
+        walk_branches(statement, defined, is_checked)
+        return
+    }
+    if statement.class == HighIntermediaryRepresentation.Statements.While {
+        var inside = defined.copy()
+        walk_a_block(statement.body, inside, is_checked)
+        ended = false
+        return
+    }
+    if statement.class == HighIntermediaryRepresentation.Statements.Block {
+        walk_a_block(statement, defined, is_checked)
+        return
+    }
+    ended = ends_here(statement)
+    var name = written_own_attribute(statement)
+    if candidates.contains(name) and not defined.contains(name) {
+        defined.append(name)
+    }
+}
+
+func walk_branches(branch: HighIntermediaryRepresentation.Statements.If, defined: List<String>, is_checked: Boolean) {
+    var after_then = defined.copy()
+    walk_a_block(branch.then_branch, after_then, is_checked)
+    var then_ends = ended
+    var after_else = defined.copy()
+    ended = false
+    if branch.else_branch {
+        walk_a_block(branch.else_branch, after_else, is_checked)
+    }
+    var else_ends = ended
+    ended = then_ends and else_ends
+    if then_ends {
+        replace_with(defined, after_else)
+        return
+    }
+    if else_ends {
+        replace_with(defined, after_then)
+        return
+    }
+    var both = List<String>()
+    var index = 0
+    while index < after_then.count() {
+        var name = after_then[index]
+        if after_else.contains(name) {
+            both.append(name)
+        }
+        index = index + 1
+    }
+    replace_with(defined, both)
+}
+
+func replace_with(defined: List<String>, kept: List<String>) {
+    defined.clear()
+    kept.each(defined.append)
+}
+
+func read_the_values(values: List<Compiler.Value>, defined: List<String>, is_checked: Boolean) {
+    var quiet = quiet_objects(values)
+    var index = 0
+    while index < values.count() {
+        var value = values[index]
+        if is_checked and value.class == HighIntermediaryRepresentation.Values.AttributeRead {
+            check_a_read(value, defined, quiet)
+        }
+        enter_a_callee(value, defined)
+        index = index + 1
+    }
+}
+
+func check_a_read(
+    read: HighIntermediaryRepresentation.Values.AttributeRead,
+    defined: List<String>,
+    quiet: List<String>,
+) {
+    fallback reason.is_empty()
+    fallback is_this(read.object)
+    var name = read.attribute.name
+    fallback candidates.contains(name) and not restored.contains(name)
+    fallback not defined.contains(name)
+    if quiet.contains(name) {
+        quiet.remove(name)
+        return
+    }
+    reason = "`{name}` may be read in `{current_key}` before the pass writes it"
+}
+
+# ../../../PROOFS.md#state-every-pass-writes-before-reading-is-dead-after-a-fixed-point-loop
+func quiet_objects(values: List<Compiler.Value>): List<String> {
+    var found = List<String>()
+    var index = 0
+    while index < values.count() {
+        var value = values[index]
+        if value.class == HighIntermediaryRepresentation.Values.Call {
+            add_a_quiet_object(found, value)
+        }
+        index = index + 1
+    }
+    return found
+}
+
+func add_a_quiet_object(found: List<String>, call: HighIntermediaryRepresentation.Values.Call) {
+    fallback call.receiver
+    fallback call.receiver.class == HighIntermediaryRepresentation.Values.AttributeRead
+    fallback is_this(call.receiver.object)
+    var key = call.function.key()
+    var called = group.bodies[key]
+    fallback called
+    var inside = walk.values_in(called.body)
+    fallback not inside.any(is_a_this_read)
+    found.append(call.receiver.attribute.name)
+}
+
+func is_a_this_read(value: Compiler.Value): Boolean {
+    return value.class == HighIntermediaryRepresentation.Values.ThisRead
+}
+
+func enter_a_callee(value: Compiler.Value, defined: List<String>) {
+    var key = group.own_function_reached(value)
+    fallback not key.is_empty()
+    var entered = entries[key]
+    if not entered {
+        var first = defined.copy()
+        entries[key] = first
+        is_settled = false
+        return
+    }
+    var kept = List<String>()
+    var index = 0
+    while index < entered.count() {
+        var name = entered[index]
+        if defined.contains(name) {
+            kept.append(name)
+        }
+        index = index + 1
+    }
+    fallback kept.count() != entered.count()
+    entries[key] = kept
+    is_settled = false
+}
+
+func is_this(value: Compiler.Value?): Boolean {
+    fallback value
+    return value.class == HighIntermediaryRepresentation.Values.ThisRead
+}

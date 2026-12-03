@@ -1,0 +1,1556 @@
+var function = LowIntermediaryRepresentation.LowFunction("", 0)
+var operands = LowOptimizationPasses.Operands()
+var checks = LowIntermediaryRepresentation.Checks()
+var flow = LowOptimizationPasses.Flow()
+var block_count = 0
+var dominators = List<Boolean>()
+var definitions = List<Integer>()
+var inside = List<Boolean>()
+var defined_inside = List<Boolean>()
+var largest_function = 400
+var header = 0
+var preheader = 0
+var touches_memory = false
+var counts_objects = false
+var uses_threads = false
+var locked_owners = List<String>()
+var shared_owners = List<String>()
+var latch_block = 0
+var writes_outside_regions = false
+var stored_regions = List<String>()
+var tested_inside = List<Boolean>()
+var register_total = 0
+var defining = List<Compiler.Instruction?>()
+var checked_defining = List<Boolean>()
+var regions = List<String>()
+var region_bases = List<Integer>()
+var region_offsets = List<Integer>()
+var region_widths = List<LowIntermediaryRepresentation.Instructions.Load.Width>()
+var region_signs = List<Boolean>()
+var region_stored = List<Boolean>()
+var region_loaded = List<Boolean>()
+var region_refused = List<Boolean>()
+var region_plain = List<Boolean>()
+var region_by_place = List<Boolean>()
+var alias_names = List<String>()
+var alias_entries = List<Integer>()
+var promotes = true
+var quiet_labels = List<Integer>()
+var cold = List<Boolean>()
+var noting_block = 0
+var crosses_any = false
+var promoted_headers = List<Integer>()
+var promoted_regions = List<String>()
+var moved_in_the_round = false
+
+func Pass(starting_function: LowIntermediaryRepresentation.LowFunction) {
+    function = starting_function
+}
+
+func transformed(): LowIntermediaryRepresentation.LowFunction {
+    block_count = function.blocks.count()
+    if function.is_resumable or block_count > largest_function or block_count < 2 {
+        return function
+    }
+    if not quiet_labels.is_empty() {
+        test_the_quiet_singletons_before_their_loops()
+        block_count = function.blocks.count()
+    }
+    flow.find_the_edges(function)
+    find_the_dominators()
+    count_the_definitions()
+    promoted_headers.clear()
+    promoted_regions.clear()
+    moved_in_the_round = true
+    while moved_in_the_round {
+        moved_in_the_round = false
+        var block_index = 0
+        while block_index < block_count {
+            hoist_the_loops_ending_at(block_index)
+            block_index = block_index + 1
+        }
+    }
+    return function
+}
+
+# ../../../OPTIMIZATIONS.md#every-loop-after-lowering-settles-with-no-round-limit
+func test_the_quiet_singletons_before_their_loops() {
+    var changed = true
+    while changed {
+        block_count = function.blocks.count()
+        flow.find_the_edges(function)
+        find_the_dominators()
+        changed = tested_one_before_its_loop()
+    }
+}
+
+func tested_one_before_its_loop(): Boolean {
+    var latch = 0
+    while latch < block_count {
+        var leaving = flow.successors[latch]
+        crash leaving
+        var index = 0
+        while index < leaving.count() {
+            var target = leaving[index]
+            if dominates(target, latch) and tested_before_the_loop(target, latch) {
+                return true
+            }
+            index = index + 1
+        }
+        latch = latch + 1
+    }
+    return false
+}
+
+func tested_before_the_loop(loop_header: Integer, latch: Integer): Boolean {
+    header = loop_header
+    find_the_body(latch)
+    fallback find_the_preheader()
+    var block_index = 0
+    while block_index < block_count {
+        var block = function.blocks[block_index]
+        crash block
+        if inside[block_index] == true and moved_a_quiet_test(block) {
+            return true
+        }
+        block_index = block_index + 1
+    }
+    return false
+}
+
+func moved_a_quiet_test(block: LowIntermediaryRepresentation.LowBlock): Boolean {
+    var last = block.instructions.last()
+    if last.class == LowIntermediaryRepresentation.Instructions.Branch {
+        return moved_the_test_of(block, last)
+    }
+    return false
+}
+
+func moved_the_test_of(
+    block: LowIntermediaryRepresentation.LowBlock,
+    last: LowIntermediaryRepresentation.Instructions.Branch,
+): Boolean {
+    var making = function.blocks[last.when_true]
+    crash making
+    fallback making.instructions.count() == 2
+    var called = making.instructions[0]
+    var leaving = making.instructions[1]
+    var label = slot_tested_in(block)
+    fallback label >= 0 and quiet_labels.contains(label)
+    var maker = maker_of(called, leaving, last.when_false, label)
+    fallback not maker.is_empty()
+    var after = last.when_false
+    var count = block.instructions.count()
+    var straight = LowIntermediaryRepresentation.Instructions.Jump(after)
+    block.instructions[count - 1] = straight
+    var skipped = List<Compiler.Instruction>()
+    var gone_on = LowIntermediaryRepresentation.Instructions.Jump(after)
+    skipped.append(gone_on)
+    making.instructions = skipped
+    mark_the_slot_load(block, label)
+    test_in_the_preheader(label, maker)
+    return true
+}
+
+func slot_tested_in(block: LowIntermediaryRepresentation.LowBlock): Integer {
+    var index = block.instructions.count() - 1
+    while index >= 0 {
+        var instruction = block.instructions[index]
+        if instruction.class == LowIntermediaryRepresentation.Instructions.DataAddress {
+            return instruction.label
+        }
+        index = index - 1
+    }
+    return -1
+}
+
+func maker_of(
+    called: Compiler.Instruction,
+    leaving: Compiler.Instruction,
+    after: Integer,
+    label: Integer,
+): String {
+    if leaving.class == LowIntermediaryRepresentation.Instructions.Jump {
+        fallback leaving.block == after
+        return maker_named(called, label)
+    }
+    return ""
+}
+
+func maker_named(called: Compiler.Instruction, label: Integer): String {
+    if called.class == LowIntermediaryRepresentation.Instructions.Call {
+        return maker_called(called, label)
+    }
+    return ""
+}
+
+func maker_called(called: LowIntermediaryRepresentation.Instructions.Call, label: Integer): String {
+    var named = called.function.starts_with("_make_") and called.function.ends_with("${label}")
+    if named and called.arguments.is_empty() {
+        return called.function
+    }
+    return ""
+}
+
+func mark_the_slot_load(block: LowIntermediaryRepresentation.LowBlock, label: Integer) {
+    var slot = -1
+    var index = 0
+    while index < block.instructions.count() {
+        var instruction = block.instructions[index]
+        if instruction.class == LowIntermediaryRepresentation.Instructions.DataAddress {
+            slot = slot_of(instruction, label, slot)
+        }
+        if instruction.class == LowIntermediaryRepresentation.Instructions.Load {
+            mark_if_the_slot(instruction, slot)
+        }
+        index = index + 1
+    }
+}
+
+func slot_of(
+    addressed: LowIntermediaryRepresentation.Instructions.DataAddress,
+    label: Integer,
+    known: Integer,
+): Integer {
+    if addressed.label == label {
+        return addressed.target
+    }
+    return known
+}
+
+func mark_if_the_slot(loaded: LowIntermediaryRepresentation.Instructions.Load, slot: Integer) {
+    if slot >= 0 and loaded.address == slot and loaded.offset == 0 and loaded.width == 'bits_64' {
+        loaded.is_invariant = true
+    }
+}
+
+func test_in_the_preheader(label: Integer, maker: String) {
+    var first = operands.most_register_of(function)
+    var slot = first
+    var object = first + 1
+    var zero = first + 2
+    var missing = first + 3
+    if function.register_count < first + 4 {
+        function.register_count = first + 4
+    }
+    var testing_index = function.blocks.count()
+    var making_index = testing_index + 1
+    var entering_index = testing_index + 2
+    var testing = LowIntermediaryRepresentation.LowBlock()
+    var addressed = LowIntermediaryRepresentation.Instructions.DataAddress(slot, label)
+    testing.instructions.append(addressed)
+    var loaded = LowIntermediaryRepresentation.Instructions.Load(object, slot, 0, 'bits_64', true, "", false)
+    testing.instructions.append(loaded)
+    var nothing = LowIntermediaryRepresentation.Instructions.Constant(zero, 0)
+    testing.instructions.append(nothing)
+    var compared = LowIntermediaryRepresentation.Instructions.Compare(missing, 'equal', object, zero, true)
+    testing.instructions.append(compared)
+    var test = LowIntermediaryRepresentation.Instructions.Branch(missing, making_index, entering_index)
+    testing.instructions.append(test)
+    var making = LowIntermediaryRepresentation.LowBlock()
+    var no_arguments = List<Integer>()
+    var called = LowIntermediaryRepresentation.Instructions.Call(-1, maker, no_arguments, -1, false)
+    making.instructions.append(called)
+    var made = LowIntermediaryRepresentation.Instructions.Jump(entering_index)
+    making.instructions.append(made)
+    var entered = LowIntermediaryRepresentation.LowBlock()
+    var back = LowIntermediaryRepresentation.Instructions.Jump(header)
+    entered.instructions.append(back)
+    var entering = function.blocks[preheader]
+    crash entering
+    var into_the_test = LowIntermediaryRepresentation.Instructions.Jump(testing_index)
+    var last = entering.instructions.last()
+    var ends = false
+    if last {
+        ends = flow.ends_the_block(last)
+    }
+    if ends {
+        var count = entering.instructions.count()
+        entering.instructions[count - 1] = into_the_test
+    } else {
+        entering.instructions.append(into_the_test)
+    }
+    function.blocks.append(testing)
+    function.blocks.append(making)
+    function.blocks.append(entered)
+}
+
+func dominates(dominator: Integer, block_index: Integer): Boolean {
+    return dominators[block_index * block_count + dominator] == true
+}
+
+func find_the_dominators() {
+    dominators.clear()
+    var total = block_count * block_count
+    var index = 0
+    while index < total {
+        dominators.append(index >= block_count)
+        index = index + 1
+    }
+    dominators[0] = true
+    var changed = true
+    while changed {
+        changed = false
+        var block_index = 1
+        while block_index < block_count {
+            if narrow_the_dominators(block_index) {
+                changed = true
+            }
+            block_index = block_index + 1
+        }
+    }
+}
+
+func narrow_the_dominators(block_index: Integer): Boolean {
+    var coming = flow.predecessors_of(block_index)
+    var changed = false
+    var candidate = 0
+    while candidate < block_count {
+        var slot = block_index * block_count + candidate
+        var now = dominators[slot] == true
+        if now and candidate != block_index {
+            var kept = coming.count() > 0
+            var index = 0
+            while index < coming.count() {
+                var predecessor = coming[index]
+                if not dominates(candidate, predecessor) {
+                    kept = false
+                }
+                index = index + 1
+            }
+            if not kept {
+                dominators[slot] = false
+                changed = true
+            }
+        }
+        candidate = candidate + 1
+    }
+    return changed
+}
+
+func count_the_definitions() {
+    var register_total_found = operands.most_register_of(function)
+    definitions.clear()
+    defined_inside.clear()
+    tested_inside.clear()
+    defining.clear()
+    checked_defining.clear()
+    var index = 0
+    while index < register_total_found {
+        var implicit = 0
+        if index < function.parameter_count {
+            implicit = 1
+        }
+        definitions.append(implicit)
+        defined_inside.append(false)
+        tested_inside.append(false)
+        defining.append(null)
+        checked_defining.append(false)
+        index = index + 1
+    }
+    register_total = register_total_found
+    var block_index = 0
+    while block_index < function.blocks.count() {
+        var block = function.blocks[block_index]
+        var instruction_index = 0
+        while instruction_index < block.instructions.count() {
+            var instruction = block.instructions[instruction_index]
+            operands.read(instruction)
+            operands.defines.each(count_a_definition)
+            if operands.defines.count() == 1 {
+                var defined = operands.defines[0]
+                crash defined
+                defining[defined] = instruction
+                checked_defining[defined] = checks.is_checked_at(block.instructions, instruction_index)
+            }
+            instruction_index = instruction_index + 1
+        }
+        block_index = block_index + 1
+    }
+}
+
+func count_a_definition(register: Integer) {
+    var count = definitions[register]
+    crash count
+    definitions[register] = count + 1
+}
+
+func hoist_the_loops_ending_at(latch: Integer) {
+    var leaving = flow.successors[latch]
+    crash leaving
+    var index = 0
+    while index < leaving.count() {
+        var target = leaving[index]
+        if dominates(target, latch) {
+            hoist_the_loop(target, latch)
+        }
+        index = index + 1
+    }
+}
+
+# ../../../OPTIMIZATIONS.md#every-loop-after-lowering-settles-with-no-round-limit
+func hoist_the_loop(loop_header: Integer, latch: Integer) {
+    header = loop_header
+    latch_block = latch
+    find_the_body(latch)
+    fallback find_the_preheader()
+    study_the_body()
+    var moved_any = true
+    while moved_any {
+        moved_any = false
+        var block_index = 0
+        while block_index < block_count {
+            if inside[block_index] == true and hoisted_from(block_index) {
+                moved_any = true
+            }
+            block_index = block_index + 1
+        }
+    }
+    promote_the_regions()
+}
+
+func promote_the_regions() {
+    regions.clear()
+    region_bases.clear()
+    region_offsets.clear()
+    region_widths.clear()
+    region_signs.clear()
+    region_stored.clear()
+    region_loaded.clear()
+    region_refused.clear()
+    region_plain.clear()
+    region_by_place.clear()
+    alias_names.clear()
+    alias_entries.clear()
+    promotes = true
+    crosses_any = false
+    find_the_cold_blocks()
+    var block_index = 0
+    while block_index < block_count {
+        if inside[block_index] == true {
+            var block = function.blocks[block_index]
+            crash block
+            noting_block = block_index
+            block.instructions.each(note_a_region)
+        }
+        block_index = block_index + 1
+    }
+    fallback promotes and leaves_only_into_its_own_exits()
+    fallback not region_plain.contains(true) or plain_places_hold()
+    var index = 0
+    while index < regions.count() {
+        if is_promotable(index) and not was_promoted(index) and has_a_safe_base(index) {
+            promote_a_region(index)
+        }
+        index = index + 1
+    }
+}
+
+# ../../../OPTIMIZATIONS.md#an-attribute-a-loop-updates-lives-in-a-register-until-the-loop-ends
+func plain_places_hold(): Boolean {
+    fallback not uses_threads
+    var base = region_bases[0]
+    var index = 0
+    while index < regions.count() {
+        fallback region_bases[index] == base
+        fallback region_plain[index] != true or region_refused[index] != true
+        var other = index + 1
+        while other < regions.count() {
+            fallback not places_overlap(index, other)
+            other = other + 1
+        }
+        index = index + 1
+    }
+    return true
+}
+
+func places_overlap(first: Integer, second: Integer): Boolean {
+    var first_start = region_offsets[first]
+    var second_start = region_offsets[second]
+    var first_width = region_widths[first]
+    var second_width = region_widths[second]
+    crash first_start
+    crash second_start
+    crash first_width
+    crash second_width
+    var first_bytes = bits_in(first_width) / 8
+    var second_bytes = bits_in(second_width) / 8
+    return first_start < second_start + second_bytes and second_start < first_start + first_bytes
+}
+
+func is_promotable(index: Integer): Boolean {
+    var region = regions[index]
+    crash region
+    fallback region_refused[index] != true
+    fallback not crosses_any or no_other_thread_writes(region)
+    return region_stored[index] == true or crosses_any
+}
+
+func was_promoted(index: Integer): Boolean {
+    var region = regions[index]
+    crash region
+    var position = 0
+    while position < promoted_regions.count() {
+        if promoted_headers[position] == header and promoted_regions[position] == region {
+            return true
+        }
+        position = position + 1
+    }
+    return false
+}
+
+# ../../../OPTIMIZATIONS.md#an-attribute-a-loop-updates-lives-in-a-register-until-the-loop-ends
+func find_the_cold_blocks() {
+    cold.clear()
+    var block_index = 0
+    while block_index < block_count {
+        var rare = inside[block_index] == true and not dominates(block_index, latch_block)
+        cold.append(rare)
+        block_index = block_index + 1
+    }
+    block_index = 0
+    while block_index < block_count {
+        if inside[block_index] == true {
+            warm_the_inner_loops_ending_at(block_index)
+        }
+        block_index = block_index + 1
+    }
+}
+
+func warm_the_inner_loops_ending_at(source: Integer) {
+    var leaving = flow.successors[source]
+    crash leaving
+    var index = 0
+    while index < leaving.count() {
+        var target = leaving[index]
+        if target != header and inside[target] == true and dominates(target, source) {
+            warm_the_inner_loop(target, source)
+        }
+        index = index + 1
+    }
+}
+
+func warm_the_inner_loop(inner_header: Integer, inner_latch: Integer) {
+    var seen = List<Boolean>()
+    var index = 0
+    while index < block_count {
+        seen.append(false)
+        index = index + 1
+    }
+    cold[inner_header] = false
+    seen[inner_header] = true
+    var waiting = List<Integer>()
+    waiting.append(inner_latch)
+    while not waiting.is_empty() {
+        var taken = waiting.remove_last()
+        crash taken
+        if seen[taken] != true {
+            seen[taken] = true
+            cold[taken] = false
+            var coming = flow.predecessors_of(taken)
+            var coming_index = 0
+            while coming_index < coming.count() {
+                var predecessor = coming[coming_index]
+                waiting.append(predecessor)
+                coming_index = coming_index + 1
+            }
+        }
+    }
+}
+
+func crosses_the_held(instruction: Compiler.Instruction, block_index: Integer): Boolean {
+    fallback cold[block_index] == true
+    switch instruction {
+        LowIntermediaryRepresentation.Instructions.Call: return true
+        LowIntermediaryRepresentation.Instructions.CallAt: return true
+        LowIntermediaryRepresentation.Instructions.ImportCall: return true
+        LowIntermediaryRepresentation.Instructions.Allocate: return true
+        LowIntermediaryRepresentation.Instructions.Resize: return true
+        LowIntermediaryRepresentation.Instructions.CopyBytes: return true
+        LowIntermediaryRepresentation.Instructions.Retain: return true
+        LowIntermediaryRepresentation.Instructions.Load: return instruction.region.is_empty() and not instruction.is_swapped
+        LowIntermediaryRepresentation.Instructions.Store: return instruction.region.is_empty() and not instruction.is_swapped
+        LowIntermediaryRepresentation.Instructions.Constant: return false
+        LowIntermediaryRepresentation.Instructions.Copy: return false
+        LowIntermediaryRepresentation.Instructions.Arithmetic: return false
+        LowIntermediaryRepresentation.Instructions.Check: return false
+        LowIntermediaryRepresentation.Instructions.Compare: return false
+        LowIntermediaryRepresentation.Instructions.Decimal.Arithmetic: return false
+        LowIntermediaryRepresentation.Instructions.Decimal.Compare: return false
+        LowIntermediaryRepresentation.Instructions.Decimal.Conversion: return false
+        LowIntermediaryRepresentation.Instructions.ForeignAddress: return false
+        LowIntermediaryRepresentation.Instructions.DataAddress: return false
+        LowIntermediaryRepresentation.Instructions.FunctionAddress: return false
+        LowIntermediaryRepresentation.Instructions.Free: return frees_its_own(instruction.pointer)
+        LowIntermediaryRepresentation.Instructions.OpenLibrary: return false
+        LowIntermediaryRepresentation.Instructions.Jump: return false
+        LowIntermediaryRepresentation.Instructions.Branch: return false
+        LowIntermediaryRepresentation.Instructions.Return: return false
+        LowIntermediaryRepresentation.Instructions.FrameAddress: return false
+        LowIntermediaryRepresentation.Instructions.ThreadIdentity: return false
+        LowIntermediaryRepresentation.Instructions.FrameRoom: return false
+        LowIntermediaryRepresentation.Instructions.StartThread: return false
+        LowIntermediaryRepresentation.Instructions.JoinThread: return false
+        LowIntermediaryRepresentation.Instructions.AtomicAdd: return false
+        LowIntermediaryRepresentation.Instructions.CompareExchange: return false
+        LowIntermediaryRepresentation.Instructions.Stop: return instruction.continues
+        LowIntermediaryRepresentation.Instructions.Exit: return true
+        LowIntermediaryRepresentation.Instructions.VectorLoop: return false
+        LowIntermediaryRepresentation.Instructions.Select: return false
+    }
+}
+
+func note_a_region(instruction: Compiler.Instruction) {
+    switch instruction {
+        LowIntermediaryRepresentation.Instructions.Load: note_a_load_place(instruction)
+        LowIntermediaryRepresentation.Instructions.Store: note_a_store_place(instruction)
+        LowIntermediaryRepresentation.Instructions.Constant: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.Copy: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.Arithmetic: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.Check: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.Compare: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.Decimal.Arithmetic: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.Decimal.Compare: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.Decimal.Conversion: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.Call: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.CallAt: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.ForeignAddress: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.DataAddress: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.FunctionAddress: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.Allocate: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.Retain: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.Free: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.Resize: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.CopyBytes: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.OpenLibrary: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.Jump: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.Branch: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.Return: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.FrameAddress: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.ThreadIdentity: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.FrameRoom: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.StartThread: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.JoinThread: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.AtomicAdd: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.ImportCall: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.CompareExchange: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.Stop: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.Exit: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.VectorLoop: note_a_plain(instruction)
+        LowIntermediaryRepresentation.Instructions.Select: note_a_plain(instruction)
+    }
+}
+
+func frees_its_own(pointer: Integer): Boolean {
+    return pointer >= 0 and pointer < defined_inside.count() and defined_inside[pointer] == true
+}
+
+func note_a_plain(instruction: Compiler.Instruction) {
+    fallback not reads_only(instruction)
+    if crosses_the_held(instruction, noting_block) {
+        crosses_any = true
+        return
+    }
+    promotes = false
+}
+
+func note_a_load_place(loaded: LowIntermediaryRepresentation.Instructions.Load) {
+    if loaded.is_swapped {
+        promotes = false
+        return
+    }
+    if crosses_the_held(loaded, noting_block) {
+        crosses_any = true
+        return
+    }
+    note_a_place(loaded.region, loaded.address, loaded.offset, loaded.width, loaded.is_signed, false)
+}
+
+func note_a_store_place(stored: LowIntermediaryRepresentation.Instructions.Store) {
+    if stored.is_swapped {
+        promotes = false
+        return
+    }
+    if crosses_the_held(stored, noting_block) {
+        crosses_any = true
+        return
+    }
+    note_a_place(stored.region, stored.address, stored.offset, stored.width, true, true)
+}
+
+func note_a_place(
+    region: String,
+    address: Integer,
+    offset: Integer,
+    width: LowIntermediaryRepresentation.Instructions.Load.Width,
+    signed: Boolean,
+    stores: Boolean,
+) {
+    var plain = region.is_empty()
+    var named = region
+    if plain {
+        named = "@ r{address} + {offset}"
+    }
+    var every_pass = dominates(noting_block, latch_block)
+    var found = entry_named(named)
+    if not found {
+        found = entry_at(address, offset)
+        if found {
+            join_the_entry(found, named, plain, every_pass)
+        }
+    }
+    if not found {
+        regions.append(named)
+        region_bases.append(address)
+        region_offsets.append(offset)
+        region_widths.append(width)
+        region_signs.append(signed)
+        region_stored.append(stores)
+        region_loaded.append(not stores)
+        region_plain.append(plain)
+        region_by_place.append(plain)
+        var outside = address >= 0 and address < defined_inside.count() and defined_inside[address] != true
+        var held = outside and (plain and every_pass or not plain and may_hold_in_a_register(region))
+        region_refused.append(not held)
+        return
+    }
+    var same_place = region_bases[found] == address and region_offsets[found] == offset
+    if not same_place or region_widths[found] != width or plain and not every_pass {
+        region_refused[found] = true
+    }
+    if not same_place {
+        rule_out_the_entry_at(address, offset)
+    }
+    if stores {
+        region_stored[found] = true
+    } else {
+        note_a_loaded_sign(found, signed)
+    }
+}
+
+func entry_named(named: String): Integer? {
+    var found = regions.index_of(named)
+    if found {
+        return found
+    }
+    var alias = alias_names.index_of(named)
+    fallback alias
+    return alias_entries[alias]
+}
+
+func rule_out_the_entry_at(address: Integer, offset: Integer) {
+    var other = entry_at(address, offset)
+    fallback other
+    region_refused[other] = true
+}
+
+func entry_at(address: Integer, offset: Integer): Integer? {
+    var index = 0
+    while index < regions.count() {
+        if region_bases[index] == address and region_offsets[index] == offset {
+            return index
+        }
+        index = index + 1
+    }
+    return null
+}
+
+# ../../../OPTIMIZATIONS.md#an-attribute-a-loop-updates-lives-in-a-register-until-the-loop-ends
+func join_the_entry(found: Integer, named: String, plain: Boolean, every_pass: Boolean) {
+    region_by_place[found] = true
+    alias_names.append(named)
+    alias_entries.append(found)
+    if plain {
+        region_plain[found] = true
+        if not every_pass {
+            region_refused[found] = true
+        }
+    } else if not may_hold_in_a_register(named) {
+        region_refused[found] = true
+    }
+}
+
+func note_a_loaded_sign(found: Integer, signed: Boolean) {
+    if region_loaded[found] != true {
+        region_loaded[found] = true
+        region_signs[found] = signed
+        return
+    }
+    if region_signs[found] != signed {
+        region_refused[found] = true
+    }
+}
+
+func may_hold_in_a_register(region: String): Boolean {
+    if not uses_threads {
+        return true
+    }
+    var named = region
+    if named.ends_with("?") {
+        var length = named.length()
+        var sliced_named = named.slice(0, length - 1)
+        crash sliced_named
+        named = sliced_named
+    }
+    var parts = named.split(".")
+    var last = parts.count() - 1
+    parts.remove_at(last)
+    var owner = parts.join(".")
+    return locked_owners.contains(owner) or not shared_owners.contains(owner)
+}
+
+func leaves_only_into_its_own_exits(): Boolean {
+    var block_index = 0
+    while block_index < block_count {
+        fallback inside[block_index] != true or exits_cleanly(block_index)
+        block_index = block_index + 1
+    }
+    return true
+}
+
+func exits_cleanly(block_index: Integer): Boolean {
+    var leaving = flow.successors[block_index]
+    crash leaving
+    var index = 0
+    while index < leaving.count() {
+        var next = leaving[index]
+        fallback inside[next] == true or is_an_own_exit(next) or only_stops(next)
+        index = index + 1
+    }
+    return true
+}
+
+func is_an_own_exit(block_index: Integer): Boolean {
+    var coming = flow.predecessors_of(block_index)
+    var index = 0
+    while index < coming.count() {
+        var predecessor = coming[index]
+        fallback inside[predecessor] == true
+        index = index + 1
+    }
+    return true
+}
+
+func only_stops(block_index: Integer): Boolean {
+    var block = function.blocks[block_index]
+    crash block
+    var index = 0
+    while index < block.instructions.count() {
+        var instruction = block.instructions[index]
+        if instruction.class == LowIntermediaryRepresentation.Instructions.Stop {
+            return not instruction.continues
+        }
+        fallback instruction.class == LowIntermediaryRepresentation.Instructions.Constant
+        index = index + 1
+    }
+    return false
+}
+
+# ../../../OPTIMIZATIONS.md#every-loop-after-lowering-settles-with-no-round-limit
+func has_a_safe_base(index: Integer): Boolean {
+    var address = region_bases[index]
+    crash address
+    if not is_tested_inside(address) {
+        return true
+    }
+    var source = address
+    var passed = List<Integer>()
+    while is_a_copy(defining[source]) and not passed.contains(source) {
+        passed.append(source)
+        source = copied_from(defining[source], source)
+    }
+    if is_an_invariant_load(defining[source]) {
+        return true
+    }
+    var head = function.blocks[header]
+    crash head
+    var position = 0
+    while position < head.instructions.count() {
+        var instruction = head.instructions[position]
+        if reads_through(instruction, address) {
+            return true
+        }
+        position = position + 1
+    }
+    return false
+}
+
+func is_a_copy(made: Compiler.Instruction?): Boolean {
+    return made.class == LowIntermediaryRepresentation.Instructions.Copy
+}
+
+func copied_from(made: Compiler.Instruction?, known: Integer): Integer {
+    if made.class == LowIntermediaryRepresentation.Instructions.Copy and (made.source >= 0 and made.source < definitions.count() and definitions[made.source] == 1) {
+        return made.source
+    }
+    return known
+}
+
+func is_an_invariant_load(made: Compiler.Instruction?): Boolean {
+    if made.class == LowIntermediaryRepresentation.Instructions.Load {
+        return made.is_invariant
+    }
+    return false
+}
+
+func reads_through(instruction: Compiler.Instruction, address: Integer): Boolean {
+    switch instruction {
+        LowIntermediaryRepresentation.Instructions.Load: return instruction.address == address
+        LowIntermediaryRepresentation.Instructions.Store: return instruction.address == address
+        LowIntermediaryRepresentation.Instructions.Constant: return false
+        LowIntermediaryRepresentation.Instructions.Copy: return false
+        LowIntermediaryRepresentation.Instructions.Arithmetic: return false
+        LowIntermediaryRepresentation.Instructions.Check: return false
+        LowIntermediaryRepresentation.Instructions.Compare: return false
+        LowIntermediaryRepresentation.Instructions.Decimal.Arithmetic: return false
+        LowIntermediaryRepresentation.Instructions.Decimal.Compare: return false
+        LowIntermediaryRepresentation.Instructions.Decimal.Conversion: return false
+        LowIntermediaryRepresentation.Instructions.Call: return false
+        LowIntermediaryRepresentation.Instructions.CallAt: return false
+        LowIntermediaryRepresentation.Instructions.ForeignAddress: return false
+        LowIntermediaryRepresentation.Instructions.DataAddress: return false
+        LowIntermediaryRepresentation.Instructions.FunctionAddress: return false
+        LowIntermediaryRepresentation.Instructions.Allocate: return false
+        LowIntermediaryRepresentation.Instructions.Retain: return false
+        LowIntermediaryRepresentation.Instructions.Free: return false
+        LowIntermediaryRepresentation.Instructions.Resize: return false
+        LowIntermediaryRepresentation.Instructions.CopyBytes: return false
+        LowIntermediaryRepresentation.Instructions.OpenLibrary: return false
+        LowIntermediaryRepresentation.Instructions.Jump: return false
+        LowIntermediaryRepresentation.Instructions.Branch: return false
+        LowIntermediaryRepresentation.Instructions.Return: return false
+        LowIntermediaryRepresentation.Instructions.FrameAddress: return false
+        LowIntermediaryRepresentation.Instructions.ThreadIdentity: return false
+        LowIntermediaryRepresentation.Instructions.FrameRoom: return false
+        LowIntermediaryRepresentation.Instructions.StartThread: return false
+        LowIntermediaryRepresentation.Instructions.JoinThread: return false
+        LowIntermediaryRepresentation.Instructions.AtomicAdd: return false
+        LowIntermediaryRepresentation.Instructions.ImportCall: return false
+        LowIntermediaryRepresentation.Instructions.CompareExchange: return false
+        LowIntermediaryRepresentation.Instructions.Stop: return false
+        LowIntermediaryRepresentation.Instructions.Exit: return false
+        LowIntermediaryRepresentation.Instructions.VectorLoop: return false
+        LowIntermediaryRepresentation.Instructions.Select: return false
+    }
+}
+
+func promote_a_region(index: Integer) {
+    var region = regions[index]
+    var address = region_bases[index]
+    var offset = region_offsets[index]
+    var width = region_widths[index]
+    var signed = region_signs[index] == true
+    crash region
+    crash address
+    crash offset
+    crash width
+    var held = fresh_register()
+    var loaded_region = ""
+    if region_by_place[index] != true {
+        loaded_region = region
+    }
+    var loaded = LowIntermediaryRepresentation.Instructions.Load(
+        held,
+        address,
+        offset,
+        width,
+        signed,
+        loaded_region,
+        false,
+    )
+    hoist(loaded)
+    promoted_headers.append(header)
+    promoted_regions.append(region)
+    var stores = region_stored[index] == true
+    var block_index = 0
+    while block_index < block_count {
+        var block = function.blocks[block_index]
+        crash block
+        if inside[block_index] == true {
+            var kept = held_in(block, block_index, loaded, stores)
+            block.instructions = kept
+        } else if stores and is_an_exit(block_index) {
+            var stored = LowIntermediaryRepresentation.Instructions.Store(
+                address,
+                offset,
+                held,
+                width,
+                loaded.region,
+                false,
+            )
+            block.instructions.insert(0, stored)
+        }
+        block_index = block_index + 1
+    }
+}
+
+func is_an_exit(block_index: Integer): Boolean {
+    var coming = flow.predecessors_of(block_index)
+    return not coming.is_empty() and is_an_own_exit(block_index)
+}
+
+func fresh_register(): Integer {
+    var made = register_total
+    register_total = register_total + 1
+    definitions.append(2)
+    defined_inside.append(false)
+    tested_inside.append(false)
+    defining.append(null)
+    checked_defining.append(false)
+    if function.register_count < register_total {
+        function.register_count = register_total
+    }
+    return made
+}
+
+func held_in(
+    block: LowIntermediaryRepresentation.LowBlock,
+    block_index: Integer,
+    loaded: LowIntermediaryRepresentation.Instructions.Load,
+    stores: Boolean,
+): List<Compiler.Instruction> {
+    var held = loaded.target
+    var width = loaded.width
+    var signed = loaded.is_signed
+    var kept = List<Compiler.Instruction>()
+    var index = 0
+    while index < block.instructions.count() {
+        var instruction = block.instructions[index]
+        if crosses_the_held(instruction, block_index) {
+            store_and_load_around(kept, instruction, loaded, stores)
+        } else if not is_at_the_place(instruction, loaded) {
+            kept.append(instruction)
+        } else if instruction.class == LowIntermediaryRepresentation.Instructions.Load {
+            var read = LowIntermediaryRepresentation.Instructions.Copy(instruction.target, held)
+            kept.append(read)
+        } else if instruction.class == LowIntermediaryRepresentation.Instructions.Store {
+            write_into_the_held(kept, instruction, held, width, signed)
+        }
+        index = index + 1
+    }
+    return kept
+}
+
+func store_and_load_around(
+    kept: List<Compiler.Instruction>,
+    instruction: Compiler.Instruction,
+    loaded: LowIntermediaryRepresentation.Instructions.Load,
+    stores: Boolean,
+) {
+    if stores {
+        var stored = LowIntermediaryRepresentation.Instructions.Store(
+            loaded.address,
+            loaded.offset,
+            loaded.target,
+            loaded.width,
+            loaded.region,
+            false,
+        )
+        kept.append(stored)
+    }
+    kept.append(instruction)
+    fallback not flow.ends_the_block(instruction)
+    var reloaded = loaded.copy()
+    kept.append(reloaded)
+}
+
+func is_at_the_place(
+    instruction: Compiler.Instruction,
+    loaded: LowIntermediaryRepresentation.Instructions.Load,
+): Boolean {
+    if not loaded.region.is_empty() {
+        return is_in_the_region(instruction, loaded.region)
+    }
+    switch instruction {
+        LowIntermediaryRepresentation.Instructions.Load: return instruction.address == loaded.address and instruction.offset == loaded.offset
+        LowIntermediaryRepresentation.Instructions.Store: return instruction.address == loaded.address and instruction.offset == loaded.offset
+        LowIntermediaryRepresentation.Instructions.Constant: return false
+        LowIntermediaryRepresentation.Instructions.Copy: return false
+        LowIntermediaryRepresentation.Instructions.Arithmetic: return false
+        LowIntermediaryRepresentation.Instructions.Check: return false
+        LowIntermediaryRepresentation.Instructions.Compare: return false
+        LowIntermediaryRepresentation.Instructions.Decimal.Arithmetic: return false
+        LowIntermediaryRepresentation.Instructions.Decimal.Compare: return false
+        LowIntermediaryRepresentation.Instructions.Decimal.Conversion: return false
+        LowIntermediaryRepresentation.Instructions.Call: return false
+        LowIntermediaryRepresentation.Instructions.CallAt: return false
+        LowIntermediaryRepresentation.Instructions.ForeignAddress: return false
+        LowIntermediaryRepresentation.Instructions.DataAddress: return false
+        LowIntermediaryRepresentation.Instructions.FunctionAddress: return false
+        LowIntermediaryRepresentation.Instructions.Allocate: return false
+        LowIntermediaryRepresentation.Instructions.Retain: return false
+        LowIntermediaryRepresentation.Instructions.Free: return false
+        LowIntermediaryRepresentation.Instructions.Resize: return false
+        LowIntermediaryRepresentation.Instructions.CopyBytes: return false
+        LowIntermediaryRepresentation.Instructions.OpenLibrary: return false
+        LowIntermediaryRepresentation.Instructions.Jump: return false
+        LowIntermediaryRepresentation.Instructions.Branch: return false
+        LowIntermediaryRepresentation.Instructions.Return: return false
+        LowIntermediaryRepresentation.Instructions.FrameAddress: return false
+        LowIntermediaryRepresentation.Instructions.ThreadIdentity: return false
+        LowIntermediaryRepresentation.Instructions.FrameRoom: return false
+        LowIntermediaryRepresentation.Instructions.StartThread: return false
+        LowIntermediaryRepresentation.Instructions.JoinThread: return false
+        LowIntermediaryRepresentation.Instructions.AtomicAdd: return false
+        LowIntermediaryRepresentation.Instructions.ImportCall: return false
+        LowIntermediaryRepresentation.Instructions.CompareExchange: return false
+        LowIntermediaryRepresentation.Instructions.Stop: return false
+        LowIntermediaryRepresentation.Instructions.Exit: return false
+        LowIntermediaryRepresentation.Instructions.VectorLoop: return false
+        LowIntermediaryRepresentation.Instructions.Select: return false
+    }
+}
+
+func is_in_the_region(instruction: Compiler.Instruction, region: String): Boolean {
+    switch instruction {
+        LowIntermediaryRepresentation.Instructions.Load: return instruction.region == region
+        LowIntermediaryRepresentation.Instructions.Store: return instruction.region == region
+        LowIntermediaryRepresentation.Instructions.Constant: return false
+        LowIntermediaryRepresentation.Instructions.Copy: return false
+        LowIntermediaryRepresentation.Instructions.Arithmetic: return false
+        LowIntermediaryRepresentation.Instructions.Check: return false
+        LowIntermediaryRepresentation.Instructions.Compare: return false
+        LowIntermediaryRepresentation.Instructions.Decimal.Arithmetic: return false
+        LowIntermediaryRepresentation.Instructions.Decimal.Compare: return false
+        LowIntermediaryRepresentation.Instructions.Decimal.Conversion: return false
+        LowIntermediaryRepresentation.Instructions.Call: return false
+        LowIntermediaryRepresentation.Instructions.CallAt: return false
+        LowIntermediaryRepresentation.Instructions.ForeignAddress: return false
+        LowIntermediaryRepresentation.Instructions.DataAddress: return false
+        LowIntermediaryRepresentation.Instructions.FunctionAddress: return false
+        LowIntermediaryRepresentation.Instructions.Allocate: return false
+        LowIntermediaryRepresentation.Instructions.Retain: return false
+        LowIntermediaryRepresentation.Instructions.Free: return false
+        LowIntermediaryRepresentation.Instructions.Resize: return false
+        LowIntermediaryRepresentation.Instructions.CopyBytes: return false
+        LowIntermediaryRepresentation.Instructions.OpenLibrary: return false
+        LowIntermediaryRepresentation.Instructions.Jump: return false
+        LowIntermediaryRepresentation.Instructions.Branch: return false
+        LowIntermediaryRepresentation.Instructions.Return: return false
+        LowIntermediaryRepresentation.Instructions.FrameAddress: return false
+        LowIntermediaryRepresentation.Instructions.ThreadIdentity: return false
+        LowIntermediaryRepresentation.Instructions.FrameRoom: return false
+        LowIntermediaryRepresentation.Instructions.StartThread: return false
+        LowIntermediaryRepresentation.Instructions.JoinThread: return false
+        LowIntermediaryRepresentation.Instructions.AtomicAdd: return false
+        LowIntermediaryRepresentation.Instructions.ImportCall: return false
+        LowIntermediaryRepresentation.Instructions.CompareExchange: return false
+        LowIntermediaryRepresentation.Instructions.Stop: return false
+        LowIntermediaryRepresentation.Instructions.Exit: return false
+        LowIntermediaryRepresentation.Instructions.VectorLoop: return false
+        LowIntermediaryRepresentation.Instructions.Select: return false
+    }
+}
+
+func write_into_the_held(
+    kept: List<Compiler.Instruction>,
+    stored: LowIntermediaryRepresentation.Instructions.Store,
+    held: Integer,
+    width: LowIntermediaryRepresentation.Instructions.Load.Width,
+    signed: Boolean,
+) {
+    var shift = 64 - bits_in(width)
+    if shift == 0 or fits_already(stored.source, width, signed) {
+        var written = LowIntermediaryRepresentation.Instructions.Copy(held, stored.source)
+        kept.append(written)
+        return
+    }
+    var amount = fresh_register()
+    var by = LowIntermediaryRepresentation.Instructions.Constant(amount, shift)
+    kept.append(by)
+    var raised = fresh_register()
+    var up = LowIntermediaryRepresentation.Instructions.Arithmetic(
+        raised,
+        'shift_left',
+        stored.source,
+        amount,
+        'bits_64',
+        true,
+        false,
+    )
+    kept.append(up)
+    var down = LowIntermediaryRepresentation.Instructions.Arithmetic(
+        held,
+        'shift_right',
+        raised,
+        amount,
+        'bits_64',
+        signed,
+        false,
+    )
+    kept.append(down)
+}
+
+func bits_in(width: LowIntermediaryRepresentation.Instructions.Load.Width): Integer {
+    switch width {
+        'bits_8': return 8
+        'bits_16': return 16
+        'bits_32': return 32
+        'bits_64': return 64
+    }
+}
+
+func fits_already(
+    source: Integer,
+    width: LowIntermediaryRepresentation.Instructions.Load.Width,
+    signed: Boolean,
+): Boolean {
+    fallback source >= 0 and source < definitions.count() and definitions[source] == 1
+    var made = defining[source]
+    if made.class == LowIntermediaryRepresentation.Instructions.Arithmetic {
+        var is_checked = checked_defining[source] == true
+        return fits_from_arithmetic(made, is_checked, width, signed)
+    }
+    if made.class == LowIntermediaryRepresentation.Instructions.Load {
+        return made.width == width and made.is_signed == signed
+    }
+    if made.class == LowIntermediaryRepresentation.Instructions.Decimal.Arithmetic {
+        return fits_as_a_decimal(made.is_double, width, signed)
+    }
+    if made.class == LowIntermediaryRepresentation.Instructions.Decimal.Conversion {
+        var is_double = made.to_decimal_size == 8
+        return made.to_decimal_size > 0 and fits_as_a_decimal(is_double, width, signed)
+    }
+    return false
+}
+
+# ../../../OPTIMIZATIONS.md#a-decimal-lives-in-a-decimal-register
+func fits_as_a_decimal(
+    is_double: Boolean,
+    width: LowIntermediaryRepresentation.Instructions.Load.Width,
+    signed: Boolean,
+): Boolean {
+    if is_double {
+        return width == 'bits_64'
+    }
+    return width == 'bits_32' and not signed
+}
+
+func fits_from_arithmetic(
+    made: LowIntermediaryRepresentation.Instructions.Arithmetic,
+    is_checked: Boolean,
+    width: LowIntermediaryRepresentation.Instructions.Load.Width,
+    signed: Boolean,
+): Boolean {
+    var adds = made.operator == 'add' or made.operator == 'subtract'
+    return adds and is_checked and made.width == 'bits_32' and width == 'bits_32' and made.is_signed == signed
+}
+
+func find_the_body(latch: Integer) {
+    inside.clear()
+    var index = 0
+    while index < block_count {
+        inside.append(false)
+        index = index + 1
+    }
+    inside[header] = true
+    var waiting = List<Integer>()
+    waiting.append(latch)
+    while not waiting.is_empty() {
+        var taken = waiting.remove_last()
+        crash taken
+        if inside[taken] != true {
+            inside[taken] = true
+            var coming = flow.predecessors_of(taken)
+            var coming_index = 0
+            while coming_index < coming.count() {
+                var predecessor = coming[coming_index]
+                waiting.append(predecessor)
+                coming_index = coming_index + 1
+            }
+        }
+    }
+}
+
+func find_the_preheader(): Boolean {
+    var coming = flow.predecessors_of(header)
+    var found = -1
+    var index = 0
+    while index < coming.count() {
+        var predecessor = coming[index]
+        if inside[predecessor] != true {
+            fallback found < 0
+            found = predecessor
+        }
+        index = index + 1
+    }
+    fallback found >= 0
+    var onward = flow.successors[found]
+    crash onward
+    fallback onward.count() == 1
+    preheader = found
+    return true
+}
+
+func study_the_body() {
+    touches_memory = false
+    writes_outside_regions = false
+    stored_regions.clear()
+    counts_objects = false
+    var index = 0
+    while index < defined_inside.count() {
+        defined_inside[index] = false
+        tested_inside[index] = false
+        index = index + 1
+    }
+    var block_index = 0
+    while block_index < block_count {
+        if inside[block_index] == true {
+            var block = function.blocks[block_index]
+            crash block
+            block.instructions.each(study_an_instruction)
+        }
+        block_index = block_index + 1
+    }
+}
+
+func study_an_instruction(instruction: Compiler.Instruction) {
+    operands.read(instruction)
+    operands.defines.each(mark_defined_inside)
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Compare {
+        mark_tested(instruction.left)
+        mark_tested(instruction.right)
+    }
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Branch {
+        mark_tested(instruction.condition)
+    }
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Retain {
+        counts_objects = true
+        writes_outside_regions = true
+        return
+    }
+    if not reads_only(instruction) {
+        touches_memory = true
+        note_a_write(instruction)
+    }
+}
+
+# ../../../OPTIMIZATIONS.md#an-attribute-a-loop-only-reads-is-read-before-it
+func note_a_write(instruction: Compiler.Instruction) {
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Store {
+        if instruction.region.is_empty() {
+            writes_outside_regions = true
+        } else if not stored_regions.contains(instruction.region) {
+            stored_regions.append(instruction.region)
+        }
+        return
+    }
+    writes_outside_regions = true
+}
+
+# ../../../OPTIMIZATIONS.md#every-loop-after-lowering-settles-with-no-round-limit
+func mark_tested(register: Integer) {
+    var passed = List<Integer>()
+    var current = register
+    while current >= 0 and current < tested_inside.count() and not passed.contains(current) {
+        passed.append(current)
+        tested_inside[current] = true
+        current = copy_source_of(current)
+    }
+}
+
+# ../../../OPTIMIZATIONS.md#every-loop-after-lowering-settles-with-no-round-limit
+func is_tested_inside(register: Integer): Boolean {
+    var passed = List<Integer>()
+    var current = register
+    while current >= 0 and current < tested_inside.count() and not passed.contains(current) {
+        if tested_inside[current] == true {
+            return true
+        }
+        passed.append(current)
+        current = copy_source_of(current)
+    }
+    return false
+}
+
+func no_other_thread_writes(region: String): Boolean {
+    if not uses_threads {
+        return true
+    }
+    var named = region
+    if named.ends_with("?") {
+        var length = named.length()
+        var sliced_named = named.slice(0, length - 1)
+        crash sliced_named
+        named = sliced_named
+    }
+    var parts = named.split(".")
+    var last = parts.count() - 1
+    parts.remove_at(last)
+    var owner = parts.join(".")
+    return not shared_owners.contains(owner)
+}
+
+func copy_source_of(register: Integer): Integer {
+    var made = defining[register]
+    if made.class == LowIntermediaryRepresentation.Instructions.Copy {
+        return made.source
+    }
+    return -1
+}
+
+func mark_defined_inside(register: Integer) {
+    defined_inside[register] = true
+}
+
+func reads_only(instruction: Compiler.Instruction): Boolean {
+    switch instruction {
+        LowIntermediaryRepresentation.Instructions.Constant: return true
+        LowIntermediaryRepresentation.Instructions.Copy: return true
+        LowIntermediaryRepresentation.Instructions.Arithmetic: return true
+        LowIntermediaryRepresentation.Instructions.Check: return true
+        LowIntermediaryRepresentation.Instructions.Compare: return true
+        LowIntermediaryRepresentation.Instructions.Decimal.Arithmetic: return true
+        LowIntermediaryRepresentation.Instructions.Decimal.Compare: return true
+        LowIntermediaryRepresentation.Instructions.Decimal.Conversion: return true
+        LowIntermediaryRepresentation.Instructions.Load: return true
+        LowIntermediaryRepresentation.Instructions.DataAddress: return true
+        LowIntermediaryRepresentation.Instructions.FunctionAddress: return true
+        LowIntermediaryRepresentation.Instructions.Jump: return true
+        LowIntermediaryRepresentation.Instructions.Branch: return true
+        LowIntermediaryRepresentation.Instructions.Stop: return not instruction.continues
+        LowIntermediaryRepresentation.Instructions.Store: return false
+        LowIntermediaryRepresentation.Instructions.Call: return false
+        LowIntermediaryRepresentation.Instructions.CallAt: return false
+        LowIntermediaryRepresentation.Instructions.ForeignAddress: return false
+        LowIntermediaryRepresentation.Instructions.Allocate: return false
+        LowIntermediaryRepresentation.Instructions.Retain: return false
+        LowIntermediaryRepresentation.Instructions.Free: return false
+        LowIntermediaryRepresentation.Instructions.Resize: return false
+        LowIntermediaryRepresentation.Instructions.CopyBytes: return false
+        LowIntermediaryRepresentation.Instructions.OpenLibrary: return false
+        LowIntermediaryRepresentation.Instructions.Return: return false
+        LowIntermediaryRepresentation.Instructions.FrameAddress: return false
+        LowIntermediaryRepresentation.Instructions.ThreadIdentity: return false
+        LowIntermediaryRepresentation.Instructions.FrameRoom: return false
+        LowIntermediaryRepresentation.Instructions.StartThread: return false
+        LowIntermediaryRepresentation.Instructions.JoinThread: return false
+        LowIntermediaryRepresentation.Instructions.AtomicAdd: return false
+        LowIntermediaryRepresentation.Instructions.ImportCall: return false
+        LowIntermediaryRepresentation.Instructions.CompareExchange: return false
+        LowIntermediaryRepresentation.Instructions.Exit: return false
+        LowIntermediaryRepresentation.Instructions.VectorLoop: return false
+        LowIntermediaryRepresentation.Instructions.Select: return false
+    }
+}
+
+func hoisted_from(block_index: Integer): Boolean {
+    var block = function.blocks[block_index]
+    crash block
+    var kept = List<Compiler.Instruction>()
+    var moved_any = false
+    var index = 0
+    while index < block.instructions.count() {
+        var instruction = block.instructions[index]
+        var is_checked = checks.is_checked_at(block.instructions, index)
+        if is_invariant(instruction, block_index) and not is_checked {
+            hoist(instruction)
+            moved_any = true
+        } else {
+            kept.append(instruction)
+        }
+        index = index + 1
+    }
+    if moved_any {
+        block.instructions = kept
+    }
+    return moved_any
+}
+
+func is_invariant(instruction: Compiler.Instruction, block_index: Integer): Boolean {
+    fallback may_move(instruction, block_index)
+    operands.read(instruction)
+    fallback operands.defines.count() == 1
+    var target = operands.defines[0]
+    fallback target >= function.parameter_count and definitions[target] == 1
+    var index = 0
+    while index < operands.uses.count() {
+        var used = operands.uses[index]
+        fallback defined_inside[used] != true and used != target
+        index = index + 1
+    }
+    return true
+}
+
+func may_move(instruction: Compiler.Instruction, block_index: Integer): Boolean {
+    switch instruction {
+        LowIntermediaryRepresentation.Instructions.Constant: return true
+        LowIntermediaryRepresentation.Instructions.Copy: return true
+        LowIntermediaryRepresentation.Instructions.Arithmetic: return operands.is_pure(instruction)
+        LowIntermediaryRepresentation.Instructions.Check: return false
+        LowIntermediaryRepresentation.Instructions.Decimal.Arithmetic: return true
+        LowIntermediaryRepresentation.Instructions.Decimal.Conversion: return true
+        LowIntermediaryRepresentation.Instructions.DataAddress: return true
+        LowIntermediaryRepresentation.Instructions.FunctionAddress: return true
+        LowIntermediaryRepresentation.Instructions.Load: return may_move_a_load(instruction, block_index)
+        LowIntermediaryRepresentation.Instructions.Compare: return false
+        LowIntermediaryRepresentation.Instructions.Decimal.Compare: return false
+        LowIntermediaryRepresentation.Instructions.Store: return false
+        LowIntermediaryRepresentation.Instructions.Call: return false
+        LowIntermediaryRepresentation.Instructions.CallAt: return false
+        LowIntermediaryRepresentation.Instructions.ForeignAddress: return false
+        LowIntermediaryRepresentation.Instructions.Allocate: return false
+        LowIntermediaryRepresentation.Instructions.Retain: return false
+        LowIntermediaryRepresentation.Instructions.Free: return false
+        LowIntermediaryRepresentation.Instructions.Resize: return false
+        LowIntermediaryRepresentation.Instructions.CopyBytes: return false
+        LowIntermediaryRepresentation.Instructions.OpenLibrary: return false
+        LowIntermediaryRepresentation.Instructions.Jump: return false
+        LowIntermediaryRepresentation.Instructions.Branch: return false
+        LowIntermediaryRepresentation.Instructions.Return: return false
+        LowIntermediaryRepresentation.Instructions.FrameAddress: return false
+        LowIntermediaryRepresentation.Instructions.ThreadIdentity: return false
+        LowIntermediaryRepresentation.Instructions.FrameRoom: return false
+        LowIntermediaryRepresentation.Instructions.StartThread: return false
+        LowIntermediaryRepresentation.Instructions.JoinThread: return false
+        LowIntermediaryRepresentation.Instructions.AtomicAdd: return false
+        LowIntermediaryRepresentation.Instructions.ImportCall: return false
+        LowIntermediaryRepresentation.Instructions.CompareExchange: return false
+        LowIntermediaryRepresentation.Instructions.Stop: return false
+        LowIntermediaryRepresentation.Instructions.Exit: return false
+        LowIntermediaryRepresentation.Instructions.VectorLoop: return false
+        LowIntermediaryRepresentation.Instructions.Select: return false
+    }
+}
+
+func may_move_a_load(loaded: LowIntermediaryRepresentation.Instructions.Load, block_index: Integer): Boolean {
+    if loaded.is_invariant {
+        return true
+    }
+    fallback not counts_objects or loaded.offset != 8
+    if not loaded.region.is_empty() {
+        return may_move_a_region_load(loaded, block_index)
+    }
+    fallback not uses_threads and block_index == header and not touches_memory
+    return true
+}
+
+func may_move_a_region_load(loaded: LowIntermediaryRepresentation.Instructions.Load, block_index: Integer): Boolean {
+    var held = no_other_thread_writes(loaded.region)
+    fallback held and not writes_outside_regions and not stored_regions.contains(loaded.region)
+    if block_index == header {
+        return true
+    }
+    return dominates(block_index, latch_block) and not is_tested_inside(loaded.address)
+}
+
+func hoist(instruction: Compiler.Instruction) {
+    moved_in_the_round = true
+    operands.read(instruction)
+    var target = operands.defines[0]
+    crash target
+    defined_inside[target] = false
+    var block = function.blocks[preheader]
+    crash block
+    var last = block.instructions.last()
+    var ends = false
+    if last {
+        ends = flow.ends_the_block(last)
+    }
+    if not ends {
+        block.instructions.append(instruction)
+        return
+    }
+    var count = block.instructions.count()
+    block.instructions.insert(count - 1, instruction)
+}

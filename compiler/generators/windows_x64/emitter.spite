@@ -1,0 +1,368 @@
+var state = EmitterState()
+var encoder = Generators.X64.Encoder()
+var allocate_instruction = Instructions.Allocate(state)
+var arithmetic_instruction = Instructions.Arithmetic(state)
+var atomic_add_instruction = Instructions.AtomicAdd(state)
+var block_analysis = BlockAnalysis(state)
+var branch_instruction = Instructions.Branch(state)
+var call_instruction = Instructions.Call(state)
+var call_at_instruction = Instructions.CallAt(state)
+var cold_stops = ColdStops(state)
+var compare_instruction = Instructions.Compare(state)
+var compare_exchange_instruction = Instructions.CompareExchange(state)
+var constant_instruction = Instructions.Constant(state)
+var copy_instruction = Instructions.Copy(state)
+var copy_bytes_instruction = Instructions.CopyBytes(state)
+var data_address_instruction = Instructions.DataAddress(state)
+var decimal_arithmetic_instruction = Instructions.Decimal.Arithmetic(state)
+var decimal_compare_instruction = Instructions.Decimal.Compare(state)
+var decimal_conversion_instruction = Instructions.Decimal.Conversion(state)
+var edge_moves = EdgeMoves(state)
+var exit_instruction = Instructions.Exit(state)
+var fixups = Fixups(state)
+var foreign_address_instruction = Instructions.ForeignAddress(state)
+var frame_address_instruction = Instructions.FrameAddress(state)
+var frame_room_instruction = Instructions.FrameRoom(state)
+var frames = Frames(state)
+var free_instruction = Instructions.Free(state)
+var function_address_instruction = Instructions.FunctionAddress(state)
+var import_call_instruction = Instructions.ImportCall(state)
+var join_thread_instruction = Instructions.JoinThread(state)
+var load_instruction = Instructions.Load(state)
+var opcodes = Opcodes()
+var open_library_instruction = Instructions.OpenLibrary(state)
+var places = Places(state)
+var resize_instruction = Instructions.Resize(state)
+var retain_instruction = Instructions.Retain(state)
+var return_instruction = Instructions.Return(state)
+var runtime_routines = RuntimeRoutines(state)
+var select_instruction = Instructions.Select(state)
+var start_thread_instruction = Instructions.StartThread(state)
+var stop_instruction = Instructions.Stop(state)
+var store_instruction = Instructions.Store(state)
+var thread_identity_instruction = Instructions.ThreadIdentity(state)
+
+func Emitter(starting_program: LowIntermediaryRepresentation.LoweredProgram) {
+    encoder = state.encoder
+    state.program = starting_program
+    state.small_blocks = SmallBlocks(encoder, state.program, state.data_fixups, state.import_fixups, state.unwind)
+    state.kernels = Generators.X64.VectorKernels(encoder, state.program, state.data_fixups)
+    var windows_convention = Convention()
+    state.convention = windows_convention.table()
+    state.parameter_registers = state.convention.argument_registers
+}
+
+func emitted(): Buffer {
+    state.span_keys.append("_stop_and_small_blocks")
+    state.span_starts.append(0)
+    runtime_routines.emit_the_stop_routine()
+    state.small_blocks.emit_the_routines(state.stop_routine)
+    if state.program.vector_loops > 0 {
+        state.kernels.emit_the_detection()
+    }
+    state.routines_end = encoder.position()
+    var copies = AloneCopies(state.program)
+    copies.find()
+    state.alone_copies = copies.copied
+    state.program.lowered_functions.each(emit_function)
+    copies.copies.each(emit_a_copy)
+    state.code_end = encoder.position()
+    if state.program.place_table >= 0 {
+        places.write_the_places()
+    }
+    if state.program.call_table >= 0 {
+        places.write_the_calls()
+    }
+    state.call_fixups.each(fixups.fix_a_call)
+    state.stop_fixups.each(fixups.fix_a_stop)
+    return encoder.code
+}
+
+func emit_function(function: LowIntermediaryRepresentation.LowFunction) {
+    emit_as(function, function.key, function.counts_alone)
+}
+
+# ../../../PROOFS.md#a-function-only-one-thread-runs-counts-plainly
+func emit_a_copy(function: LowIntermediaryRepresentation.LowFunction) {
+    emit_as(function, "{function.key}$alone", true)
+}
+
+func emit_as(function: LowIntermediaryRepresentation.LowFunction, key: String, counts_alone: Boolean) {
+    state.current_key = function.key
+    state.counts_alone_here = counts_alone
+    if state.program.hot_reload {
+        encoder.align_to(32)
+    } else {
+        encoder.align_to(16)
+    }
+    state.function_offsets[key] = encoder.position()
+    state.span_keys.append(key)
+    var span_start = encoder.position()
+    state.span_starts.append(span_start)
+    state.current_place = function.place
+    var start = encoder.position()
+    var shown_place = function.place
+    if shown_place.is_empty() {
+        shown_place = "-\t-\t-"
+    }
+    places.note_the_place(start, shown_place)
+    if state.program.hot_reload {
+        jump_through_the_slot(key)
+    }
+    var prologue_start = encoder.position() - start
+    state.block_fixups = List<Generators.X64.Fixup>()
+    state.allocation = Generators.X64.Allocation(function, state.convention)
+    state.allocation.allocate()
+    if state.program.vector_loops > 0 {
+        state.kernels.plan_the_saved(function, state.allocation)
+    }
+    state.current_block = 0
+    var outgoing = state.convention.shadow_space + 8 * block_analysis.most_arguments_of(function)
+    state.current_is_resumable = function.is_resumable
+    state.current_ends_a_thread = function.ends_a_thread
+    state.current_answer_decimal_size = function.answer_decimal_size
+    if function.is_resumable {
+        state.current_outgoing = (outgoing + 15) / 16 * 16
+        state.current_header = 0 - 48 - 8 * function.register_count
+        frames.resumable_prologue(0 - state.current_header, state.current_outgoing)
+    } else {
+        state.frame_slots = state.allocation.state.frame_slot_total
+        state.decimal_save_base = state.frame_slots
+        state.frame_slots = state.frame_slots + 2 * state.allocation.state.saved_decimals.count()
+        state.room_slots = frames.rooms_of(function)
+        var frame = 8 * (state.frame_slots + state.allocation.state.saved.count() + state.room_slots) + outgoing
+        var rounded = (frame + 15) / 16 * 16
+        encoder.prologue(rounded)
+        frames.save_the_kept_registers()
+        if function.key == state.program.entry {
+            state.kernels.call_the_detection()
+        }
+        state.allocation.state.current_block = 0
+        frames.take_the_parameters(function)
+    }
+    state.block_offsets = List<Integer>()
+    var block_count = 0
+    while block_count < function.blocks.count() {
+        state.block_offsets.append(0)
+        block_count = block_count + 1
+    }
+    block_analysis.find_the_loop_heads(function)
+    var position = 0
+    while position < state.allocation.state.layout.count() {
+        state.current_block = position
+        var block_index = state.allocation.state.layout[position]
+        if state.loop_heads[block_index] == true {
+            encoder.align_to(32)
+        } else if block_analysis.follows_a_rotating_head(function, position, block_index) {
+            encoder.align_to(16)
+        }
+        emit_block(function, block_index)
+        position = position + 1
+    }
+    var cold = encoder.position()
+    places.note_the_place(cold, state.current_place)
+    state.current_block = state.allocation.state.layout.count() + 1
+    cold_stops.emit_the_cold_stops()
+    edge_moves.emit_the_edge_stubs()
+    state.block_fixups.each(fixups.fix_a_block)
+    encoder.keep_a_last_call_inside()
+    state.function_ends[key] = encoder.position()
+    var allocated = 0
+    if function.is_resumable {
+        allocated = state.current_outgoing
+    }
+    var end = encoder.position()
+    state.unwind.add_a_function(start, end, prologue_start, allocated)
+}
+
+# ../../../HOT_RELOAD.md#the-parts
+func jump_through_the_slot(key: String) {
+    var room = Buffer()
+    var index = 0
+    while index < 8 {
+        room.append(0)
+        index = index + 1
+    }
+    state.program.data.append(room)
+    var label = state.program.data.count() - 1
+    state.program.name_state(label, "slot.{key}")
+    state.slot_labels[key] = label
+    encoder.byte(opcodes.group_five_opcode)
+    encoder.byte(37)
+    var at = encoder.position()
+    encoder.dword(0)
+    var fixup = Generators.X64.Fixup(at, "", label)
+    state.data_fixups.append(fixup)
+    state.body_offsets[key] = encoder.position()
+}
+
+func emit_block(function: LowIntermediaryRepresentation.LowFunction, block_index: Integer) {
+    var block = function.blocks[block_index]
+    crash block
+    var here = encoder.position()
+    state.block_offsets[block_index] = here
+    var wanted = block.place
+    if wanted.is_empty() {
+        wanted = state.current_place
+    }
+    places.note_the_place(here, wanted)
+    state.current_block_place = wanted
+    state.flags_register = -1
+    state.current_block_index = block_index
+    state.allocation.state.current_block = block_index
+    if state.allocation.answers.moves_at_the_head(block_index) {
+        var coming = state.allocation.state.predecessors[block_index]
+        crash coming
+        var only = coming[0]
+        crash only
+        edge_moves.emit_the_moves(only, block_index)
+    }
+    state.current_instructions = block.instructions
+    state.instruction_position = 0
+    state.skipped_position = -1
+    block.instructions.each(emit_instruction)
+    var last = block.instructions.last()
+    var ends = false
+    if last {
+        ends = state.allocation.answers.ends_the_block(last)
+    }
+    var following = block_index + 1
+    if not ends and following < function.blocks.count() {
+        edge_moves.go_to_block(following)
+    }
+}
+
+func emit_instruction(instruction: Compiler.Instruction) {
+    var position = state.instruction_position
+    state.instruction_position = position + 1
+    if position == state.skipped_position {
+        state.skipped_position = -1
+        state.flags_register = -1
+        return
+    }
+    var compares = instruction.class == LowIntermediaryRepresentation.Instructions.Compare
+    var keeps_flags = keeps_the_flags(instruction)
+    emit_an_instruction(instruction)
+    if not compares and not keeps_flags {
+        state.flags_register = -1
+    }
+}
+
+func keeps_the_flags(instruction: Compiler.Instruction): Boolean {
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Copy {
+        return not state.allocation.answers.constant_of(instruction.source) and instruction.target != state.flags_register
+    }
+    return false
+}
+
+func emit_an_instruction(instruction: Compiler.Instruction) {
+    switch instruction {
+        LowIntermediaryRepresentation.Instructions.Constant: constant_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.Copy: copy_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.Arithmetic: arithmetic_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.Check: return
+        LowIntermediaryRepresentation.Instructions.Compare: compare_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.Decimal.Arithmetic: decimal_arithmetic_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.Decimal.Compare: decimal_compare_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.Decimal.Conversion: decimal_conversion_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.Load: load_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.Store: store_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.Call: call_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.CallAt: call_at_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.ForeignAddress: foreign_address_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.DataAddress: data_address_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.FunctionAddress: function_address_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.Allocate: allocate_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.Retain: retain_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.Free: free_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.Resize: resize_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.CopyBytes: copy_bytes_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.OpenLibrary: open_library_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.Jump: emit_jump(instruction)
+        LowIntermediaryRepresentation.Instructions.Branch: branch_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.Return: return_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.FrameAddress: frame_address_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.ThreadIdentity: thread_identity_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.FrameRoom: frame_room_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.StartThread: start_thread_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.JoinThread: join_thread_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.AtomicAdd: atomic_add_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.ImportCall: import_call_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.CompareExchange: compare_exchange_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.Stop: stop_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.Exit: exit_instruction.emit(instruction)
+        LowIntermediaryRepresentation.Instructions.VectorLoop: state.kernels.emit(instruction, state.allocation)
+        LowIntermediaryRepresentation.Instructions.Select: select_instruction.emit(instruction)
+    }
+}
+
+func emit_jump(jump: LowIntermediaryRepresentation.Instructions.Jump) {
+    if block_analysis.rotates_into(jump.block) {
+        emit_the_test_of(jump.block)
+    } else {
+        edge_moves.go_to_block(jump.block)
+    }
+}
+
+func emit_the_test_of(head: Integer) {
+    var block = state.allocation.state.function.blocks[head]
+    crash block
+    var latch = state.current_block_index
+    var kept_instructions = state.current_instructions
+    var kept_position = state.instruction_position
+    state.current_block_index = head
+    state.allocation.state.current_block = head
+    state.flags_register = -1
+    state.current_instructions = block.instructions
+    state.instruction_position = 0
+    block.instructions.each(emit_instruction)
+    state.current_instructions = kept_instructions
+    state.instruction_position = kept_position
+    state.current_block_index = latch
+    state.allocation.state.current_block = latch
+    state.flags_register = -1
+}
+
+func entry_offset(): Integer {
+    var found = state.function_offsets[state.program.entry]
+    crash found
+    return found
+}
+
+func function_map(): String {
+    var lines = List<String>()
+    lines.append("# spite functions 1")
+    var index = 0
+    while index < state.span_keys.count() {
+        var key = state.span_keys[index]
+        var start = state.span_starts[index]
+        crash start
+        var end = state.code_end
+        var following = state.span_starts[index + 1]
+        if following {
+            end = following
+        }
+        var start_text = hexadecimal_of(start)
+        var end_text = hexadecimal_of(end)
+        lines.append("{start_text}\t{end_text}\t{key}")
+        index = index + 1
+    }
+    lines.append("")
+    return lines.join("\n")
+}
+
+func hexadecimal_of(value: Integer): String {
+    var digits = "0123456789abcdef"
+    var shown = ""
+    var rest = value
+    var place = 0
+    while place < 8 {
+        var digit = rest % 16
+        var character = digits.slice(digit, digit + 1)
+        crash character
+        shown = "{character}{shown}"
+        rest = rest / 16
+        place = place + 1
+    }
+    return shown
+}
