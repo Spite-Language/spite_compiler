@@ -55,7 +55,7 @@ like "is this call ever reached" or "may this value be null" has no answer on th
   one) for the types a call hands it (`Model.TypedCopy` on the copy), which the builder builds like any function, so
   each copy is checked as written for its types ([ARCHITECTURE.md](../../ARCHITECTURE.md#a-call-copies-a-function-taking-a-union-or-a-type)).
 - `statements` and `values`: the representation itself, data only, one file per kind; the unions of both are
-  declared in `spite_compiler.spite`. `values/written_operation.spite` is no value: it is the words a
+  declared in `compiler.spite`. `values/written_operation.spite` is no value: it is the words a
   `MachineOperation` the source wrote holds.
 - `ownership`: which parameters a function keeps and how a value is used, which the lowering counts with.
 - `layout.spite`, `waits.spite`, `assignments.spite`, `singleton_forms.spite`, `coarse_loops.spite`, `quiet_values.spite`,
