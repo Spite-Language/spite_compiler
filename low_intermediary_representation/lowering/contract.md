@@ -30,6 +30,9 @@ needs over the same state, as a local.
 - `conversions.spite`: converting a value, boxing into a shape or a maybe, calling a shape, the texts of an enum, and
   the range checks and decimal conversions.
 
+- `two_word_values.spite`: a value of two words in memory: its two loads, its two stores, and the 16 bytes of the
+  frame that hold one where an address is wanted (below).
+
 The collaborators that write one kind of function (`working`, `settling`, `callbacks`, `list_reads`, `column_lists`,
 `text_joins` and the others) take the `FunctionLowering` they write into, and reach its fields through
 `lowering.state`.
@@ -38,3 +41,14 @@ The collaborators that write one kind of function (`working`, `settling`, `callb
 
 No file holds more than the file content budget (`validators/abstract_syntax_tree/file_content_budget`). A concern
 that grows past it is split by what it does, not cut where the count ends.
+
+## A value of two words
+
+A value that travels as two words (`Meanings.travels_as_two_words`) is two registers, `Lowered.value` and
+`Lowered.presence`: a parameter takes two registers, an argument passes both, a call answers the first in `rax` and the
+second in `rdx` (the call's `presence`), a `return` gives both and a local keeps both (`local_presences`). In memory
+it is 16 bytes, the first word at its offset and the second right after it (`TwoWordValues.loaded` and `store`), and
+`TwoWordValues.in_the_frame` puts one in 16 bytes of the frame and answers their address. Today a nullable number or
+enum is the only such value (its value and its presence); it is the form a 16-byte `String` takes next
+(spite_compiler#394). Every low pass already reads both registers of a call, a `return` and the work frame, so a value
+of two words is never a new kind to any of them.
