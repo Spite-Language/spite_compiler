@@ -23,7 +23,7 @@ it holds the compiler's settings, which `compiler/compiler.spite` loads with `lo
     ../.spite/spite.exe --build --executable-path=../.spite/spite_next.exe
 
 The compiler carries every class it adds to a program inside its own executable (`ARCHITECTURE.md`), so a release
-is `spite.exe` and the library.
+is `spite.exe` and its `.functions` file. Only Mortaro publishes one, with `scripts/release.sh` (D1761).
 
 ## Run it
 
