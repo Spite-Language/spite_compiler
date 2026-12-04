@@ -371,7 +371,8 @@ passes from settling the singletons to the last live values, the registers writt
 one per write and joined again once copies are read through); then direct calls and the late inlining, the placement
 and the cleaning again on the functions it changed; then, on every function again, leaving out the counts of data
 constants, releasing in place, vector loops,
-and the last shaping of blocks, live values and copy coalescing.
+and the last shaping of blocks, live values and copy coalescing. A build that swaps code (`--hot-reload`, `--repl`,
+`--repl-port`) skips that last run over every function (`ProductionOnly`, D3624): it is made to start fast.
 
 ## The folders
 
