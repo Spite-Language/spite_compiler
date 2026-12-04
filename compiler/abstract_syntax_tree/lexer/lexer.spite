@@ -1,0 +1,871 @@
+var found = List<AbstractSyntaxTree.Tokens.Token>()
+var comments = List<AbstractSyntaxTree.Shapes.Comment>()
+var keywords = Dictionary<String, AbstractSyntaxTree.Tokens.Token.Kind>()
+var unread = List<AbstractSyntaxTree.Tokens.Unreadable>()
+var position = 0
+var column = 1
+var line_break = 10
+var carriage_return = 13
+var _byte_order_mark_first = 239
+var _byte_order_mark_second = 187
+var _byte_order_mark_third = 191
+var _open_brace_code = 123
+var _close_brace_code = 125
+var _lowercase_z_code = 122
+var _lowercase_e_code = 101
+var source: String
+var line: Integer
+
+func Lexer(starting_source: String, starting_line: Integer) {
+    source = starting_source
+    line = starting_line
+    learn_keywords()
+}
+
+func tokens_of(): List<AbstractSyntaxTree.Tokens.Token> {
+    read_all_tokens()
+    record('end_of_file', "", "", line, column)
+    return found
+}
+
+func read_all_tokens() {
+    skip_a_byte_order_mark()
+    while not at_end() {
+        skip_layout()
+        if not at_end() {
+            read_token()
+        }
+    }
+}
+
+# ../../../../spite_documentation/style.md#what-the-formatter-rewrites
+func skip_a_byte_order_mark() {
+    fallback position == 0 and starts_with_a_byte_order_mark(source)
+    position = 3
+}
+
+# ../../../../spite_documentation/style.md#what-the-formatter-rewrites
+func starts_with_a_byte_order_mark(text: String): Boolean {
+    fallback text.length() >= 3
+    var is_first = text.byte_at(0) == _byte_order_mark_first
+    return is_first and text.byte_at(1) == _byte_order_mark_second and text.byte_at(2) == _byte_order_mark_third
+}
+
+func skip_layout() {
+    while layout_here() {
+        skip_one_layout()
+    }
+}
+
+func layout_here(): Boolean {
+    fallback not at_end()
+    var code = code_here()
+    return is_space(code) or code == 35
+}
+
+func skip_one_layout() {
+    var code = code_here()
+    if is_space(code) {
+        step()
+    } else {
+        skip_comment()
+    }
+}
+
+func skip_comment() {
+    var start = line
+    var start_position = position + 1
+    while not at_end() and not a_line_ends_here() {
+        step()
+    }
+    var written = source.slice(start_position, position)
+    crash written
+    var trimmed = written.trim()
+    var comment = AbstractSyntaxTree.Shapes.Comment(start, trimmed)
+    comments.append(comment)
+}
+
+func read_token() {
+    var code = code_here()
+    if code == 34 {
+        read_text()
+    } else if code == 39 {
+        read_symbol()
+    } else if code == _open_brace_code {
+        simple('open_brace')
+    } else if code == _close_brace_code {
+        simple('close_brace')
+    } else if code == 40 {
+        simple('open_parenthesis')
+    } else if code == 41 {
+        simple('close_parenthesis')
+    } else if code == 91 {
+        simple('open_bracket')
+    } else if code == 93 {
+        simple('close_bracket')
+    } else if code == 44 {
+        simple('comma')
+    } else if code == 58 {
+        simple('colon')
+    } else if code == 63 {
+        simple('question')
+    } else if code == 46 {
+        read_dot()
+    } else if code == 36 {
+        read_generic_name()
+    } else if code == 37 {
+        simple('percent')
+    } else if code == 43 {
+        simple('plus')
+    } else if code == 45 {
+        simple('minus')
+    } else if code == 61 {
+        read_equals()
+    } else if code == 47 {
+        simple('slash')
+    } else if code == 42 {
+        simple('star')
+    } else if code == 60 {
+        read_less()
+    } else if code == 62 {
+        read_greater()
+    } else if code == 33 {
+        read_not()
+    } else {
+        read_anything_else(code)
+    }
+}
+
+func read_anything_else(code: Integer) {
+    if starts_a_name(code) {
+        read_name()
+        return
+    }
+    if is_digit(code) {
+        read_number()
+        return
+    }
+    keep_a_mark()
+}
+
+func follows_a_dot(): Boolean {
+    var last = found.last()
+    fallback last
+    return last.kind == 'dot'
+}
+
+func read_name() {
+    var start = line
+    var column_here = column
+    var word = ""
+    var code = code_here()
+    while inside_name(code) {
+        var letter = source[position]
+        crash letter
+        word = "{word}{letter}"
+        step()
+        code = code_here()
+    }
+    var is_a_member = follows_a_dot()
+    var keyword = keywords[word]
+    if keyword and not is_a_member {
+        record(keyword, word, word, start, column_here)
+        return
+    }
+    var kind: AbstractSyntaxTree.Tokens.Token.Kind = 'name'
+    var first = word.byte_at(0)
+    if is_upper_letter(first) {
+        kind = 'class_name'
+    }
+    record(kind, word, word, start, column_here)
+}
+
+func read_number() {
+    var start = line
+    var column_here = column
+    var word = digits_here()
+    var kind: AbstractSyntaxTree.Tokens.Token.Kind = 'integer_literal'
+    var code = code_here()
+    var after_point = code_after(1)
+    if code == 46 and starts_digits(after_point) {
+        kind = 'decimal_literal'
+        step()
+        var fraction = digits_here()
+        word = "{word}.{fraction}"
+    }
+    var exponent = exponent_here()
+    var exponent_length = exponent.length()
+    move_to(position + exponent_length)
+    word = "{word}{exponent}"
+    var value = word.replace("_", "")
+    record(kind, word, value, start, column_here)
+}
+
+func digits_here(): String {
+    var word = ""
+    var code = code_here()
+    while starts_digits(code) {
+        var letter = source[position]
+        crash letter
+        word = "{word}{letter}"
+        step()
+        code = code_here()
+    }
+    return word
+}
+
+func starts_digits(code: Integer): Boolean {
+    return is_digit(code) or code == 95
+}
+
+func exponent_here(): String {
+    var length = exponent_length_here()
+    fallback length > 0
+    var exponent = source.slice(position, position + length)
+    crash exponent
+    return exponent
+}
+
+func exponent_length_here(): Integer {
+    var code = code_here()
+    fallback code == _lowercase_e_code or code == 69
+    var length = 1
+    var after = code_after(1)
+    if after == 43 or after == 45 {
+        length = 2
+        after = code_after(2)
+    }
+    fallback is_digit(after)
+    var next = code_after(length)
+    while is_digit(next) {
+        length = length + 1
+        next = code_after(length)
+    }
+    return length
+}
+
+func read_symbol() {
+    var start = line
+    var column_here = column
+    var word = ""
+    step()
+    var code = code_here()
+    while inside_name(code) {
+        var letter = source[position]
+        crash letter
+        word = "{word}{letter}"
+        step()
+        code = code_here()
+    }
+    if code != 39 {
+        keep_unread('symbol', word, "", start, column_here)
+        return
+    }
+    step()
+    record('symbol_literal', word, word, start, column_here)
+}
+
+func read_generic_name() {
+    var start = line
+    var column_here = column
+    var word = "$"
+    step()
+    var code = code_here()
+    while inside_name(code) {
+        var letter = source[position]
+        crash letter
+        word = "{word}{letter}"
+        step()
+        code = code_here()
+    }
+    if word == "$" {
+        keep_unread('codegen_value', word, "", start, column_here)
+        return
+    }
+    record('generic_name', word, word, start, column_here)
+}
+
+func read_text() {
+    var start = line
+    var column_here = column
+    var content = ""
+    step()
+    while not at_end() {
+        var code = code_here()
+        if ends_a_line(code) {
+            keep_unread('text', content, "", start, column_here)
+            return
+        } else if code == 34 {
+            close_text(start, column_here, content)
+            return
+        } else if code == 92 and escape_ends_the_line() {
+            keep_unread('text', content, "", line, column_here)
+            return
+        } else if code == _open_brace_code {
+            var end = end_of_hole()
+            if end < 0 {
+                keep_unread('hole', content, "", line, column_here)
+                var length = source.length()
+                move_to(length)
+                return
+            }
+            content = read_hole_text(content, end)
+        } else {
+            content = read_inside_text(code, content)
+        }
+    }
+    keep_unread('text', content, "", start, column_here)
+}
+
+func read_inside_text(code: Integer, content: String): String {
+    if code == 92 {
+        return read_escape_pair(content)
+    }
+    return read_one_letter(content)
+}
+
+func close_text(start: Integer, column_here: Integer, content: String) {
+    step()
+    record('text_literal', content, content, start, column_here)
+}
+
+func escape_ends_the_line(): Boolean {
+    var code = code_after(1)
+    return ends_a_line(code) or code == -1
+}
+
+func read_escape_pair(content: String): String {
+    var pair = source.slice(position, position + 2)
+    crash pair
+    move_to(position + 2)
+    return "{content}{pair}"
+}
+
+func read_hole_text(content: String, end: Integer): String {
+    var raw = source.slice(position, end + 1)
+    crash raw
+    move_to(end + 1)
+    return "{content}{raw}"
+}
+
+func read_one_letter(content: String): String {
+    var letter_rune = source[position]
+    crash letter_rune
+    var letter = letter_rune.to_string()
+    var after = position + letter.length()
+    move_to(after)
+    return "{content}{letter}"
+}
+
+func move_to(where: Integer) {
+    var keep_going = position < where
+    while keep_going and not at_end() {
+        step()
+        keep_going = position < where
+    }
+}
+
+func end_of_hole(): Integer {
+    var depth = 0
+    var index = position
+    while index < source.length() {
+        var code = source.byte_at(index)
+        if code == 34 {
+            index = past_inner_text(source, index)
+        } else {
+            depth = depth + brace_of(code)
+            if depth == 0 {
+                return index
+            }
+            index = index + 1
+        }
+    }
+    return -1
+}
+
+func brace_of(code: Integer): Integer {
+    if code == _open_brace_code {
+        return 1
+    }
+    if code == _close_brace_code {
+        return -1
+    }
+    return 0
+}
+
+func past_inner_text(content: String, start: Integer): Integer {
+    var index = start + 1
+    while index < content.length() {
+        var code = content.byte_at(index)
+        if code == 92 {
+            index = index + 2
+        } else if code == 34 {
+            return index + 1
+        } else if code == _open_brace_code {
+            index = past_inner_hole(content, index)
+        } else {
+            index = index + 1
+        }
+    }
+    return content.length()
+}
+
+func past_inner_hole(content: String, start: Integer): Integer {
+    var depth = 0
+    var index = start
+    while index < content.length() {
+        var code = content.byte_at(index)
+        if code == 34 {
+            index = past_inner_text(content, index)
+        } else {
+            depth = depth + brace_of(code)
+            index = index + 1
+            if depth == 0 {
+                return index
+            }
+        }
+    }
+    return content.length()
+}
+
+func read_dot() {
+    var second = code_after(1)
+    var third = code_after(2)
+    if second == 46 and third == 46 {
+        written_run('dots', 3)
+        return
+    }
+    simple('dot')
+}
+
+func read_equals() {
+    var next_code = code_after(1)
+    var third_code = code_after(2)
+    if next_code == 61 and third_code == 61 {
+        written_run('equal_equal_equal', 3)
+        return
+    }
+    if next_code == 61 {
+        written_run('equal_equal', 2)
+        return
+    }
+    simple('equals')
+}
+
+func read_less() {
+    if opens_markup() {
+        read_markup_element()
+        return
+    }
+    var next_code = code_after(1)
+    if next_code == 61 {
+        written_run('less_or_equal', 2)
+        return
+    }
+    simple('less')
+}
+
+# ../../../../spite_documentation/markup.md#where-a-tag-stands
+func opens_markup(): Boolean {
+    var next_code = code_after(1)
+    fallback starts_a_name(next_code)
+    var before = found.last()
+    fallback before
+    var kind = before.kind
+    var starts_a_statement = before.line < line
+    var follows_a_place = kind == 'keyword_return' or kind == 'equals' or kind == 'open_parenthesis' or kind == 'comma'
+    var opens_a_case = kind == 'colon'
+    return starts_a_statement or follows_a_place or opens_a_case
+}
+
+# ../../../../spite_documentation/markup.md
+func read_markup_element() {
+    markup_run('less', 1)
+    read_markup_tag()
+    if closes_itself() {
+        markup_run('slash', 2)
+        return
+    }
+    if code_here() == 62 {
+        markup_run('greater', 1)
+        read_markup_children()
+    }
+}
+
+func closes_itself(): Boolean {
+    var next_code = code_after(1)
+    return code_here() == 47 and next_code == 62
+}
+
+func read_markup_tag() {
+    var depth = 0
+    var reading = true
+    while reading {
+        skip_layout()
+        reading = not at_end() and not ends_a_tag(depth)
+        if reading {
+            depth = depth_after_code(depth)
+            read_token()
+        }
+    }
+}
+
+func ends_a_tag(depth: Integer): Boolean {
+    fallback depth == 0
+    return code_here() == 62 or closes_itself()
+}
+
+func depth_after_code(depth: Integer): Integer {
+    var code = code_here()
+    if code == _open_brace_code {
+        return depth + 1
+    }
+    if code == _close_brace_code {
+        return depth - 1
+    }
+    return depth
+}
+
+func read_markup_children() {
+    var reading = true
+    while reading {
+        reading = read_one_markup_child()
+    }
+}
+
+func read_one_markup_child(): Boolean {
+    fallback not at_end()
+    var code = code_here()
+    var next_code = code_after(1)
+    if code == 60 and next_code == 47 {
+        read_markup_closing()
+        return false
+    }
+    if code == 60 {
+        read_markup_element()
+    } else if code == _open_brace_code {
+        read_markup_hole()
+    } else if starts_a_child_statement() {
+        read_a_child_statement()
+    } else {
+        read_markup_text()
+    }
+    return true
+}
+
+# ../../../../spite_documentation/markup.md#statements-among-the-children
+func starts_a_child_statement(): Boolean {
+    var index = position
+    var crossed_a_line = false
+    var blank = true
+    while blank and index < source.length() {
+        var code = source.byte_at(index)
+        if code == line_break {
+            crossed_a_line = true
+        }
+        blank = code == 32 or code == 9 or code == line_break or code == carriage_return
+        if blank {
+            index = index + 1
+        }
+    }
+    var before = found.last()
+    crash before
+    var starts_its_line = crossed_a_line or before.line < line
+    fallback starts_its_line
+    return word_at(index, "if ") or word_at(index, "while ") or word_at(index, "switch ") or word_at(index, "var ")
+}
+
+func word_at(start: Integer, word: String): Boolean {
+    fallback start + word.length() <= source.length()
+    var index = 0
+    while index < word.length() {
+        fallback source.byte_at(start + index) == word.byte_at(index)
+        index = index + 1
+    }
+    return true
+}
+
+# ../../../../spite_documentation/markup.md#statements-among-the-children
+func read_a_child_statement() {
+    skip_layout()
+    var depth = 0
+    var first = true
+    var reading = true
+    while reading {
+        skip_layout()
+        reading = not at_end() and (first or not ends_a_child_statement(depth))
+        if reading {
+            depth = depth_after_code(depth)
+            read_token()
+            first = false
+        }
+    }
+}
+
+func ends_a_child_statement(depth: Integer): Boolean {
+    fallback depth == 0
+    var last = found.last()
+    crash last
+    var on_a_new_line = last.line < line
+    return on_a_new_line and not word_at(position, "else")
+}
+
+func read_markup_closing() {
+    markup_run('less', 2)
+    read_markup_tag()
+    if code_here() == 62 {
+        markup_run('greater', 1)
+    }
+}
+
+func read_markup_hole() {
+    simple('open_brace')
+    var depth = 1
+    while depth > 0 and not at_end() {
+        skip_layout()
+        if not at_end() {
+            depth = depth_after_code(depth)
+            read_token()
+        }
+    }
+}
+
+func read_markup_text() {
+    var start = line
+    var column_here = column
+    var content = ""
+    while not at_end() and not ends_markup_text() {
+        var so_far = content.trim()
+        if so_far.is_empty() {
+            start = line
+            column_here = column
+        }
+        content = read_one_letter(content)
+    }
+    var written = content.trim()
+    fallback not written.is_empty()
+    record('text_literal', content, content, start, column_here)
+    mark_the_last_token()
+}
+
+func markup_run(kind: AbstractSyntaxTree.Tokens.Token.Kind, count: Integer) {
+    written_run(kind, count)
+    mark_the_last_token()
+}
+
+func mark_the_last_token() {
+    var last = found.last()
+    crash last
+    last.is_markup = true
+}
+
+func ends_markup_text(): Boolean {
+    var code = code_here()
+    return code == 60 or code == _open_brace_code
+}
+
+func read_greater() {
+    var next_code = code_after(1)
+    if next_code == 61 {
+        written_run('greater_or_equal', 2)
+        return
+    }
+    simple('greater')
+}
+
+func read_not() {
+    var next_code = code_after(1)
+    var third_code = code_after(2)
+    if next_code == 61 and third_code == 61 {
+        written_run('not_equal_equal', 3)
+        return
+    }
+    if next_code == 61 {
+        written_run('not_equal', 2)
+        return
+    }
+    keep_a_mark()
+}
+
+func simple(kind: AbstractSyntaxTree.Tokens.Token.Kind) {
+    var start = line
+    var column_here = column
+    var written = source[position]
+    crash written
+    step()
+    record(kind, written, written, start, column_here)
+}
+
+func written_run(kind: AbstractSyntaxTree.Tokens.Token.Kind, count: Integer) {
+    var start = line
+    var column_here = column
+    var written = ""
+    var index = 0
+    while index < count {
+        var letter = source[position]
+        crash letter
+        written = "{written}{letter}"
+        step()
+        index = index + 1
+    }
+    record(kind, written, written, start, column_here)
+}
+
+func keep_a_mark() {
+    var start = line
+    var column_here = column
+    var written_rune = source[position]
+    crash written_rune
+    var written = written_rune.to_string()
+    var following = ""
+    var after = position + written.length()
+    var next = source[after]
+    if next {
+        following = next
+    }
+    move_to(after)
+    keep_unread('mark', written, following, start, column_here)
+}
+
+func keep_unread(
+    reading: AbstractSyntaxTree.Tokens.Unreadable.Reading,
+    written: String,
+    following: String,
+    starting_line: Integer,
+    starting_column: Integer,
+) {
+    var piece = AbstractSyntaxTree.Tokens.Unreadable(reading, written, following, starting_line, starting_column)
+    unread.append(piece)
+}
+
+func record(
+    kind: AbstractSyntaxTree.Tokens.Token.Kind,
+    lexeme: String,
+    text: String,
+    starting_line: Integer,
+    starting_column: Integer,
+) {
+    var token = AbstractSyntaxTree.Tokens.Token(kind, lexeme, text, starting_line, starting_column)
+    found.append(token)
+}
+
+func at_end(): Boolean {
+    return position >= source.length()
+}
+
+func code_here(): Integer {
+    if at_end() {
+        return -1
+    }
+    return source.byte_at(position)
+}
+
+func code_after(offset: Integer): Integer {
+    var at = position + offset
+    if at < 0 or at >= source.length() {
+        return -1
+    }
+    return source.byte_at(at)
+}
+
+func advance(): Integer {
+    var code = source.byte_at(position)
+    step()
+    return code
+}
+
+func step() {
+    var code = source.byte_at(position)
+    position = position + 1
+    if ends_a_line(code) and not a_line_break_follows(code) {
+        line = line + 1
+        column = 1
+    } else {
+        column = column + 1
+    }
+}
+
+# ../../../../spite_documentation/style.md#what-the-formatter-rewrites
+func ends_a_line(code: Integer): Boolean {
+    return code == line_break or code == carriage_return
+}
+
+func a_line_ends_here(): Boolean {
+    var code = code_here()
+    return ends_a_line(code)
+}
+
+func a_line_break_follows(code: Integer): Boolean {
+    return code == carriage_return and code_here() == line_break
+}
+
+func is_space(code: Integer): Boolean {
+    if code == 32 {
+        return true
+    } else if code == 9 {
+        return true
+    } else if code == 13 {
+        return true
+    } else {
+        return code == 10
+    }
+}
+
+func is_digit(code: Integer): Boolean {
+    return code >= 48 and code <= 57
+}
+
+func is_lower_letter(code: Integer): Boolean {
+    return code >= 97 and code <= _lowercase_z_code
+}
+
+func is_upper_letter(code: Integer): Boolean {
+    return code >= 65 and code <= 90
+}
+
+func starts_a_name(code: Integer): Boolean {
+    if is_lower_letter(code) {
+        return true
+    }
+    if is_upper_letter(code) {
+        return true
+    }
+    return code == 95
+}
+
+func inside_name(code: Integer): Boolean {
+    if starts_a_name(code) {
+        return true
+    }
+    if is_digit(code) {
+        return true
+    }
+    return code == 95
+}
+
+func learn_keywords() {
+    keywords["func"] = 'keyword_function'
+    keywords["var"] = 'keyword_variable'
+    keywords["enum"] = 'keyword_enum'
+    keywords["union"] = 'keyword_union'
+    keywords["type"] = 'keyword_type'
+    keywords["return"] = 'keyword_return'
+    keywords["if"] = 'keyword_if'
+    keywords["else"] = 'keyword_else'
+    keywords["while"] = 'keyword_while'
+    keywords["switch"] = 'keyword_switch'
+    keywords["fallback"] = 'keyword_fallback'
+    keywords["assert"] = 'keyword_fallback'
+    keywords["crash"] = 'keyword_crash'
+    keywords["load"] = 'keyword_load'
+    keywords["preload"] = 'keyword_preload'
+    keywords["this"] = 'keyword_this'
+    keywords["null"] = 'keyword_null'
+    keywords["true"] = 'keyword_true'
+    keywords["false"] = 'keyword_false'
+    keywords["generic"] = 'keyword_generic'
+    keywords["singleton"] = 'keyword_singleton'
+    keywords["and"] = 'and'
+    keywords["or"] = 'or'
+    keywords["not"] = 'not'
+}

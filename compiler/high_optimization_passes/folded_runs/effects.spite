@@ -1,0 +1,364 @@
+# ../../../PROOFS.md#a-setters-calls-in-a-loop-of-writes-are-seen-only-after-it
+
+var writes_of = Dictionary<String, List<String>>()
+var reads_of = Dictionary<String, List<String>>()
+var refusals = Dictionary<String, String>()
+var visiting = List<String>()
+var writes = List<String>()
+var reads = List<String>()
+var tested = List<String>()
+var why = ""
+var comparisons: List<HighIntermediaryRepresentation.Values.MachineOperation.Operator> = [
+    'equal'
+    'not_equal'
+    'less'
+    'less_or_equal'
+    'greater'
+    'greater_or_equal'
+    'and'
+    'or'
+]
+var bodies: Dictionary<String, HighIntermediaryRepresentation.HighFunction>
+
+func Effects(starting_bodies: Dictionary<String, HighIntermediaryRepresentation.HighFunction>) {
+    bodies = starting_bodies
+}
+
+# ../../../PROOFS.md#a-setters-calls-in-a-loop-of-writes-are-seen-only-after-it
+func is_a_setter_with_calls(function: Model.FunctionModel): Boolean {
+    var key = function.key()
+    var built = bodies[key]
+    fallback built and function.parameters.count() == 1
+    var parameter = function.parameters[0]
+    var statements = built.body.statements
+    fallback statements.count() >= 2
+    var first = statements[0]
+    fallback first.class == HighIntermediaryRepresentation.Statements.Assign.Attribute
+    fallback first.object and first.object.class == HighIntermediaryRepresentation.Values.ThisRead
+    fallback first.value and first.value.class == HighIntermediaryRepresentation.Values.LocalRead
+    fallback first.value.name == parameter.name
+    var index = 1
+    while index < statements.count() {
+        var statement = statements[index]
+        fallback is_a_call_on_this(statement)
+        index = index + 1
+    }
+    return true
+}
+
+func is_a_call_on_this(statement: Compiler.Statement?): Boolean {
+    fallback statement and statement.class == HighIntermediaryRepresentation.Statements.Evaluate
+    fallback not statement.waited
+    fallback statement.value and statement.value.class == HighIntermediaryRepresentation.Values.Call
+    var call = statement.value
+    fallback call.arguments.is_empty()
+    return call.receiver and call.receiver.class == HighIntermediaryRepresentation.Values.ThisRead
+}
+
+func store_of(setter: Model.FunctionModel): HighIntermediaryRepresentation.Statements.Assign.Attribute {
+    var key = setter.key()
+    var built = bodies[key]
+    crash built
+    var first = built.body.statements[0]
+    crash first
+    crash first.class == HighIntermediaryRepresentation.Statements.Assign.Attribute
+    return first
+}
+
+func calls_of(setter: Model.FunctionModel): List<HighIntermediaryRepresentation.Values.Call> {
+    var key = setter.key()
+    var built = bodies[key]
+    crash built
+    var calls = List<HighIntermediaryRepresentation.Values.Call>()
+    var index = 1
+    while index < built.body.statements.count() {
+        var statement = built.body.statements[index]
+        crash statement.class == HighIntermediaryRepresentation.Statements.Evaluate
+        crash statement.value
+        crash statement.value.class == HighIntermediaryRepresentation.Values.Call
+        calls.append(statement.value)
+        index = index + 1
+    }
+    return calls
+}
+
+func stored_name(setter: Model.FunctionModel): String {
+    var store = store_of(setter)
+    return "{store.attribute.owner}.{store.attribute.name}"
+}
+
+# ../../../PROOFS.md#a-setters-calls-in-a-loop-of-writes-are-seen-only-after-it
+func is_silent(setter: Model.FunctionModel): Boolean {
+    var calls = calls_of(setter)
+    var index = 0
+    while index < calls.count() {
+        var call = calls[index]
+        fallback is_a_silent_function(call.function)
+        index = index + 1
+    }
+    return true
+}
+
+func written_by(setter: Model.FunctionModel): List<String> {
+    var found = List<String>()
+    var calls = calls_of(setter)
+    var index = 0
+    while index < calls.count() {
+        var call = calls[index]
+        var key = call.function.key()
+        var written = writes_of[key]
+        crash written
+        written.each(found.append)
+        index = index + 1
+    }
+    return found
+}
+
+func read_by(setter: Model.FunctionModel): List<String> {
+    var stored = stored_name(setter)
+    var found = List<String>()
+    var calls = calls_of(setter)
+    var index = 0
+    while index < calls.count() {
+        var call = calls[index]
+        var key = call.function.key()
+        var read = reads_of[key]
+        crash read
+        add_all_but(found, read, stored)
+        index = index + 1
+    }
+    return found
+}
+
+func add_all_but(found: List<String>, added: List<String>, left_out: String) {
+    var index = 0
+    while index < added.count() {
+        var item = added[index]
+        if item != left_out {
+            found.append(item)
+        }
+        index = index + 1
+    }
+}
+
+func stored_attributes(setters: List<HighIntermediaryRepresentation.Values.Call>): List<String> {
+    var stored = List<String>()
+    var index = 0
+    while index < setters.count() {
+        var call = setters[index]
+        var name = stored_name(call.function)
+        stored.append(name)
+        index = index + 1
+    }
+    return stored
+}
+
+# ../../../PROOFS.md#a-setters-calls-in-a-loop-of-writes-are-seen-only-after-it
+func is_a_silent_function(function: Model.FunctionModel): Boolean {
+    var key = function.key()
+    if writes_of.contains(key) {
+        return true
+    }
+    var refused = refusals[key]
+    if refused {
+        why = refused
+        return false
+    }
+    var built = bodies[key]
+    if not built or visiting.contains(key) {
+        why = "'{key}', which the compiler cannot read through"
+        return false
+    }
+    var outer_writes = writes
+    var outer_reads = reads
+    var outer_tested = tested
+    writes = List<String>()
+    reads = List<String>()
+    tested = List<String>()
+    visiting.append(key)
+    var silent = is_a_silent_block(built.body)
+    visiting.remove(key)
+    var own_writes = writes
+    var own_reads = reads
+    writes = outer_writes
+    reads = outer_reads
+    tested = outer_tested
+    if not silent {
+        refusals[key] = why
+        return false
+    }
+    writes_of[key] = own_writes
+    reads_of[key] = own_reads
+    return true
+}
+
+func is_a_silent_block(block: HighIntermediaryRepresentation.Statements.Block): Boolean {
+    var index = 0
+    while index < block.statements.count() {
+        var statement = block.statements[index]
+        fallback is_a_silent_statement(statement)
+        index = index + 1
+    }
+    return true
+}
+
+func is_a_silent_statement(statement: Compiler.Statement): Boolean {
+    if statement.class == HighIntermediaryRepresentation.Statements.If {
+        return is_a_presence_return(statement)
+    }
+    if statement.class == HighIntermediaryRepresentation.Statements.Assign.Attribute {
+        return is_a_silent_store(statement)
+    }
+    if statement.class == HighIntermediaryRepresentation.Statements.Evaluate {
+        return is_a_silent_setter_call(statement)
+    }
+    why = "a statement other than a store, a setter call or a return when something is missing"
+    return false
+}
+
+func is_a_presence_return(branch: HighIntermediaryRepresentation.Statements.If): Boolean {
+    why = "a branch other than a return when something is missing"
+    fallback not branch.else_branch and branch.then_branch.statements.count() == 1
+    var only = branch.then_branch.statements[0]
+    fallback only.class == HighIntermediaryRepresentation.Statements.Return and not only.value
+    fallback branch.condition and branch.condition.class == HighIntermediaryRepresentation.Values.Negation
+    fallback branch.condition.negated and branch.condition.negated.class == HighIntermediaryRepresentation.Values.PresenceTest
+    fallback branch.condition.negated.tested
+    fallback is_a_silent_value(branch.condition.negated.tested)
+    if branch.condition.negated.tested.class == HighIntermediaryRepresentation.Values.AttributeRead {
+        note_a_tested(branch.condition.negated.tested)
+    }
+    return true
+}
+
+func note_a_tested(asked: HighIntermediaryRepresentation.Values.AttributeRead) {
+    fallback asked.object and asked.object.class == HighIntermediaryRepresentation.Values.ThisRead
+    tested.append(asked.attribute.name)
+}
+
+func is_a_silent_store(written: HighIntermediaryRepresentation.Statements.Assign.Attribute): Boolean {
+    fallback is_a_silent_value(written.object)
+    fallback is_a_silent_value(written.value)
+    writes.append("{written.attribute.owner}.{written.attribute.name}")
+    return true
+}
+
+func is_a_silent_setter_call(evaluated: HighIntermediaryRepresentation.Statements.Evaluate): Boolean {
+    why = "a call other than a setter that stores and calls only such functions"
+    fallback not evaluated.waited
+    fallback evaluated.value and evaluated.value.class == HighIntermediaryRepresentation.Values.Call
+    var call = evaluated.value
+    fallback is_a_setter_with_calls(call.function)
+    fallback is_a_silent_value(call.receiver)
+    var argument = call.arguments[0]
+    fallback is_a_silent_value(argument)
+    fallback is_silent(call.function)
+    var stored = stored_name(call.function)
+    writes.append(stored)
+    var written = written_by(call.function)
+    written.each(writes.append)
+    var read = read_by(call.function)
+    read.each(reads.append)
+    return true
+}
+
+# ../../../PROOFS.md#a-setters-calls-in-a-loop-of-writes-are-seen-only-after-it
+func is_a_silent_value(value: Compiler.Value?): Boolean {
+    if not value {
+        return true
+    }
+    why = "a value that calls, makes or may stop"
+    switch value {
+        HighIntermediaryRepresentation.Values.WholeNumber: return true
+        HighIntermediaryRepresentation.Values.DecimalNumber: return true
+        HighIntermediaryRepresentation.Values.NullConstant: return true
+        HighIntermediaryRepresentation.Values.TextConstant: return true
+        HighIntermediaryRepresentation.Values.LocalRead: return true
+        HighIntermediaryRepresentation.Values.ThisRead: return true
+        HighIntermediaryRepresentation.Values.AttributeRead: return is_a_silent_read(value)
+        HighIntermediaryRepresentation.Values.Conversion: return is_a_silent_conversion(value)
+        HighIntermediaryRepresentation.Values.MachineOperation: return is_a_silent_operation(value)
+        HighIntermediaryRepresentation.Values.Negation: return is_a_silent_value(value.negated)
+        HighIntermediaryRepresentation.Values.PresenceTest: return is_a_silent_value(value.tested)
+        HighIntermediaryRepresentation.Values.Call: return false
+        HighIntermediaryRepresentation.Values.MakeObject: return false
+        HighIntermediaryRepresentation.Values.ForeignCall: return false
+        HighIntermediaryRepresentation.Values.Class.Membership: return false
+        HighIntermediaryRepresentation.Values.Function.Value: return false
+        HighIntermediaryRepresentation.Values.Function.ValueCall: return false
+        HighIntermediaryRepresentation.Values.NumberRoom: return false
+        HighIntermediaryRepresentation.Values.ShapeCall: return false
+        HighIntermediaryRepresentation.Values.EnumText: return false
+        HighIntermediaryRepresentation.Values.EnumFromText: return false
+        HighIntermediaryRepresentation.Values.Class.Object: return false
+        HighIntermediaryRepresentation.Values.Class.OfValue: return false
+        HighIntermediaryRepresentation.Values.Function.Fact: return false
+    }
+}
+
+func is_a_silent_read(read: HighIntermediaryRepresentation.Values.AttributeRead): Boolean {
+    reads.append("{read.attribute.owner}.{read.attribute.name}")
+    return is_a_silent_value(read.object)
+}
+
+func is_a_silent_conversion(conversion: HighIntermediaryRepresentation.Values.Conversion): Boolean {
+    if conversion.never_halts() {
+        return is_a_silent_value(conversion.converted)
+    }
+    fallback conversion.kind == 'present'
+    fallback conversion.converted and conversion.converted.class == HighIntermediaryRepresentation.Values.AttributeRead
+    fallback conversion.converted.object and conversion.converted.object.class == HighIntermediaryRepresentation.Values.ThisRead
+    fallback tested.contains(conversion.converted.attribute.name)
+    return is_a_silent_value(conversion.converted)
+}
+
+func is_a_silent_operation(operation: HighIntermediaryRepresentation.Values.MachineOperation): Boolean {
+    var compares = comparisons.contains(operation.operator)
+    var divides = operation.operator == 'divide' or operation.operator == 'remainder'
+    var fits = operation.is_proven_to_fit and (not divides or operation.is_divisor_proven)
+    fallback compares or fits
+    fallback is_a_silent_value(operation.left)
+    return is_a_silent_value(operation.right)
+}
+
+# ../../../OPTIMIZATIONS.md#a-setters-calls-run-once-after-a-loop-of-writes
+func add_the_store(write: HighIntermediaryRepresentation.Values.Call, kept: List<Compiler.Statement>, line: Integer) {
+    var store = store_of(write.function)
+    crash write.receiver
+    var receiver = write.receiver.copy()
+    var argument = write.arguments[0]
+    crash argument
+    var value = argument.copy()
+    var stored = HighIntermediaryRepresentation.Statements.Assign.Attribute(receiver, store.attribute, value, line)
+    kept.append(stored)
+}
+
+# ../../../OPTIMIZATIONS.md#a-setters-calls-run-once-after-a-loop-of-writes
+func add_the_calls(
+    write: HighIntermediaryRepresentation.Values.Call,
+    after: HighIntermediaryRepresentation.Statements.Block,
+    called: List<String>,
+) {
+    crash write.receiver
+    var holder = "this"
+    if write.receiver.class == HighIntermediaryRepresentation.Values.LocalRead {
+        holder = write.receiver.name
+    }
+    var calls = calls_of(write.function)
+    var index = 0
+    while index < calls.count() {
+        var call = calls[index]
+        var key = call.function.key()
+        var named = "{holder} {key}"
+        if not called.contains(named) {
+            called.append(named)
+            var receiver = write.receiver.copy()
+            var no_arguments = List<Compiler.Value>()
+            var again = HighIntermediaryRepresentation.Values.Call(call.function, receiver, no_arguments, "", "")
+            again.value_type = call.value_type
+            var evaluated = HighIntermediaryRepresentation.Statements.Evaluate(again, after.line)
+            after.statements.append(evaluated)
+        }
+        index = index + 1
+    }
+}

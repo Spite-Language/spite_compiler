@@ -1,0 +1,1167 @@
+var model = Model.ProgramModel()
+var keys = List<String>()
+var indices = Dictionary<String, Integer>()
+var called = List<List<String>>()
+var resolved = List<List<Integer>>()
+var is_resolved = List<Boolean>()
+var writers = Dictionary<String, List<Integer>>()
+var reaches = Dictionary<String, List<Boolean>>()
+var taken_as_values = List<String>()
+var drops = List<String>()
+var callbacks = List<String>()
+var reach: FunctionValueReach? = null
+var kept: KeptLists? = null
+var current_function_key = ""
+var logged_function_key = ""
+var reached_through_values = Dictionary<String, Boolean>()
+var current_calls = List<String>()
+var current_writes = List<String>()
+var reassigned = List<String>()
+var anything = "*"
+var another_program = "$another_program"
+var bodies = Dictionary<String, HighFunction>()
+var skipping_ends = false
+var waits_write = true
+var skips_fresh_objects = false
+var makes_a_fresh_object = false
+var fresh_locals = List<String>()
+var fresh_writes = List<Statements.Assign.Attribute>()
+var current_parameters = List<String>()
+var parameter_calls = List<String>()
+var calls_only_its_parameters = true
+var waiting = List<String>()
+var shrunk_lists = Building.ShrunkLists()
+var library = Mapping.LibraryFile()
+var is_in_the_library = true
+var untold_observers = List<String>()
+var is_in_an_untold_observer = false
+var is_reading_a_logged_value = false
+var last_shrink = ""
+var keeps_the_reads = false
+var current_reads = List<Model.AttributeModel>()
+var reads_of = Dictionary<String, List<Model.AttributeModel>>()
+
+func Assignments(high: HighProgram) {
+    var library_names = Symbols.LibraryNames()
+    waiting = library_names.all_waits()
+    waiting.append(library_names.sleep)
+    read_the_program(high)
+}
+
+func read_the_program(high: HighProgram) {
+    model = high.model
+    keys = List<String>()
+    indices = Dictionary<String, Integer>()
+    called = List<List<String>>()
+    resolved = List<List<Integer>>()
+    is_resolved = List<Boolean>()
+    writers = Dictionary<String, List<Integer>>()
+    reaches = Dictionary<String, List<Boolean>>()
+    taken_as_values = List<String>()
+    drops = List<String>()
+    callbacks = List<String>()
+    bodies = Dictionary<String, HighFunction>()
+    reads_of = Dictionary<String, List<Model.AttributeModel>>()
+    untold_observers = high.observers_nothing_subscribes_to()
+    if skips_fresh_objects {
+        reach = FunctionValueReach(high)
+        kept = KeptLists(high)
+    }
+    high.built_functions.each(read_a_function)
+    add_a_node("$value", taken_as_values)
+    add_a_node("$drop", drops)
+    add_a_node("$foreign", callbacks)
+    var no_calls = List<String>()
+    add_a_node(another_program, no_calls)
+    var everything = List<String>()
+    everything.append(anything)
+    add_a_function("$unknown", no_calls, everything)
+}
+
+func add_a_node(key: String, calls: List<String>) {
+    var nothing_written = List<String>()
+    add_a_function(key, calls, nothing_written)
+}
+
+func add_a_function(key: String, calls: List<String>, written: List<String>) {
+    var index = keys.count()
+    keys.append(key)
+    indices[key] = index
+    called.append(calls)
+    var no_targets = List<Integer>()
+    resolved.append(no_targets)
+    is_resolved.append(false)
+    var written_index = 0
+    while written_index < written.count() {
+        var attribute_key = written[written_index]
+        note_a_writer(attribute_key, index)
+        written_index = written_index + 1
+    }
+}
+
+func note_a_writer(attribute_key: String, index: Integer) {
+    if not writers.contains(attribute_key) {
+        var none_yet = List<Integer>()
+        writers[attribute_key] = none_yet
+    }
+    var known = writers[attribute_key]
+    crash known
+    known.append(index)
+}
+
+func read_a_function(function: HighFunction) {
+    current_function_key = function.function.key()
+    current_calls = List<String>()
+    current_writes = List<String>()
+    current_reads = List<Model.AttributeModel>()
+    is_in_the_library = is_library_code(function.function)
+    is_in_an_untold_observer = untold_observers.contains(function.function.owner)
+    var makes_its_object = function.function.is_a_constructor() or function.function.name == "_attribute_defaults"
+    makes_a_fresh_object = skips_fresh_objects and makes_its_object
+    fresh_locals = List<String>()
+    fresh_writes = List<Statements.Assign.Attribute>()
+    current_parameters = List<String>()
+    function.function.parameters.each(note_a_parameter)
+    parameter_calls = List<String>()
+    calls_only_its_parameters = true
+    read_a_block(function.body)
+    if not calls_only_its_parameters {
+        parameter_calls.each(current_calls.append)
+    }
+    var key = function.function.key()
+    bodies[key] = function
+    if keeps_the_reads {
+        reads_of[key] = current_reads
+    }
+    if function.function.name == "drop" {
+        drops.append(key)
+    }
+    add_a_function(key, current_calls, current_writes)
+}
+
+func attribute_key_of(attribute: Model.AttributeModel): String {
+    return "{attribute.owner}.{attribute.name}"
+}
+
+func leaves_alone(statements: List<Compiler.Statement>, from: Integer, watched: List<String>): Boolean {
+    current_calls = List<String>()
+    current_writes = List<String>()
+    var index = from
+    while index < statements.count() {
+        var statement = statements[index]
+        read_a_statement(statement)
+        index = index + 1
+    }
+    current_calls.append("$drop")
+    var watched_index = 0
+    while watched_index < watched.count() {
+        var attribute_key = watched[watched_index]
+        fallback not is_touched(attribute_key)
+        watched_index = watched_index + 1
+    }
+    return true
+}
+
+func is_touched(attribute_key: String): Boolean {
+    var parts = attribute_key.split(".")
+    var last = parts.count() - 1
+    var name = parts[last]
+    crash name
+    var by_name = "?.{name}"
+    if current_writes.contains(attribute_key) or current_writes.contains(by_name) or current_writes.contains(anything) {
+        return true
+    }
+    var index = 0
+    while index < current_calls.count() {
+        var key = current_calls[index]
+        if reaches_a_writer(key, attribute_key, by_name) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func may_assign(called_keys: List<String>, attribute: Model.AttributeModel): Boolean {
+    var attribute_key = attribute_key_of(attribute)
+    var by_name = "?.{attribute.name}"
+    if reaches_a_writer("$drop", attribute_key, by_name) {
+        return true
+    }
+    var index = 0
+    while index < called_keys.count() {
+        var key = called_keys[index]
+        if reaches_a_writer(key, attribute_key, by_name) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+# ../../PROOFS.md#a-call-keeps-a-proof-it-cannot-change
+func read_for_narrowings(high: HighProgram) {
+    waits_write = high.makes_work
+    skips_fresh_objects = true
+    keeps_the_reads = true
+    read_the_program(high)
+    makes_a_fresh_object = false
+}
+
+# ../../PROOFS.md#a-getter-narrows-while-it-only-reads
+func may_have_an_effect(key: String): Boolean {
+    if not indices.contains(key) {
+        return true
+    }
+    var reached = reach_of(key)
+    var foreign = indices["$foreign"]
+    crash foreign
+    if reached[foreign] == true {
+        return true
+    }
+    var written = writers.keys()
+    var index = 0
+    while index < written.count() {
+        var attribute_key = written[index]
+        if any_written(reached, attribute_key) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+# ../../PROOFS.md#a-getter-narrows-while-it-only-reads
+func attributes_read_by(key: String): List<Model.AttributeModel> {
+    var found = List<Model.AttributeModel>()
+    var found_keys = List<String>()
+    var reached = reach_of(key)
+    var index = 0
+    while index < keys.count() {
+        var reached_key = keys[index]
+        var read = reads_of[reached_key]
+        if reached[index] == true and read {
+            add_the_new_attributes(read, found, found_keys)
+        }
+        index = index + 1
+    }
+    return found
+}
+
+func add_the_new_attributes(
+    read: List<Model.AttributeModel>,
+    found: List<Model.AttributeModel>,
+    found_keys: List<String>,
+) {
+    var index = 0
+    while index < read.count() {
+        var attribute = read[index]
+        var attribute_key = attribute_key_of(attribute)
+        if not found_keys.contains(attribute_key) {
+            found_keys.append(attribute_key)
+            found.append(attribute)
+        }
+        index = index + 1
+    }
+}
+
+func value_may_assign(value: Compiler.Value, attribute: Model.AttributeModel): Boolean {
+    current_calls = List<String>()
+    current_writes = List<String>()
+    read_out_of_any_function()
+    read_a_value(value)
+    fallback not current_calls.is_empty() or not current_writes.is_empty()
+    current_calls.append("$drop")
+    var attribute_key = attribute_key_of(attribute)
+    return is_touched(attribute_key)
+}
+
+# ../../../spite_documentation/packages.md#a-package-is-fixed-like-the-program
+func may_reach_another_programs_code(value: Compiler.Value): Boolean {
+    current_calls = List<String>()
+    current_writes = List<String>()
+    read_out_of_any_function()
+    read_a_value(value)
+    var open = indices[another_program]
+    crash open
+    var index = 0
+    while index < current_calls.count() {
+        var key = current_calls[index]
+        if key == another_program or reaches_the_node(key, open) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+# ../../../spite_documentation/packages.md#a-package-is-fixed-like-the-program
+func reaches_another_programs_code(key: String): Boolean {
+    var open = indices[another_program]
+    crash open
+    return reaches_the_node(key, open)
+}
+
+func reaches_the_node(key: String, node: Integer): Boolean {
+    fallback indices.contains(key)
+    var reached = reach_of(key)
+    return reached[node] == true
+}
+
+# ../../PROOFS.md#a-call-through-a-function-value-reaches-what-flows-into-it
+func read_out_of_any_function() {
+    current_function_key = logged_function_key
+    reached_through_values = Dictionary<String, Boolean>()
+    current_parameters = List<String>()
+}
+
+func writer_reached(attribute: Model.AttributeModel): String {
+    var attribute_key = attribute_key_of(attribute)
+    var by_name = "?.{attribute.name}"
+    var index = 0
+    while index < current_calls.count() {
+        var key = current_calls[index]
+        var found = writer_reached_from(key, attribute_key, by_name)
+        if not found.is_empty() {
+            return found
+        }
+        index = index + 1
+    }
+    return ""
+}
+
+func writer_reached_from(key: String, attribute_key: String, by_name: String): String {
+    fallback indices.contains(key)
+    var reached = reach_of(key)
+    var written_keys = [attribute_key, by_name, anything]
+    var key_index = 0
+    while key_index < written_keys.count() {
+        var written_key = written_keys[key_index]
+        var found = writers[written_key]
+        if found {
+            var writer = first_reached(reached, found)
+            if writer >= 0 {
+                var writer_key = keys[writer]
+                crash writer_key
+                return writer_key
+            }
+        }
+        key_index = key_index + 1
+    }
+    return ""
+}
+
+func first_reached(reached: List<Boolean>, found: List<Integer>): Integer {
+    var index = 0
+    while index < found.count() {
+        var writer = found[index]
+        crash writer
+        if reached[writer] == true {
+            return writer
+        }
+        index = index + 1
+    }
+    return -1
+}
+
+func may_write_items(called_keys: List<String>, list_key: String): Boolean {
+    var slots = "[]{list_key}"
+    var grown = "[+]{list_key}"
+    if reaches_a_writer("$drop", slots, grown) {
+        return true
+    }
+    var index = 0
+    while index < called_keys.count() {
+        var key = called_keys[index]
+        if reaches_a_writer(key, slots, grown) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func reaches_a_writer(key: String, attribute_key: String, by_name: String): Boolean {
+    fallback indices.contains(key)
+    var reached = reach_of(key)
+    return any_written(reached, attribute_key) or any_written(reached, by_name) or any_written(reached, anything)
+}
+
+func any_written(reached: List<Boolean>, attribute_key: String): Boolean {
+    var found = writers[attribute_key]
+    fallback found
+    var index = 0
+    while index < found.count() {
+        var writer = found[index]
+        if reached[writer] == true {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func reach_of(key: String): List<Boolean> {
+    if not reaches.contains(key) {
+        record_the_reach(key)
+    }
+    var known = reaches[key]
+    crash known
+    return known
+}
+
+func record_the_reach(key: String) {
+    var reached = List<Boolean>()
+    var filling = 0
+    while filling < keys.count() {
+        reached.append(false)
+        filling = filling + 1
+    }
+    var start = indices[key]
+    crash start
+    var pending = List<Integer>()
+    pending.append(start)
+    while not pending.is_empty() {
+        var last = pending.count() - 1
+        var node = pending[last]
+        crash node
+        pending.remove_at(last)
+        if reached[node] != true {
+            reached[node] = true
+            var targets = targets_of(node)
+            targets.each(pending.append)
+        }
+    }
+    reaches[key] = reached
+}
+
+func targets_of(node: Integer): List<Integer> {
+    if is_resolved[node] != true {
+        resolve(node)
+    }
+    var known = resolved[node]
+    crash known
+    return known
+}
+
+func resolve(node: Integer) {
+    var targets = List<Integer>()
+    var calls = called[node]
+    crash calls
+    var index = 0
+    while index < calls.count() {
+        var callee = calls[index]
+        if indices.contains(callee) {
+            var target = indices[callee]
+            crash target
+            targets.append(target)
+        }
+        index = index + 1
+    }
+    resolved[node] = targets
+    is_resolved[node] = true
+}
+
+func names_assigned_in(block: Statements.Block): List<String> {
+    reassigned = List<String>()
+    gather_from_a_block(block)
+    return reassigned
+}
+
+func gather_from_a_block(block: Statements.Block?) {
+    fallback block
+    block.statements.each(gather_from_a_statement)
+}
+
+func gather_from_a_statement(statement: Compiler.Statement) {
+    switch statement {
+        Statements.Assign: reassigned.append(statement.name)
+        Statements.Declare: gather_a_hidden(statement)
+        Statements.If: gather_from_an_if(statement)
+        Statements.While: gather_from_a_block(statement.body)
+        Statements.Block: gather_from_a_block(statement)
+        Statements.Assign.Attribute: return
+        Statements.Assign.ThroughShape: return
+        Statements.Evaluate: return
+        Statements.Return: return
+        Statements.Stop: return
+    }
+}
+
+func gather_a_hidden(declare: Statements.Declare) {
+    if declare.hides != "" {
+        reassigned.append(declare.hides)
+    }
+}
+
+# ../../ARCHITECTURE.md#an-else-if-chain-is-walked-in-a-loop
+func gather_from_an_if(branch: Statements.If) {
+    var link: Statements.If? = branch
+    while link {
+        var current = link
+        gather_from_a_block(current.then_branch)
+        link = current.else_if()
+        if not link {
+            gather_from_a_block(current.else_branch)
+        }
+    }
+}
+
+func read_a_block(block: Statements.Block?) {
+    fallback block
+    fallback not skipping_ends or not ends_the_program(block)
+    block.statements.each(read_a_statement)
+}
+
+func ends_the_program(block: Statements.Block): Boolean {
+    var last = block.statements.last()
+    if last and last.class == Statements.Stop {
+        return not last.then
+    }
+    return false
+}
+
+func read_a_statement(statement: Compiler.Statement) {
+    switch statement {
+        Statements.Declare: read_a_declaration(statement)
+        Statements.Assign: read_an_assignment(statement)
+        Statements.Assign.Attribute: read_an_attribute_write(statement)
+        Statements.Assign.ThroughShape: read_a_shape_write(statement)
+        Statements.Evaluate: read_an_evaluation(statement)
+        Statements.Return: read_a_return(statement)
+        Statements.If: read_an_if(statement)
+        Statements.While: read_a_while(statement)
+        Statements.Stop: read_a_stop(statement)
+        Statements.Block: read_a_block(statement)
+    }
+}
+
+func read_a_declaration(declared: Statements.Declare) {
+    read_a_value(declared.value)
+    var made = declared.value
+    var is_made_here = made.class == Values.MakeObject or takes_a_made_list(made)
+    hand_on(declared.value)
+    if skips_fresh_objects and is_made_here {
+        fresh_locals.append(declared.name)
+    }
+}
+
+func takes_a_made_list(value: Compiler.Value?): Boolean {
+    fallback value.class == Values.LocalRead
+    return value.name.starts_with("made_") and fresh_locals.contains(value.name)
+}
+
+func note_a_parameter(parameter: Model.ParameterModel) {
+    current_parameters.append(parameter.name)
+}
+
+func read_an_assignment(assigned: Statements.Assign) {
+    if current_parameters.contains(assigned.name) {
+        calls_only_its_parameters = false
+    }
+    var place = fresh_locals.index_of(assigned.name)
+    if place {
+        fresh_locals.remove_at(place)
+    }
+    read_a_value(assigned.value)
+    hand_on(assigned.value)
+}
+
+func read_a_return(returned: Statements.Return) {
+    read_a_value(returned.value)
+    hand_on(returned.value)
+}
+
+# ../../PROOFS.md#a-call-keeps-a-proof-it-cannot-change
+func hand_on(value: Compiler.Value?) {
+    fallback value and not fresh_locals.is_empty()
+    if value.class == Values.Conversion {
+        hand_on(value.converted)
+    }
+    if value.class == Values.LocalRead {
+        var place = fresh_locals.index_of(value.name)
+        if place {
+            fresh_locals.remove_at(place)
+        }
+    }
+}
+
+func read_a_stop(stop: Statements.Stop) {
+    stop.shown.each(read_a_present)
+    read_a_value(stop.then)
+}
+
+func read_an_attribute_write(written: Statements.Assign.Attribute) {
+    var attribute_key = attribute_key_of(written.attribute)
+    var is_fresh = makes_a_fresh_object and written.object.class == Values.ThisRead
+    var object = written.object
+    if object.class == Values.LocalRead and fresh_locals.contains(object.name) {
+        is_fresh = true
+        written.is_to_a_fresh_object = true
+        fresh_writes.append(written)
+    }
+    if not is_fresh {
+        current_writes.append(attribute_key)
+    }
+    read_a_value(written.object)
+    read_a_value(written.value)
+    hand_on(written.value)
+}
+
+func read_a_shape_write(written: Statements.Assign.ThroughShape) {
+    current_writes.append("?.{written.member}")
+    var fillers = model.fillers_of(written.shape.key)
+    var index = 0
+    while index < fillers.count() {
+        var filler = fillers[index]
+        current_calls.append("{filler.name}.set_{written.member}")
+        index = index + 1
+    }
+    read_a_value(written.object)
+    read_a_value(written.value)
+    hand_on(written.value)
+}
+
+func read_an_evaluation(evaluated: Statements.Evaluate) {
+    read_a_value(evaluated.value)
+    read_a_value(evaluated.waited)
+}
+
+# ../../ARCHITECTURE.md#an-else-if-chain-is-walked-in-a-loop
+func read_an_if(branch: Statements.If) {
+    var link: Statements.If? = branch
+    while link {
+        var current = link
+        read_a_value(current.condition)
+        read_a_block(current.then_branch)
+        link = current.else_if()
+        if not link {
+            read_a_block(current.else_branch)
+        }
+    }
+}
+
+func read_a_while(loop: Statements.While) {
+    var fresh_before = fresh_locals.copy()
+    var first_write = fresh_writes.count()
+    read_a_value(loop.condition)
+    read_a_block(loop.body)
+    count_the_writes_handed_on_in_a_loop(fresh_before, first_write)
+}
+
+# ../../PROOFS.md#a-call-keeps-a-proof-it-cannot-change
+func count_the_writes_handed_on_in_a_loop(fresh_before: List<String>, first_write: Integer) {
+    var index = first_write
+    while index < fresh_writes.count() {
+        var written = fresh_writes[index]
+        var object = written.object
+        if object.class == Values.LocalRead and fresh_before.contains(object.name) and not fresh_locals.contains(object.name) {
+            written.is_to_a_fresh_object = false
+            var attribute_key = attribute_key_of(written.attribute)
+            current_writes.append(attribute_key)
+        }
+        index = index + 1
+    }
+}
+
+func read_a_present(value: Compiler.Value) {
+    read_a_value(value)
+}
+
+func read_a_value(value: Compiler.Value?) {
+    fallback value
+    switch value {
+        Values.Call: read_a_call(value)
+        Values.Conversion: read_a_conversion(value)
+        Values.AttributeRead: read_an_attribute(value)
+        Values.Class.OfValue: read_a_value(value.described)
+        Values.Class.Membership: read_a_value(value.tested)
+        Values.EnumFromText: read_a_value(value.text)
+        Values.EnumText: read_a_value(value.number)
+        Values.ForeignCall: read_a_foreign_call(value)
+        Values.Function.Value: read_a_taken_function(value)
+        Values.Function.ValueCall: read_a_function_value_call(value)
+        Values.MachineOperation: read_a_value_in_a_chain(value)
+        Values.MakeObject: read_a_making(value)
+        Values.Negation: read_a_value(value.negated)
+        Values.NumberRoom: read_both(value.made, value.number)
+        Values.PresenceTest: read_a_value(value.tested)
+        Values.ShapeCall: read_a_shape_call(value)
+        Values.WholeNumber: return
+        Values.DecimalNumber: return
+        Values.TextConstant: return
+        Values.NullConstant: return
+        Values.LocalRead: return
+        Values.ThisRead: return
+        Values.Class.Object: return
+        Values.Function.Fact: return
+    }
+}
+
+# ../../ARCHITECTURE.md#an-operator-chain-is-walked-in-a-loop
+func read_a_value_in_a_chain(operation: Values.MachineOperation) {
+    var links = [operation]
+    var lowest = operation
+    var next = read_a_value_left_link_of(lowest)
+    while next {
+        links.append(next)
+        lowest = next
+        next = read_a_value_left_link_of(lowest)
+    }
+    read_a_value(lowest.left)
+    var index = links.count() - 1
+    while index >= 0 {
+        var link = links[index]
+        crash link
+        read_a_value(link.right)
+        index = index - 1
+    }
+}
+
+func read_a_value_left_link_of(operation: Values.MachineOperation): Values.MachineOperation? {
+    var left = operation.left
+    fallback left.class == Values.MachineOperation
+    return left
+}
+
+func read_both(first: Compiler.Value?, second: Compiler.Value?) {
+    read_a_value(first)
+    read_a_value(second)
+}
+
+func read_a_call(call: Values.Call) {
+    var key = call.function.key()
+    if waits_write and waiting.contains(key) {
+        current_writes.append(anything)
+    }
+    if waiting.contains(key) {
+        current_calls.append(another_program)
+    }
+    var name = call.function.name
+    if name == "_write_value" and writes_past_the_end(call) {
+        current_writes.append("[+]{call.function.owner}")
+    } else if name == "_write_value" or name == "_forget_value" {
+        current_writes.append("[]{call.function.owner}")
+    }
+    if writes_bytes(call.function) {
+        current_writes.append("Buffer.$bytes")
+    }
+    note_a_shrink(call)
+    current_calls.append(key)
+    hear_a_kept_list(call)
+    read_a_value(call.receiver)
+    if not shrunk_lists.holds_items(call.function.owner) {
+        hand_on(call.receiver)
+    }
+    call.arguments.each(read_a_present)
+    if skips_fresh_objects {
+        pass_the_values(call.arguments)
+    }
+}
+
+func is_library_code(function: Model.FunctionModel): Boolean {
+    fallback skips_fresh_objects
+    var owner = model.class_named(function.owner)
+    fallback owner
+    return library.holds(owner.file.path)
+}
+
+# ../../PROOFS.md#a-call-keeps-a-proof-it-cannot-change
+func note_a_shrink(call: Values.Call) {
+    fallback skips_fresh_objects and not is_in_the_library
+    var owner = call.function.owner
+    fallback shrunk_lists.holds_items(owner) and shrunk_lists.is_shrinking(call.function.name)
+    last_shrink = call.function.written_name()
+    var place = shrunk_lists.place_of(call.receiver)
+    if place.class == Values.LocalRead {
+        note_a_shrunk_local(place, owner)
+        return
+    }
+    current_writes.append("[-]*{owner}")
+    if place.class == Values.AttributeRead {
+        var attribute_key = attribute_key_of(place.attribute)
+        current_writes.append("[-]{attribute_key}")
+    } else {
+        current_writes.append("[-]{owner}")
+    }
+}
+
+func note_a_shrunk_local(local: Values.LocalRead, owner: String) {
+    if is_reading_a_logged_value {
+        current_writes.append("[-]local:{local.name}")
+        return
+    }
+    fallback not fresh_locals.contains(local.name)
+    current_writes.append("[-]*{owner}")
+    current_writes.append("[-]{owner}")
+}
+
+func value_may_shrink(value: Compiler.Value, watched: List<String>): Boolean {
+    current_calls = List<String>()
+    current_writes = List<String>()
+    fresh_locals = List<String>()
+    read_out_of_any_function()
+    is_in_the_library = false
+    is_reading_a_logged_value = true
+    read_a_value(value)
+    is_reading_a_logged_value = false
+    fallback not current_calls.is_empty() or not current_writes.is_empty()
+    current_calls.append("$drop")
+    var index = 0
+    while index < watched.count() {
+        var key = watched[index]
+        if current_writes.contains(key) or reaches_a_call_that_writes(key) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func reaches_a_call_that_writes(watched: String): Boolean {
+    var index = 0
+    while index < current_calls.count() {
+        var key = current_calls[index]
+        if reaches_a_writer(key, watched, watched) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func shrink_shown(watched: List<String>): String {
+    var index = 0
+    while index < watched.count() {
+        var key = watched[index]
+        if current_writes.contains(key) {
+            return "'{last_shrink}(...)'"
+        }
+        var shown = call_reaching(key)
+        if not shown.is_empty() {
+            return shown
+        }
+        index = index + 1
+    }
+    return "a call here"
+}
+
+func call_reaching(watched: String): String {
+    var index = 0
+    while index < current_calls.count() {
+        var key = current_calls[index]
+        if reaches_a_writer(key, watched, watched) {
+            return call_shown(key)
+        }
+        index = index + 1
+    }
+    return ""
+}
+
+func call_shown(key: String): String {
+    if key.starts_with("$value") or reached_through_values.contains(key) {
+        return "a call through a function value"
+    }
+    if key.starts_with("$") {
+        return "a call here"
+    }
+    var body = bodies[key]
+    if body {
+        var written = body.function.written_name()
+        return "'{written}(...)'"
+    }
+    var parts = key.split(".")
+    var last = parts.last()
+    crash last
+    return "'{last}(...)'"
+}
+
+# ../../OPTIMIZATIONS.md#a-deep-copy-nothing-changes-is-the-original
+func writes_bytes(function: Model.FunctionModel): Boolean {
+    fallback function.owner == "Buffer"
+    var name = function.name
+    return name.starts_with("_write_") or name == "_copy_bytes" or name == "_resize_room"
+}
+
+func writes_nothing_from(statements: List<Compiler.Statement>, from: Integer): Boolean {
+    current_calls = List<String>()
+    current_writes = List<String>()
+    var index = from
+    while index < statements.count() {
+        var statement = statements[index]
+        read_a_statement(statement)
+        index = index + 1
+    }
+    fallback current_writes.is_empty()
+    current_calls.append("$drop")
+    var calls = current_calls
+    return calls.all(reaches_no_writer)
+}
+
+func reaches_no_writer(key: String): Boolean {
+    fallback key != "$value" and key != "$foreign" and key != "$unknown" and not key.starts_with("$value:")
+    if not indices.contains(key) {
+        return true
+    }
+    var reached = reach_of(key)
+    var written_keys = writers.keys()
+    var index = 0
+    while index < written_keys.count() {
+        var written_key = written_keys[index]
+        var found = writers[written_key]
+        crash found
+        var writer = first_reached(reached, found)
+        fallback writer < 0
+        index = index + 1
+    }
+    return true
+}
+
+# ../../OPTIMIZATIONS.md#a-name-holding-an-item-or-an-attribute-is-not-counted
+func writes_past_the_end(call: Values.Call): Boolean {
+    var on_this = call.receiver.class == Values.ThisRead
+    var at = call.arguments[0]
+    fallback on_this and at
+    if at.class == Values.AttributeRead {
+        var of_this = at.object.class == Values.ThisRead
+        return of_this and at.attribute.name == "_length" and at.attribute.owner == call.function.owner
+    }
+    return false
+}
+
+func read_a_conversion(conversion: Values.Conversion) {
+    if conversion.kind == 'join' {
+        current_writes.append(anything)
+    }
+    read_a_value(conversion.converted)
+}
+
+func read_an_attribute(read: Values.AttributeRead) {
+    if keeps_the_reads {
+        current_reads.append(read.attribute)
+    }
+    read_a_value(read.object)
+}
+
+func read_a_foreign_call(call: Values.ForeignCall) {
+    current_calls.append("$foreign")
+    current_calls.append(another_program)
+    var index = 0
+    while index < call.arguments.count() {
+        var argument = call.arguments[index]
+        if argument.value_type.kind == 'function' {
+            current_calls.append("$value")
+        }
+        read_a_value(argument)
+        hand_on(argument)
+        index = index + 1
+    }
+    read_a_value(call.library)
+}
+
+func read_a_taken_function(taken: Values.Function.Value) {
+    var key = taken.function.key()
+    if not taken_as_values.contains(key) {
+        taken_as_values.append(key)
+    }
+    read_a_value(taken.receiver)
+    hand_on(taken.receiver)
+}
+
+func read_a_function_value_call(call: Values.Function.ValueCall) {
+    crash call.called
+    current_calls.append(another_program)
+    if is_in_an_untold_observer {
+        read_a_value(call.called)
+        call.arguments.each(read_a_present)
+        return
+    }
+    current_calls.append("$value")
+    if skips_fresh_objects {
+        crash current_calls.remove_last()
+        call_a_value(call.called)
+    }
+    read_a_value(call.called)
+    call.arguments.each(read_a_present)
+    if skips_fresh_objects {
+        pass_the_values(call.arguments)
+    }
+}
+
+# ../../PROOFS.md#a-call-through-a-function-value-reaches-what-flows-into-it
+func call_a_value(called: Compiler.Value) {
+    var reached = reached_outside_kept_lists(called)
+    if called.class == Values.LocalRead and current_parameters.contains(called.name) {
+        reached.each(parameter_calls.append)
+        return
+    }
+    calls_only_its_parameters = false
+    reached.each(current_calls.append)
+    reached.each(note_reached_through_a_value)
+}
+
+# ../../PROOFS.md#a-followed-list-tells-only-its-own-changes
+func hear_a_kept_list(call: Values.Call) {
+    fallback kept
+    var heard = kept.heard_by(current_function_key, call)
+    heard.each(current_calls.append)
+}
+
+# ../../PROOFS.md#a-followed-list-tells-only-its-own-changes
+func reached_outside_kept_lists(called: Compiler.Value): List<String> {
+    crash reach
+    var reached = reach.reached_by(called, current_function_key)
+    if not kept {
+        return reached
+    }
+    var outside = List<String>()
+    var index = 0
+    while index < reached.count() {
+        var key = reached[index]
+        if not kept.is_confined(key) {
+            outside.append(key)
+        }
+        index = index + 1
+    }
+    return outside
+}
+
+func note_reached_through_a_value(key: String) {
+    reached_through_values[key] = true
+}
+
+func pass_the_values(arguments: List<Compiler.Value>) {
+    fallback skips_fresh_objects
+    arguments.each(pass_a_value)
+}
+
+func pass_a_value(argument: Compiler.Value) {
+    hand_on(argument)
+    if argument.class == Values.Function.Value {
+        var key = argument.function.key()
+        current_calls.append(key)
+    }
+    if argument.class != Values.Function.Value and argument.value_type.kind == 'function' {
+        pass_a_function_value(argument)
+    }
+}
+
+# ../../PROOFS.md#a-call-through-a-function-value-reaches-what-flows-into-it
+func pass_a_function_value(argument: Compiler.Value) {
+    if argument.class == Values.LocalRead and current_parameters.contains(argument.name) {
+        call_a_value(argument)
+        return
+    }
+    var reached = reached_outside_kept_lists(argument)
+    reached.each(current_calls.append)
+}
+
+func read_a_making(made: Values.MakeObject) {
+    var class_key = made.value_type.name
+    if class_key == "ForeignCallback" {
+        note_a_callback(made)
+    }
+    current_calls.append("{class_key}._attribute_defaults")
+    if made.constructor {
+        var constructor_key = made.constructor.key()
+        current_calls.append(constructor_key)
+    }
+    made.arguments.each(read_a_present)
+    if skips_fresh_objects {
+        pass_the_values(made.arguments)
+    }
+}
+
+# ../../PROOFS.md#a-call-keeps-a-proof-it-cannot-change
+func note_a_callback(made: Values.MakeObject) {
+    var called_back = "$value"
+    var handed = made.arguments[0]
+    if handed and handed.class == Values.Function.Value {
+        called_back = handed.function.key()
+    }
+    if not callbacks.contains(called_back) {
+        callbacks.append(called_back)
+    }
+}
+
+func read_a_shape_call(call: Values.ShapeCall) {
+    var fillers = model.fillers_of(call.shape.key)
+    var index = 0
+    while index < fillers.count() {
+        var filler = fillers[index]
+        current_calls.append("{filler.name}.{call.member.name}")
+        current_calls.append("{filler.name}.get_{call.member.name}")
+        index = index + 1
+    }
+    read_a_value(call.receiver)
+    hand_on(call.receiver)
+    call.arguments.each(read_a_present)
+    if skips_fresh_objects {
+        pass_the_values(call.arguments)
+    }
+}
+
+# ../../OPTIMIZATIONS.md#a-counted-loop-of-reads-shares-its-singletons-lock
+func writes_none_of(key: String, class_keys: List<String>, names: List<String>): Boolean {
+    var seen = List<String>()
+    var pending = List<String>()
+    pending.append(key)
+    drops.each(pending.append)
+    skipping_ends = true
+    var clean = true
+    while clean and not pending.is_empty() {
+        var next = pending.remove_last()
+        crash next
+        if not seen.contains(next) {
+            seen.append(next)
+            clean = writes_none_in(next, class_keys, names, pending)
+        }
+    }
+    skipping_ends = false
+    return clean
+}
+
+func writes_none_in(key: String, class_keys: List<String>, names: List<String>, pending: List<String>): Boolean {
+    fallback key != "$value" and key != "$foreign" and key != "$unknown"
+    var found = bodies[key]
+    if not found {
+        return true
+    }
+    current_calls = List<String>()
+    current_writes = List<String>()
+    read_a_block(found.body)
+    var index = 0
+    while index < current_writes.count() {
+        var written = current_writes[index]
+        fallback not touches_one_of(written, class_keys, names)
+        index = index + 1
+    }
+    current_calls.each(pending.append)
+    return true
+}
+
+func touches_one_of(attribute_key: String, class_keys: List<String>, names: List<String>): Boolean {
+    if attribute_key == anything {
+        return true
+    }
+    var length = attribute_key.length()
+    if attribute_key.starts_with("[]") {
+        var listed = attribute_key.slice(2, length)
+        crash listed
+        return class_keys.contains(listed)
+    }
+    if attribute_key.starts_with("[+]") {
+        var grown = attribute_key.slice(3, length)
+        crash grown
+        return class_keys.contains(grown)
+    }
+    if attribute_key.starts_with("?.") {
+        var named = attribute_key.slice(2, length)
+        crash named
+        return names.contains(named)
+    }
+    var parts = attribute_key.split(".")
+    crash parts.remove_last()
+    var owner = parts.join(".")
+    return owner.is_empty() or class_keys.contains(owner)
+}

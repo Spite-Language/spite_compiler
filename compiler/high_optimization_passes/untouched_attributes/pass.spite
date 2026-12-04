@@ -1,0 +1,434 @@
+var no_program = Model.ProgramModel()
+var no_folders = Mapping.FolderMap()
+var no_table = Symbols.SymbolTable(no_folders)
+var no_resolver = NameResolution.Resolver(no_table)
+var context = HighIntermediaryRepresentation.Building.Context(no_program, no_resolver)
+var program = HighIntermediaryRepresentation.HighProgram(no_program)
+var uses = HighIntermediaryRepresentation.AttributeUses()
+var span_locals = List<String>()
+var quiet_on_the_way = List<String>()
+var library = Mapping.LibraryFile()
+var drops_known = false
+var program_drops = false
+var pure_owners = ["List", "Dictionary", "String", "Buffer"]
+var kept_keys = List<String>()
+var plain_conversions: List<HighIntermediaryRepresentation.Values.Conversion.Kind> = [
+    'present'
+    'nullable'
+    'into_union'
+    'widen'
+    'into_shape'
+    'to_decimal'
+]
+
+# ../../../OPTIMIZATIONS.md#untouched-attributes-have-no-slot
+# ../../../OPTIMIZATIONS.md#attributes-nothing-writes-are-rebuilt-where-read
+func optimized(high: HighIntermediaryRepresentation.HighProgram) {
+    crash high.context
+    context = high.context
+    program = high
+    uses.read_the_program(high)
+    var proven_numbers = program.numbers_nothing_writes.keys()
+    proven_numbers.each(crash_on_a_late_write)
+    uses.judge_the_receivers()
+    if is_interactive() {
+        var text_class = context.program.class_named("String")
+        crash text_class
+        shrink_a_class(text_class)
+        return
+    }
+    program.packs_layouts = true
+    context.program.order.each(shrink_a_class)
+    program.shared_members = uses.shared
+}
+
+# ../../../PROOFS.md#an-attribute-nothing-writes-is-read-as-its-default
+func crash_on_a_late_write(key: String) {
+    crash not uses.written.contains(key)
+}
+
+func is_interactive(): Boolean {
+    var flags = context.build_flags
+    var inspection = CommandLine.Inspection()
+    return inspection.holds(flags)
+}
+
+func shrink_a_class(model: Model.ClassModel) {
+    var is_fixed = uses.keeps_its_declared_layout(model)
+    var found = uses.defaults[model.key]
+    fallback found
+    var spans = uses.spans_of(model, found.body)
+    fallback spans.count() == model.declared_attributes.count()
+    var kept = List<Compiler.Statement>()
+    var index = 0
+    while index < model.declared_attributes.count() {
+        var attribute = model.declared_attributes[index]
+        var span = spans[index]
+        crash span
+        var key = uses.key_of(attribute)
+        var leaves = false
+        if program.absent_attributes.contains(key) {
+            leaves = true
+        } else if is_fixed {
+            leaves = leaves_out_a_named_number(attribute, span)
+        } else {
+            leaves = leaves_out(model, attribute, span)
+        }
+        if not leaves {
+            kept_keys.append(key)
+            keep_the_span(kept, span)
+        }
+        var recursive_default = Validators.HighIntermediaryRepresentation.RecursiveDefault.Validator()
+        var recursive_default_answer = recursive_default.check(model, attribute, this, span)
+        recursive_default_answer.tell()
+        index = index + 1
+    }
+    found.body.statements = kept
+}
+
+# ../../../../spite_documentation/values_and_types.md#named-numbers
+func leaves_out_a_named_number(attribute: Model.AttributeModel, span: List<Compiler.Statement>): Boolean {
+    var key = uses.key_of(attribute)
+    fallback attribute.name.starts_with("_") and uses.is_never_written(attribute)
+    fallback not uses.read_keys.contains(key)
+    fallback is_pure(span)
+    program.absent_attributes.append(key)
+    return true
+}
+
+func keeps(attribute: Model.AttributeModel): Boolean {
+    var key = uses.key_of(attribute)
+    return kept_keys.contains(key)
+}
+
+func keep_the_span(kept: List<Compiler.Statement>, span: List<Compiler.Statement>) {
+    var index = 0
+    while index < span.count() {
+        var statement = span[index]
+        kept.append(statement)
+        index = index + 1
+    }
+}
+
+func leaves_out(model: Model.ClassModel, attribute: Model.AttributeModel, span: List<Compiler.Statement>): Boolean {
+    var key = uses.key_of(attribute)
+    fallback uses.is_never_written(attribute) and is_pure(span)
+    if not uses.read_keys.contains(key) {
+        program.absent_attributes.append(key)
+        return true
+    }
+    var is_unchanging_value = is_unchanging(attribute.attribute_type)
+    if model.key == "String" and not is_unchanging_value {
+        rebuild(model, attribute, span)
+        return true
+    }
+    fallback not uses.through_shapes.contains(key) and not uses.unplain.contains(key)
+    var is_held_by_one = model.is_singleton or model.key == context.program.entry
+    if not is_held_by_one and holds_a_quiet_singleton(span) {
+        rebuild(model, attribute, span)
+        return true
+    }
+    if is_unchanging_value {
+        stand_in(model, attribute, span)
+        return true
+    }
+    var is_one_object = model.is_singleton or model.key == context.program.entry
+    var may_change = uses.spoiled.contains(key) and not is_a_text(attribute.attribute_type)
+    fallback not may_change and not uses.looped.contains(key) and not is_one_object
+    rebuild(model, attribute, span)
+    return true
+}
+
+func is_a_text(of_type: Model.Type): Boolean {
+    return of_type.kind == 'object' and of_type.name == "String"
+}
+
+func is_unchanging(of_type: Model.Type): Boolean {
+    return of_type.kind == 'scalar' or of_type.kind == 'enumeration'
+}
+
+func stand_in(model: Model.ClassModel, attribute: Model.AttributeModel, span: List<Compiler.Statement>) {
+    var key = uses.key_of(attribute)
+    var only = span.first()
+    crash only
+    var value = assigned_value(only)
+    var is_constant = span.count() == 1 and is_a_constant(value)
+    if is_constant {
+        crash value
+        program.absent_attributes.append(key)
+        program.folded_attributes[key] = value
+        return
+    }
+    rebuild(model, attribute, span)
+}
+
+func assigned_value(statement: Compiler.Statement): Compiler.Value? {
+    if statement.class == HighIntermediaryRepresentation.Statements.Assign.Attribute {
+        return statement.value
+    }
+    return null
+}
+
+func is_a_constant(value: Compiler.Value?): Boolean {
+    fallback value
+    switch value {
+        HighIntermediaryRepresentation.Values.WholeNumber: return true
+        HighIntermediaryRepresentation.Values.DecimalNumber: return true
+        HighIntermediaryRepresentation.Values.NullConstant: return true
+        HighIntermediaryRepresentation.Values.TextConstant: return false
+        HighIntermediaryRepresentation.Values.LocalRead: return false
+        HighIntermediaryRepresentation.Values.ThisRead: return false
+        HighIntermediaryRepresentation.Values.AttributeRead: return false
+        HighIntermediaryRepresentation.Values.Call: return false
+        HighIntermediaryRepresentation.Values.MakeObject: return false
+        HighIntermediaryRepresentation.Values.MachineOperation: return false
+        HighIntermediaryRepresentation.Values.Negation: return false
+        HighIntermediaryRepresentation.Values.ForeignCall: return false
+        HighIntermediaryRepresentation.Values.Class.Membership: return false
+        HighIntermediaryRepresentation.Values.PresenceTest: return false
+        HighIntermediaryRepresentation.Values.Conversion: return false
+        HighIntermediaryRepresentation.Values.Function.Value: return false
+        HighIntermediaryRepresentation.Values.Function.ValueCall: return false
+        HighIntermediaryRepresentation.Values.NumberRoom: return false
+        HighIntermediaryRepresentation.Values.ShapeCall: return false
+        HighIntermediaryRepresentation.Values.EnumText: return false
+        HighIntermediaryRepresentation.Values.EnumFromText: return false
+        HighIntermediaryRepresentation.Values.Class.Object: return false
+        HighIntermediaryRepresentation.Values.Class.OfValue: return false
+        HighIntermediaryRepresentation.Values.Function.Fact: return false
+    }
+}
+
+func rebuild(model: Model.ClassModel, attribute: Model.AttributeModel, span: List<Compiler.Statement>) {
+    var key = uses.key_of(attribute)
+    var is_synthetic = true
+    var made = Model.FunctionModel(
+        "_rebuilt_{attribute.name}",
+        model.key,
+        attribute.attribute_type,
+        null,
+        null,
+        null,
+        null,
+        null,
+        is_synthetic,
+        false,
+        false,
+        false,
+    )
+    model.declared_functions.append(made)
+    var body = HighIntermediaryRepresentation.Statements.Block(0)
+    var last_index = span.count() - 1
+    var index = 0
+    while index < last_index {
+        var statement = span[index]
+        body.statements.append(statement)
+        index = index + 1
+    }
+    var last = span.last()
+    crash last
+    var value = assigned_value(last)
+    crash value
+    var answered = HighIntermediaryRepresentation.Statements.Return(value, 0)
+    body.statements.append(answered)
+    var function = HighIntermediaryRepresentation.HighFunction(made, body)
+    program.built_functions.append(function)
+    program.absent_attributes.append(key)
+    program.rebuilt_attributes[key] = made
+}
+
+func is_pure(span: List<Compiler.Statement>): Boolean {
+    span_locals = List<String>()
+    var last_index = span.count() - 1
+    var index = 0
+    while index < span.count() {
+        var statement = span[index]
+        fallback is_a_pure_statement(statement, index == last_index)
+        index = index + 1
+    }
+    return true
+}
+
+func is_a_pure_statement(statement: Compiler.Statement, is_the_last: Boolean): Boolean {
+    switch statement {
+        HighIntermediaryRepresentation.Statements.Declare: return is_a_pure_naming(statement.name, statement.value)
+        HighIntermediaryRepresentation.Statements.Evaluate: return is_pure_value(statement.value)
+        HighIntermediaryRepresentation.Statements.Assign.Attribute: return is_the_assignment(statement, is_the_last)
+        HighIntermediaryRepresentation.Statements.Assign: return false
+        HighIntermediaryRepresentation.Statements.Assign.ThroughShape: return false
+        HighIntermediaryRepresentation.Statements.If: return false
+        HighIntermediaryRepresentation.Statements.While: return false
+        HighIntermediaryRepresentation.Statements.Return: return false
+        HighIntermediaryRepresentation.Statements.Stop: return false
+        HighIntermediaryRepresentation.Statements.Block: return false
+    }
+}
+
+func is_a_pure_naming(name: String, value: Compiler.Value?): Boolean {
+    fallback is_pure_value(value)
+    span_locals.append(name)
+    return true
+}
+
+func is_the_assignment(
+    statement: HighIntermediaryRepresentation.Statements.Assign.Attribute,
+    is_the_last: Boolean,
+): Boolean {
+    var object = statement.object
+    var is_its_own = object.class == HighIntermediaryRepresentation.Values.ThisRead
+    return is_the_last and is_its_own and is_pure_value(statement.value)
+}
+
+func is_pure_value(value: Compiler.Value?): Boolean {
+    fallback value
+    switch value {
+        HighIntermediaryRepresentation.Values.WholeNumber: return true
+        HighIntermediaryRepresentation.Values.DecimalNumber: return true
+        HighIntermediaryRepresentation.Values.TextConstant: return true
+        HighIntermediaryRepresentation.Values.NullConstant: return true
+        HighIntermediaryRepresentation.Values.LocalRead: return span_locals.contains(value.name)
+        HighIntermediaryRepresentation.Values.Negation: return is_pure_value(value.negated)
+        HighIntermediaryRepresentation.Values.Conversion: return is_a_pure_conversion(value)
+        HighIntermediaryRepresentation.Values.MakeObject: return is_a_pure_making(value)
+        HighIntermediaryRepresentation.Values.Call: return is_a_pure_call(value)
+        HighIntermediaryRepresentation.Values.ThisRead: return false
+        HighIntermediaryRepresentation.Values.AttributeRead: return false
+        HighIntermediaryRepresentation.Values.MachineOperation: return false
+        HighIntermediaryRepresentation.Values.ForeignCall: return false
+        HighIntermediaryRepresentation.Values.Class.Membership: return false
+        HighIntermediaryRepresentation.Values.PresenceTest: return false
+        HighIntermediaryRepresentation.Values.Function.Value: return false
+        HighIntermediaryRepresentation.Values.Function.ValueCall: return false
+        HighIntermediaryRepresentation.Values.NumberRoom: return false
+        HighIntermediaryRepresentation.Values.ShapeCall: return false
+        HighIntermediaryRepresentation.Values.EnumText: return false
+        HighIntermediaryRepresentation.Values.EnumFromText: return false
+        HighIntermediaryRepresentation.Values.Class.Object: return false
+        HighIntermediaryRepresentation.Values.Class.OfValue: return false
+        HighIntermediaryRepresentation.Values.Function.Fact: return false
+    }
+}
+
+func the_program_drops(): Boolean {
+    if drops_known {
+        return program_drops
+    }
+    drops_known = true
+    var index = 0
+    while index < program.built_functions.count() {
+        var function = program.built_functions[index]
+        var declared = function.function
+        if declared.name == "drop" and is_the_programs(declared.owner) {
+            program_drops = true
+        }
+        index = index + 1
+    }
+    return program_drops
+}
+
+func is_the_programs(owner: String): Boolean {
+    var model = context.program.class_named(owner)
+    if not model {
+        return true
+    }
+    return not library.holds(model.file.path)
+}
+
+func holds_a_quiet_singleton(span: List<Compiler.Statement>): Boolean {
+    fallback span.count() == 1
+    var only = span.first()
+    crash only
+    var value = assigned_value(only)
+    if value.class == HighIntermediaryRepresentation.Values.MakeObject {
+        return is_a_quiet_singleton(value)
+    }
+    return false
+}
+
+func is_a_quiet_singleton(made: HighIntermediaryRepresentation.Values.MakeObject): Boolean {
+    fallback made.arguments.is_empty() and made.value_type.kind == 'object'
+    fallback not the_program_drops()
+    var model = context.program.class_named(made.value_type.name)
+    fallback model
+    fallback model.is_singleton
+    fallback not model.function_named("drop")
+    fallback not quiet_on_the_way.contains(model.key)
+    var outer_locals = span_locals
+    quiet_on_the_way.append(model.key)
+    var quiet = makes_only_its_own(model.key, "_attribute_defaults")
+    if quiet and made.constructor {
+        quiet = makes_only_its_own(model.key, made.constructor.name)
+    }
+    var last = quiet_on_the_way.count() - 1
+    quiet_on_the_way.remove_at(last)
+    span_locals = outer_locals
+    if quiet and not program.quiet_singletons.contains(model.key) {
+        program.quiet_singletons.append(model.key)
+    }
+    return quiet
+}
+
+func makes_only_its_own(owner: String, name: String): Boolean {
+    var index = 0
+    while index < program.built_functions.count() {
+        var function = program.built_functions[index]
+        var declared = function.function
+        if declared.owner == owner and declared.name == name {
+            fallback declared.parameters.is_empty()
+            return function.body.statements.all(is_a_quiet_statement)
+        }
+        index = index + 1
+    }
+    return name == "_attribute_defaults"
+}
+
+func is_a_quiet_statement(statement: Compiler.Statement): Boolean {
+    span_locals = List<String>()
+    if statement.class == HighIntermediaryRepresentation.Statements.Assign.Attribute {
+        var object = statement.object
+        var is_its_own = object.class == HighIntermediaryRepresentation.Values.ThisRead
+        return is_its_own and is_pure_value(statement.value)
+    }
+    return false
+}
+
+func is_a_pure_conversion(conversion: HighIntermediaryRepresentation.Values.Conversion): Boolean {
+    fallback plain_conversions.contains(conversion.kind)
+    return is_pure_value(conversion.converted)
+}
+
+func is_a_pure_making(made: HighIntermediaryRepresentation.Values.MakeObject): Boolean {
+    if is_a_quiet_singleton(made) {
+        return true
+    }
+    fallback is_a_pure_owner(made.value_type.name)
+    fallback not made.constructor or is_a_pure_owner(made.constructor.owner)
+    return made.arguments.all(is_a_pure_argument)
+}
+
+func is_a_pure_call(call: HighIntermediaryRepresentation.Values.Call): Boolean {
+    fallback is_a_pure_owner(call.function.owner)
+    fallback is_pure_value(call.receiver)
+    return call.arguments.all(is_a_pure_argument)
+}
+
+func is_a_pure_argument(value: Compiler.Value): Boolean {
+    return is_pure_value(value)
+}
+
+func is_a_pure_owner(owner: String): Boolean {
+    var simple = owner
+    var opening = owner.index_of("<")
+    if opening and opening > 0 {
+        var sliced_simple = owner.slice(0, opening)
+        crash sliced_simple
+        simple = sliced_simple
+    }
+    var bound = simple.index_of("_of_")
+    if bound and bound > 0 {
+        var sliced_simple = simple.slice(0, bound)
+        crash sliced_simple
+        simple = sliced_simple
+    }
+    return pure_owners.contains(simple)
+}

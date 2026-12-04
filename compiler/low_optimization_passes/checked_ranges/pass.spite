@@ -1,0 +1,301 @@
+# ../../../OPTIMIZATIONS.md#arithmetic-whose-operands-bounds-prove-it-fits-is-not-checked
+
+var function = LowIntermediaryRepresentation.LowFunction("", 0)
+var operands = LowOptimizationPasses.Operands()
+var checks = LowIntermediaryRepresentation.Checks()
+var ranges = LowIntermediaryRepresentation.RegisterRanges(0, 0)
+var current_block = 0
+var largest_bound: Long = 4611686018427387904
+var largest_factor: Long = 2147483648
+
+func Pass(starting_function: LowIntermediaryRepresentation.LowFunction) {
+    function = starting_function
+}
+
+func transformed(): LowIntermediaryRepresentation.LowFunction {
+    if function.is_resumable or not function.register_ranges {
+        return function
+    }
+    ranges = function.register_ranges
+    var block_index = 0
+    while block_index < function.blocks.count() {
+        var block = function.blocks[block_index]
+        current_block = block_index
+        remove_the_checks_that_fit(block)
+        answer_the_decided_compares(block)
+        take_the_decided_branch(block)
+        block_index = block_index + 1
+    }
+    return function
+}
+
+func is_known(register: Integer): Boolean {
+    return ranges.is_known_at(current_block, register)
+}
+
+func low_of(register: Integer): Long {
+    return ranges.low_at(current_block, register)
+}
+
+func high_of(register: Integer): Long {
+    return ranges.high_at(current_block, register)
+}
+
+func is_small(register: Integer): Boolean {
+    var low = low_of(register)
+    var high = high_of(register)
+    return low >= 0 - largest_factor and high <= largest_factor
+}
+
+func result_low(arithmetic: LowIntermediaryRepresentation.Instructions.Arithmetic): Long {
+    var left_low = low_of(arithmetic.left)
+    var left_high = high_of(arithmetic.left)
+    var right_low = low_of(arithmetic.right)
+    var right_high = high_of(arithmetic.right)
+    switch arithmetic.operator {
+        'add': return left_low + right_low
+        'subtract': return left_low - right_high
+        'multiply': return smallest_product(left_low, left_high, right_low, right_high)
+        'divide': crash
+        'remainder': crash
+        'bits_and': crash
+        'bits_or': crash
+        'bits_xor': crash
+        'shift_left': crash
+        'shift_right': crash
+        'square_root': crash
+    }
+}
+
+func result_high(arithmetic: LowIntermediaryRepresentation.Instructions.Arithmetic): Long {
+    var left_low = low_of(arithmetic.left)
+    var left_high = high_of(arithmetic.left)
+    var right_low = low_of(arithmetic.right)
+    var right_high = high_of(arithmetic.right)
+    switch arithmetic.operator {
+        'add': return left_high + right_high
+        'subtract': return left_high - right_low
+        'multiply': return largest_product(left_low, left_high, right_low, right_high)
+        'divide': crash
+        'remainder': crash
+        'bits_and': crash
+        'bits_or': crash
+        'bits_xor': crash
+        'shift_left': crash
+        'shift_right': crash
+        'square_root': crash
+    }
+}
+
+func smallest_product(left_low: Long, left_high: Long, right_low: Long, right_high: Long): Long {
+    var found = left_low * right_low
+    var other = left_low * right_high
+    if other < found {
+        found = other
+    }
+    other = left_high * right_low
+    if other < found {
+        found = other
+    }
+    other = left_high * right_high
+    if other < found {
+        found = other
+    }
+    return found
+}
+
+func largest_product(left_low: Long, left_high: Long, right_low: Long, right_high: Long): Long {
+    var found = left_low * right_low
+    var other = left_low * right_high
+    if other > found {
+        found = other
+    }
+    other = left_high * right_low
+    if other > found {
+        found = other
+    }
+    other = left_high * right_high
+    if other > found {
+        found = other
+    }
+    return found
+}
+
+func fits_its_width(arithmetic: LowIntermediaryRepresentation.Instructions.Arithmetic): Boolean {
+    var operator = arithmetic.operator
+    fallback operator == 'add' or operator == 'subtract' or operator == 'multiply'
+    fallback is_known(arithmetic.left) and is_known(arithmetic.right)
+    fallback is_small(arithmetic.left) and is_small(arithmetic.right)
+    fallback arithmetic.is_signed or low_of(arithmetic.left) >= 0 and low_of(arithmetic.right) >= 0
+    var low = result_low(arithmetic)
+    var high = result_high(arithmetic)
+    switch arithmetic.width {
+        'bits_8': return fits_between(arithmetic.is_signed, low, high, 256)
+        'bits_16': return fits_between(arithmetic.is_signed, low, high, 65536)
+        'bits_32': return fits_between(arithmetic.is_signed, low, high, 4294967296)
+        'bits_64': return low >= 0 - largest_bound and high <= largest_bound and (arithmetic.is_signed or low >= 0)
+    }
+}
+
+func fits_between(is_signed: Boolean, low: Long, high: Long, span: Long): Boolean {
+    if is_signed {
+        var half = span / 2
+        return low >= 0 - half and high <= half - 1
+    }
+    return low >= 0 and high <= span - 1
+}
+
+func remove_the_checks_that_fit(block: LowIntermediaryRepresentation.LowBlock) {
+    var kept = List<Compiler.Instruction>()
+    var index = 0
+    while index < block.instructions.count() {
+        var instruction = block.instructions[index]
+        if not is_a_check_that_fits(block, index) {
+            kept.append(instruction)
+        }
+        index = index + 1
+    }
+    block.instructions = kept
+}
+
+func is_a_check_that_fits(block: LowIntermediaryRepresentation.LowBlock, index: Integer): Boolean {
+    fallback index > 0
+    var instruction = block.instructions[index]
+    crash instruction
+    fallback checks.is_a_check(instruction)
+    var checked = block.instructions[index - 1]
+    crash checked
+    if checked.class == LowIntermediaryRepresentation.Instructions.Arithmetic {
+        return not checked.wraps and fits_its_width(checked)
+    }
+    return false
+}
+
+# ../../../OPTIMIZATIONS.md#a-test-its-operands-bounds-decide-is-answered-while-compiling
+func answer_the_decided_compares(block: LowIntermediaryRepresentation.LowBlock) {
+    var at = 0
+    while at < block.instructions.count() {
+        var instruction = block.instructions[at]
+        if instruction.class == LowIntermediaryRepresentation.Instructions.Compare {
+            answer_a_decided_compare(block, at, instruction)
+        }
+        at = at + 1
+    }
+}
+
+func answer_a_decided_compare(
+    block: LowIntermediaryRepresentation.LowBlock,
+    at: Integer,
+    compared: LowIntermediaryRepresentation.Instructions.Compare,
+) {
+    fallback is_known(compared.left) and is_known(compared.right)
+    var left_low = low_of(compared.left)
+    var left_high = high_of(compared.left)
+    var right_low = low_of(compared.right)
+    var right_high = high_of(compared.right)
+    fallback compared.is_signed or left_low >= 0 and right_low >= 0
+    var answer = decided_answer(compared.comparison, left_low, left_high, right_low, right_high)
+    fallback answer >= 0
+    block.instructions[at] = LowIntermediaryRepresentation.Instructions.Constant(compared.target, answer)
+}
+
+func take_the_decided_branch(block: LowIntermediaryRepresentation.LowBlock) {
+    var count = block.instructions.count()
+    fallback count >= 2
+    var last = block.instructions[count - 1]
+    crash last
+    fallback last.class == LowIntermediaryRepresentation.Instructions.Branch
+    var held = List<Integer>()
+    var values = List<Long>()
+    var at = 0
+    while at < count - 1 {
+        var instruction = block.instructions[at]
+        crash instruction
+        follow_a_constant(instruction, held, values)
+        at = at + 1
+    }
+    var found = position_of(held, last.condition)
+    fallback found >= 0
+    var value = values[found]
+    crash value
+    var taken = last.when_true
+    if value == 0 {
+        taken = last.when_false
+    }
+    block.instructions[count - 1] = LowIntermediaryRepresentation.Instructions.Jump(taken)
+}
+
+func follow_a_constant(instruction: Compiler.Instruction, held: List<Integer>, values: List<Long>) {
+    var known_value: Long = 0
+    var is_known_value = false
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Constant {
+        known_value = instruction.number
+        is_known_value = true
+    }
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Copy {
+        var source_at = position_of(held, instruction.source)
+        if source_at >= 0 {
+            var copied = values[source_at]
+            crash copied
+            known_value = copied
+            is_known_value = true
+        }
+    }
+    operands.read(instruction)
+    var index = 0
+    while index < operands.defines.count() {
+        var defined = operands.defines[index]
+        crash defined
+        forget(defined, held, values)
+        if is_known_value {
+            held.append(defined)
+            values.append(known_value)
+        }
+        index = index + 1
+    }
+}
+
+func forget(register: Integer, held: List<Integer>, values: List<Long>) {
+    var found = position_of(held, register)
+    fallback found >= 0
+    held.remove_at(found)
+    values.remove_at(found)
+}
+
+func decided_answer(
+    comparison: LowIntermediaryRepresentation.Instructions.Compare.Comparison,
+    left_low: Long,
+    left_high: Long,
+    right_low: Long,
+    right_high: Long,
+): Long {
+    var both_one_value = left_low == left_high and right_low == right_high and left_low == right_low
+    var apart = left_high < right_low or right_high < left_low
+    switch comparison {
+        'less': return decided(left_high < right_low, left_low >= right_high)
+        'less_or_equal': return decided(left_high <= right_low, left_low > right_high)
+        'greater': return decided(left_low > right_high, left_high <= right_low)
+        'greater_or_equal': return decided(left_low >= right_high, left_high < right_low)
+        'equal': return decided(both_one_value, apart)
+        'not_equal': return decided(apart, both_one_value)
+    }
+}
+
+func decided(always: Boolean, never: Boolean): Long {
+    if always {
+        return 1
+    }
+    fallback not never
+    return 0 - 1
+}
+
+func position_of(held: List<Integer>, register: Integer): Integer {
+    var index = 0
+    while index < held.count() {
+        if held[index] == register {
+            return index
+        }
+        index = index + 1
+    }
+    return -1
+}

@@ -33,6 +33,7 @@ is decided; the programs of [spite_spec](https://github.com/Spite-Language/spite
 - Delegate to a cheaper subagent only when it is cheaper: if the round trips and the cold context cost more quota
   than doing the work inline, do it inline.
 - A fresh clone building from an old seed is not a goal. The latest compiler builds the next one, and no push adds a stepping stone to `STONES` (D1887).
+- The compiler's source is the program `compiler/` (`compiler/compiler.spite`), with `spite/` beside it, which it loads for its settings (spite_compiler#718): build in `compiler/`, `../.spite/spite.exe --build --executable-path=../.spite/spite_next.exe`.
 - Build once per batch of changes (about twelve minutes, on one core), then run [spite_spec](https://github.com/Spite-Language/spite_spec) (see `README.md`).
 - A change here or in [spite_standard_library](https://github.com/Spite-Language/spite_standard_library) that changes
   what a program writes, what it answers or an error's words updates, in the same push, the program that

@@ -1,0 +1,141 @@
+var path = ""
+var class_name = ""
+var function_name = ""
+var empty_file = AbstractSyntaxTree.Shapes.SourceFile("", "")
+var walk = AbstractSyntaxTree.Walk(empty_file)
+var gathered = Validators.Answer()
+
+func check(starting_walk: AbstractSyntaxTree.Walk, starting_class_name: String): Validators.Answer {
+    gathered = Validators.Answer()
+    walk = starting_walk
+    path = walk.file.path
+    class_name = starting_class_name
+    function_name = ""
+    walk.attribute_declarations.each(check_attribute)
+    walk.statements.each(check_found)
+    return gathered
+}
+
+func check_codegen(starting_walk: AbstractSyntaxTree.Walk, starting_class_name: String): Validators.Answer {
+    gathered = Validators.Answer()
+    walk = starting_walk
+    path = walk.file.path
+    class_name = starting_class_name
+    function_name = ""
+    walk.attribute_declarations.each(check_codegen_attribute)
+    return gathered
+}
+
+func check_attribute(attribute: AbstractSyntaxTree.Shapes.Declarations.AttributeDeclaration) {
+    fallback not names_a_codegen_type(attribute.declared_type)
+    check_declared(attribute.name, attribute.declared_type, attribute.value, attribute.line, "attribute")
+}
+
+func check_codegen_attribute(attribute: AbstractSyntaxTree.Shapes.Declarations.AttributeDeclaration) {
+    fallback names_a_codegen_type(attribute.declared_type)
+    check_declared(attribute.name, attribute.declared_type, attribute.value, attribute.line, "attribute")
+}
+
+func names_a_codegen_type(declared_type: Compiler.Type?): Boolean {
+    if declared_type.class == AbstractSyntaxTree.Shapes.Types.NamedType {
+        var first = declared_type.path.first()
+        crash first
+        return first.starts_with("$")
+    }
+    return false
+}
+
+func check_found(found: AbstractSyntaxTree.Walk.Found.Statement) {
+    var statement = found.statement
+    if statement.class == AbstractSyntaxTree.Shapes.Statements.VariableStatement {
+        function_name = found.function_name
+        check_variable(statement)
+    }
+}
+
+func check_variable(statement: AbstractSyntaxTree.Shapes.Statements.VariableStatement) {
+    check_declared(statement.name, statement.declared_type, statement.value, statement.line, "variable")
+}
+
+func check_declared(
+    name: String,
+    declared_type: Compiler.Type?,
+    value: Compiler.Expression?,
+    line: Integer,
+    what: String,
+) {
+    fallback declared_type
+    fallback not declared_type.is_nullable
+    var is_null = false
+    if value.class == AbstractSyntaxTree.Shapes.Expressions.LiteralExpression {
+        is_null = value.kind == 'keyword_null'
+    }
+    fallback is_null
+    var printer = Printers.Spite.TypePrinter(declared_type)
+    var written = printer.text()
+    var default = default_of(written)
+    var text = "the {what} '{name}' is declared '{written}', not '{written}?', so '= null' would make a default {written} rather than nothing: write 'var {name}: {written}? = null' for none yet, narrowed before use, or 'var {name} = {default}' for a default"
+    if what == "attribute" {
+        text = attribute_words(name, written, default)
+    }
+    var problem = Diagnostics.Problem(path, line, text)
+    problem.class_name = class_name
+    if not function_name.is_empty() {
+        problem.function_name = function_name
+    }
+    gathered.mistakes.append(problem)
+}
+
+# ../../../../../spite_documentation/classes_and_files.md#an-attribute-the-constructor-fills-has-no-default
+func attribute_words(name: String, written: String, default: String): String {
+    var reason = "the attribute '{name}' is declared '{written}', not '{written}?', so it never holds null"
+    var filled = "'var {name}: {written}' with no default when the constructor gives it its value"
+    var none_yet = "or 'var {name}: {written}? = null' for none yet, narrowed before use"
+    if written.starts_with("$") {
+        return "{reason}: write {filled}, 'var {name}: {written} = {default}' for a default when every type given for {written} is made with no arguments, {none_yet}"
+    }
+    if requires_a_function(written) {
+        return "{reason}: write {filled}, 'var {name}: {written} = ' and an object of a class that fits {written} for a default, {none_yet}"
+    }
+    return "{reason}: write {filled}, 'var {name}: {written} = {default}' for a default, {none_yet}"
+}
+
+func requires_a_function(written: String): Boolean {
+    var index = 0
+    while index < walk.file.declarations.count() {
+        var declaration = walk.file.declarations[index]
+        if declaration.class == AbstractSyntaxTree.Shapes.Declarations.TypeDeclaration and declaration.name == written {
+            return declaration.members.any(asks_for_a_function)
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func asks_for_a_function(member: AbstractSyntaxTree.Shapes.Types.TypeMember): Boolean {
+    if not member.is_an_attribute {
+        return true
+    }
+    fallback member.result
+    var printer = Printers.Spite.TypePrinter(member.result)
+    var shown = printer.text()
+    return shown.starts_with("Spite.Function") or shown.starts_with("Function<") or shown == "Function"
+}
+
+func default_of(written: String): String {
+    if written == "Integer" {
+        return "0"
+    } else if written == "Long" {
+        return "0"
+    } else if written == "Float" {
+        return "0.0"
+    } else if written == "Double" {
+        return "0.0"
+    } else if written == "Boolean" {
+        return "false"
+    } else if written == "String" {
+        return "\"\""
+    } else {
+        return "{written}()"
+    }
+}

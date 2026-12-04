@@ -1,0 +1,552 @@
+# ../../../HOT_RELOAD.md#the-parts
+
+var no_program = LowIntermediaryRepresentation.LoweredProgram()
+var emitter = Emitter(no_program)
+var no_code = Buffer()
+var spans = FunctionSpans(emitter, no_code)
+var code = Buffer()
+var host = Model.ReloadHost()
+var image = Buffer()
+var copied_keys = List<String>()
+var copy_starts = Dictionary<String, Integer>()
+var copy_deltas = Dictionary<String, Integer>()
+var new_keys = List<String>()
+var changed_keys = List<String>()
+var placed_labels = Dictionary<Integer, Integer>()
+var placed_sites = Dictionary<Integer, Integer>()
+var new_states = Dictionary<String, Integer>()
+var slot_writes = List<Long>()
+var import_cells = List<Long>()
+var import_libraries = List<String>()
+var import_names = List<String>()
+var code_room = 0
+var data = Buffer()
+var answer = List<String>()
+var bytes = Buffer()
+var rules = Validators.CommandLine.HotReload.Validator()
+var declared_keys = List<String>()
+var _breakpoint_padding: Byte = 204
+var address: Long
+
+func ReloadLibrary(starting_spans: FunctionSpans, starting_host: Model.ReloadHost, starting_address: Long) {
+    spans = starting_spans
+    emitter = starting_spans.emitter
+    code = starting_spans.code
+    host = starting_host
+    address = starting_address
+}
+
+func written(): Boolean {
+    var reload_answer = rules.check_the_shared_routines(spans.routines_digest, host.routines)
+    reload_answer.tell()
+    choose_the_functions()
+    note_the_removed()
+    if copied_keys.is_empty() {
+        answer.append("no code the program runs changed, so nothing was rebuilt")
+        keep_the_new_files()
+        return true
+    }
+    copy_the_code()
+    copied_keys.each(relocate)
+    write_the_slots()
+    var reports_faults = host.states.contains("table.places")
+    if reports_faults {
+        write_the_places()
+    }
+    write_the_library()
+    update_the_host()
+    name_the_rebuilt()
+    return true
+}
+
+func choose_the_functions() {
+    var index = 0
+    while index < spans.keys.count() {
+        var key = spans.keys[index]
+        if key != "_start" {
+            choose(key)
+        }
+        index = index + 1
+    }
+}
+
+func choose(key: String) {
+    var digest = spans.digests[key]
+    crash digest
+    var known = host.digests[key]
+    if not known {
+        new_keys.append(key)
+        copied_keys.append(key)
+        return
+    }
+    if known != digest {
+        changed_keys.append(key)
+        copied_keys.append(key)
+    }
+}
+
+func note_the_removed() {
+    var index = 0
+    while index < host.function_keys.count() {
+        var key = host.function_keys[index]
+        var is_machinery = key.starts_with("Spite.")
+        var is_shown = not key.starts_with("_") and not key.contains("$") and not is_machinery
+        var found = spans.span_of(key)
+        var is_still_declared = declared_keys.contains(key)
+        if is_shown and not found and not is_still_declared {
+            answer.append("removed {key}")
+        }
+        index = index + 1
+    }
+}
+
+# ../../../../spite_documentation/repl.md#what-a-reload-can-change
+func keep_the_new_files() {
+    while image.count() < 16 {
+        image.append(_breakpoint_padding)
+    }
+    code_room = image.count()
+    write_the_library()
+    update_the_host()
+}
+
+func copy_the_code() {
+    var index = 0
+    while index < copied_keys.count() {
+        var key = copied_keys[index]
+        var span = spans.span_of(key)
+        crash span
+        var start = spans.starts[span]
+        var end = spans.ends[span]
+        crash start
+        crash end
+        if changed_keys.contains(key) {
+            var body = emitter.state.body_offsets[key]
+            crash body
+            start = body
+        }
+        while image.count() % 32 != 0 {
+            image.append(_breakpoint_padding)
+        }
+        var placed = image.count()
+        copy_starts[key] = placed
+        copy_deltas[key] = placed - start
+        var at = start
+        while at < end {
+            var read = code[at]
+            crash read
+            image.append(read)
+            at = at + 1
+        }
+        index = index + 1
+    }
+    while image.count() % 16 != 0 {
+        image.append(_breakpoint_padding)
+    }
+    code_room = image.count()
+}
+
+func relocate(key: String) {
+    var span = spans.span_of(key)
+    crash span
+    var found = spans.references[span]
+    var delta = copy_deltas[key]
+    var placed = copy_starts[key]
+    crash found
+    crash delta
+    crash placed
+    var index = 0
+    while index < found.count() {
+        var reference = found[index]
+        var position = reference.at + delta
+        if position >= placed {
+            var target = target_of(reference, key)
+            var next: Long = address + position + 4
+            var distance = target - next
+            var reload_answer = rules.check_a_reach(distance, key)
+            reload_answer.tell()
+            var near: Integer? = distance
+            crash near
+            image.write_integer_little_endian_at(position, near)
+        }
+        index = index + 1
+    }
+}
+
+func target_of(reference: Reference, key: String): Long {
+    switch reference.kind {
+        'call': return function_address(reference.target, key)
+        'import': return imported(host.imports, reference.target, "kernel32.dll")
+        'library': return imported(host.library_imports, reference.target, "ucrtbase.dll")
+        'data': return data_address(reference.index, key)
+        'foreign': return foreign_address(reference)
+        'routine': return host.text_base + reference.index
+    }
+}
+
+func function_address(callee: String, caller: String): Long {
+    var stub = host.stubs[callee]
+    if stub {
+        return stub
+    }
+    var placed = copy_starts[callee]
+    var reload_answer = rules.check_a_callee(placed, caller, callee)
+    reload_answer.tell()
+    crash placed
+    return address + placed
+}
+
+# ../../../HOT_RELOAD.md#system-functions-a-reload-adds
+func imported(table: Dictionary<String, Long>, name: String, library: String): Long {
+    var found = table[name]
+    if found {
+        return found
+    }
+    while data.count() % 8 != 0 {
+        data.append(0)
+    }
+    var placed = code_room + data.count()
+    data.append_long_little_endian(0)
+    var cell: Long = address + placed
+    import_cells.append(cell)
+    import_libraries.append(library)
+    import_names.append(name)
+    table[name] = cell
+    return cell
+}
+
+func data_address(label: Integer, key: String): Long {
+    var name = emitter.state.program.state_names[label]
+    if name {
+        return state_address(label, name, key)
+    }
+    var reload_answer = rules.check_named_data(emitter.state.program.constant_labels, label, key)
+    reload_answer.tell()
+    var placed = placed_label(label)
+    return address + placed
+}
+
+func state_address(label: Integer, name: String, key: String): Long {
+    var reload_answer = rules.check_named_state(name, key)
+    reload_answer.tell()
+    var running = host.states[name]
+    if running {
+        return running
+    }
+    var placed = placed_label(label)
+    new_states[name] = placed
+    return address + placed
+}
+
+func placed_label(label: Integer): Integer {
+    var known = placed_labels[label]
+    if known {
+        return known
+    }
+    var held = emitter.state.program.data[label]
+    crash held
+    while data.count() % 8 != 0 {
+        data.append(0)
+    }
+    var placed = code_room + data.count()
+    var held_count = held.count()
+    var index = 0
+    while index < held_count {
+        var read = held[index]
+        crash read
+        data.append(read)
+        index = index + 1
+    }
+    if held_count == 0 {
+        data.append(0)
+    }
+    placed_labels[label] = placed
+    return placed
+}
+
+func foreign_address(reference: Reference): Long {
+    var placed = placed_site(reference.index)
+    if reference.target == "owner" {
+        return address + placed + 8
+    }
+    if reference.target == "name" {
+        return address + placed + 16
+    }
+    return address + placed
+}
+
+func placed_site(site: Integer): Integer {
+    var known = placed_sites[site]
+    if known {
+        return known
+    }
+    var name = emitter.state.foreign_names[site]
+    crash name
+    while data.count() % 8 != 0 {
+        data.append(0)
+    }
+    var placed = code_room + data.count()
+    var index = 0
+    while index < 16 {
+        data.append(0)
+        index = index + 1
+    }
+    var name_bytes = name.to_buffer()
+    var name_count = name_bytes.count()
+    index = 0
+    while index < name_count {
+        var read = name_bytes[index]
+        crash read
+        data.append(read)
+        index = index + 1
+    }
+    data.append(0)
+    placed_sites[site] = placed
+    return placed
+}
+
+func write_the_slots() {
+    var index = 0
+    while index < changed_keys.count() {
+        var key = changed_keys[index]
+        var slot = host.slots[key]
+        var placed = copy_starts[key]
+        crash slot
+        crash placed
+        slot_writes.append(slot)
+        slot_writes.append(address + placed)
+        index = index + 1
+    }
+    index = 0
+    while index < new_keys.count() {
+        var key = new_keys[index]
+        var body = body_in_the_image(key)
+        var label = emitter.state.slot_labels[key]
+        crash label
+        var placed = placed_labels[label]
+        crash placed
+        var place_in_data = placed - code_room
+        var value: Long = address + body
+        data.write_long_little_endian_at(place_in_data, value)
+        index = index + 1
+    }
+}
+
+# ../../../HOT_RELOAD.md#crash-reports-inside-reloaded-code
+func write_the_places() {
+    var running = host.states["table.places"]
+    crash running
+    var table = Buffer()
+    var count: Long = 0
+    var index = 0
+    while index < copied_keys.count() {
+        var key = copied_keys[index]
+        count = count + places_of(key, table)
+        index = index + 1
+    }
+    var code_size: Long = code_room
+    emitter.places.append_a_place(table, code_size, "-\t-\t-")
+    count = count + 1
+    while data.count() % 8 != 0 {
+        data.append(0)
+    }
+    var placed = code_room + data.count()
+    var previous: Long = 0
+    var known = host.states["table.places.reload"]
+    if known {
+        previous = known
+    }
+    var start: Long = address
+    var end: Long = address + code_room
+    data.append_long_little_endian(count)
+    data.append_long_little_endian(previous)
+    data.append_long_little_endian(start)
+    data.append_long_little_endian(end)
+    var byte_index = 0
+    while byte_index < table.count() {
+        var read = table[byte_index]
+        crash read
+        data.append(read)
+        byte_index = byte_index + 1
+    }
+    new_states["table.places.reload"] = placed
+    var newest: Long = running + 8
+    var record: Long = address + placed
+    slot_writes.append(newest)
+    slot_writes.append(record)
+}
+
+func places_of(key: String, table: Buffer): Long {
+    var span = spans.span_of(key)
+    crash span
+    var start = spans.starts[span]
+    var end = spans.ends[span]
+    var delta = copy_deltas[key]
+    var placed = copy_starts[key]
+    crash start
+    crash end
+    crash delta
+    crash placed
+    var copied_from = placed - delta
+    var entries: Long = 0
+    var in_effect = ""
+    var index = 0
+    while index < emitter.state.place_starts.count() {
+        var offset = emitter.state.place_starts[index]
+        var place = emitter.state.place_texts[index]
+        crash offset
+        crash place
+        if offset <= copied_from {
+            in_effect = place
+        }
+        if offset > copied_from and offset < end {
+            if entries == 0 and not in_effect.is_empty() {
+                var first_start: Long = placed
+                emitter.places.append_a_place(table, first_start, in_effect)
+                entries = entries + 1
+            }
+            var moved: Long = offset + delta
+            emitter.places.append_a_place(table, moved, place)
+            entries = entries + 1
+        }
+        index = index + 1
+    }
+    if entries == 0 and not in_effect.is_empty() {
+        var only_start: Long = placed
+        emitter.places.append_a_place(table, only_start, in_effect)
+        entries = 1
+    }
+    return entries
+}
+
+func body_in_the_image(key: String): Integer {
+    var body = emitter.state.body_offsets[key]
+    var delta = copy_deltas[key]
+    crash body
+    crash delta
+    return body + delta
+}
+
+func write_the_library() {
+    var size = code_room + data.count()
+    var slot_count = slot_writes.count() / 2
+    bytes.append_long_little_endian(address)
+    bytes.append_integer_little_endian(size)
+    bytes.append_integer_little_endian(slot_count)
+    var index = 0
+    while index < image.count() {
+        var read = image[index]
+        crash read
+        bytes.append(read)
+        index = index + 1
+    }
+    index = 0
+    while index < data.count() {
+        var read = data[index]
+        crash read
+        bytes.append(read)
+        index = index + 1
+    }
+    index = 0
+    while index < slot_writes.count() {
+        var written_long = slot_writes[index]
+        crash written_long
+        bytes.append_long_little_endian(written_long)
+        index = index + 1
+    }
+    write_the_imports()
+}
+
+# ../../../HOT_RELOAD.md#system-functions-a-reload-adds
+func write_the_imports() {
+    var import_count = import_cells.count()
+    bytes.append_integer_little_endian(import_count)
+    var index = 0
+    while index < import_count {
+        var cell = import_cells[index]
+        var library = import_libraries[index]
+        var name = import_names[index]
+        crash cell
+        crash library
+        crash name
+        bytes.append_long_little_endian(cell)
+        append_a_name(library)
+        append_a_name(name)
+        index = index + 1
+    }
+}
+
+func append_a_name(name: String) {
+    var name_bytes = name.to_buffer()
+    var name_count = name_bytes.count()
+    bytes.append_integer_little_endian(name_count)
+    var index = 0
+    while index < name_count {
+        var read = name_bytes[index]
+        crash read
+        bytes.append(read)
+        index = index + 1
+    }
+}
+
+func update_the_host() {
+    host.generation = host.generation + 1
+    var index = 0
+    while index < copied_keys.count() {
+        var key = copied_keys[index]
+        var digest = spans.digests[key]
+        crash digest
+        var owner = spans.owner_of(key)
+        if changed_keys.contains(key) {
+            var stub = host.stubs[key]
+            var slot = host.slots[key]
+            crash stub
+            crash slot
+            host.add_a_function(key, stub, slot, digest, owner)
+        } else {
+            add_a_new_function(key, digest, owner)
+        }
+        index = index + 1
+    }
+    var names = new_states.keys()
+    index = 0
+    while index < names.count() {
+        var name = names[index]
+        var placed = new_states[name]
+        crash placed
+        host.add_a_state(name, address + placed)
+        index = index + 1
+    }
+}
+
+func add_a_new_function(key: String, digest: String, owner: String) {
+    var placed = copy_starts[key]
+    var label = emitter.state.slot_labels[key]
+    crash placed
+    crash label
+    var slot_placed = placed_labels[label]
+    crash slot_placed
+    var stub: Long = address + placed
+    var slot: Long = address + slot_placed
+    host.add_a_function(key, stub, slot, digest, owner)
+}
+
+func name_the_rebuilt() {
+    var owners = List<String>()
+    var index = 0
+    while index < copied_keys.count() {
+        var key = copied_keys[index]
+        var owner = spans.owner_of(key)
+        var is_machinery = owner.starts_with("Spite.")
+        var is_shown = not owner.is_empty() and not is_machinery
+        if is_shown and not owners.contains(owner) {
+            owners.append(owner)
+        }
+        index = index + 1
+    }
+    if owners.is_empty() {
+        owners.append("the compiler's own functions")
+    }
+    var joined = owners.join(", ")
+    answer.insert(0, "rebuilt {joined}")
+}

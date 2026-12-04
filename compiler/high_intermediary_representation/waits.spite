@@ -1,0 +1,968 @@
+var callees = Dictionary<String, List<String>>()
+var waits_itself = List<String>()
+var resumable = List<String>()
+var current = List<String>()
+var is_waiting = false
+var started = List<String>()
+var started_in_parallel = List<String>()
+var reached_in_parallel = List<String>()
+var locked = List<String>()
+var starting_name = ""
+var model = Model.ProgramModel()
+var held_work = HeldWork(model)
+var touches_itself = false
+var taken_as_values = List<String>()
+var reach: FunctionValueReach? = null
+var current_key = ""
+var touching = List<String>()
+var makes = Dictionary<String, List<String>>()
+var current_makes = List<String>()
+var constructors = Dictionary<String, List<String>>()
+var pending_keys = List<String>()
+var seen_keys = List<String>()
+var found_singletons = List<String>()
+var steady_singletons = List<String>()
+var atomic_singletons = List<String>()
+var shared_singletons = List<String>()
+var shared_classes = List<String>()
+var touched_owners = Dictionary<String, List<String>>()
+var current_touched = List<String>()
+var current_own_reads = List<String>()
+var own_reads = Dictionary<String, List<String>>()
+var has_callbacks = false
+var starts_itself = List<String>()
+var plain_leaves = List<String>()
+var is_unplain = false
+var is_starting = false
+var attributes_assigned_after_making = List<String>()
+var blocking = List<String>()
+var sleep = ""
+var deferred_keys = List<String>()
+var reached_owners = List<String>()
+
+func Waits(high: HighProgram) {
+    var library_names = Symbols.LibraryNames()
+    blocking = library_names.all_waits()
+    sleep = library_names.sleep
+    model = high.model
+    held_work = HeldWork(model)
+    reach = FunctionValueReach(high)
+    high.built_functions.each(read_a_function)
+    touch_what_reads_a_changing_attribute(high)
+    callees["$value"] = taken_as_values
+    high.deferred_functions.each(note_a_deferred)
+    reach_from_the_roots()
+    var index = 0
+    while index < reached_in_parallel.count() {
+        var key = reached_in_parallel[index]
+        var guarded = touching.contains(key)
+        if guarded and is_a_singleton_function(high, key) {
+            var owner_key = owner_of(key)
+            lock_once(owner_key)
+        }
+        lock_what_it_touches_from_outside(high, key)
+        index = index + 1
+    }
+    var forms = SingletonForms(high, locked)
+    attributes_assigned_after_making = forms.attributes_assigned_after_making
+    steady_singletons = forms.steady
+    atomic_singletons = forms.atomic
+    var still_locked = List<String>()
+    var kept_index = 0
+    while kept_index < locked.count() {
+        var class_key = locked[kept_index]
+        var proven = steady_singletons.contains(class_key) or atomic_singletons.contains(class_key)
+        if not proven {
+            still_locked.append(class_key)
+        }
+        kept_index = kept_index + 1
+    }
+    locked = still_locked
+    started.each(make_resumable)
+    find_the_shared_classes()
+    lock_the_atomics_a_loop_holds(high)
+}
+
+# ../../OPTIMIZATIONS.md#an-attribute-a-loop-only-reads-is-read-before-it
+func find_the_shared_classes() {
+    var seen = List<String>()
+    var waiting = List<String>()
+    var root_index = 0
+    while root_index < started_in_parallel.count() {
+        var root = started_in_parallel[root_index]
+        if not is_a_band(root) {
+            waiting.append(root)
+        }
+        root_index = root_index + 1
+    }
+    while not waiting.is_empty() {
+        var key = waiting.remove_last()
+        crash key
+        if not seen.contains(key) {
+            seen.append(key)
+            var owner_key = owner_of(key)
+            share(owner_key)
+            share_the_touched(key)
+            add_the_callees(key, waiting)
+        }
+    }
+}
+
+func lock_once(class_key: String) {
+    if not locked.contains(class_key) {
+        locked.append(class_key)
+    }
+}
+
+# ../../PROOFS.md#no-attribute-is-read-past-the-lock
+func lock_what_it_touches_from_outside(high: HighProgram, key: String) {
+    var touched = touched_owners[key]
+    fallback touched
+    var own = owner_of(key)
+    var index = 0
+    while index < touched.count() {
+        var owner_key = touched[index]
+        if owner_key != own and is_a_singleton_of_the_program(high, owner_key) {
+            lock_once(owner_key)
+        }
+        index = index + 1
+    }
+}
+
+func is_a_singleton_of_the_program(high: HighProgram, class_key: String): Boolean {
+    var owner = high.model.class_named(class_key)
+    fallback owner
+    var library = Mapping.LibraryFile()
+    return owner.is_singleton and not library.holds(owner.file.path)
+}
+
+func is_a_locked_class(class_key: String): Boolean {
+    return locked.contains(class_key)
+}
+
+# ../../PROOFS.md#no-attribute-is-read-past-the-lock
+func is_assigned_after_making(attribute: Model.AttributeModel): Boolean {
+    return attributes_assigned_after_making.contains("{attribute.owner}.{attribute.name}")
+}
+
+func share(class_key: String) {
+    if not shared_classes.contains(class_key) {
+        shared_classes.append(class_key)
+    }
+}
+
+func share_the_touched(key: String) {
+    var touched = touched_owners[key]
+    fallback touched
+    touched.each(share)
+}
+
+func add_the_callees(key: String, waiting: List<String>) {
+    var called = callees[key]
+    fallback called
+    var index = 0
+    while index < called.count() {
+        var callee = called[index]
+        waiting.append(callee)
+        index = index + 1
+    }
+}
+
+func is_a_band(key: String): Boolean {
+    var parts = key.split(".")
+    var last = parts.last()
+    crash last
+    return last.starts_with("_each_range_") or last.ends_with("$band_split")
+}
+
+func shared_owners(): List<String> {
+    return shared_classes
+}
+
+func lock_the_atomics_a_loop_holds(high: HighProgram) {
+    fallback not atomic_singletons.is_empty()
+    var coarse = CoarseLoops(model, this)
+    coarse.takes_atomics = true
+    var index = 0
+    while index < high.built_functions.count() {
+        var function = high.built_functions[index]
+        var key = function.function.key()
+        if reached_in_parallel.contains(key) and not is_resumable(key) {
+            coarse.owner = function.function.owner
+            find_the_held_atomics(coarse, function.body)
+        }
+        index = index + 1
+    }
+}
+
+func find_the_held_atomics(coarse: CoarseLoops, block: Statements.Block?) {
+    fallback block
+    var index = 0
+    while index < block.statements.count() {
+        var statement = block.statements[index]
+        find_the_held_atomics_in(coarse, statement)
+        index = index + 1
+    }
+}
+
+func find_the_held_atomics_in(coarse: CoarseLoops, statement: Compiler.Statement) {
+    if statement.class == Statements.While {
+        var held = coarse.singleton_held_by(statement)
+        var at = atomic_singletons.index_of(held)
+        if at {
+            atomic_singletons.remove_at(at)
+            locked.append(held)
+            return
+        }
+        find_the_held_atomics(coarse, statement.body)
+        return
+    }
+    if statement.class == Statements.If {
+        find_the_held_atomics_in_an_if(coarse, statement)
+        return
+    }
+    if statement.class == Statements.Block {
+        find_the_held_atomics(coarse, statement)
+    }
+}
+
+# ../../ARCHITECTURE.md#an-else-if-chain-is-walked-in-a-loop
+func find_the_held_atomics_in_an_if(coarse: CoarseLoops, branch: Statements.If) {
+    var link: Statements.If? = branch
+    while link {
+        var current = link
+        find_the_held_atomics(coarse, current.then_branch)
+        link = current.else_if()
+        if not link {
+            find_the_held_atomics(coarse, current.else_branch)
+        }
+    }
+}
+
+func is_atomic(class_key: String): Boolean {
+    return atomic_singletons.contains(class_key)
+}
+
+func locks_any(): Boolean {
+    return not locked.is_empty()
+}
+
+func skips_locks_while_idle(): Boolean {
+    return not has_callbacks
+}
+
+func can_hold_for_a_loop(key: String, holder: String): Boolean {
+    fallback not waits(key)
+    var seen = List<String>()
+    return holds_through(key, holder, seen)
+}
+
+func holds_through(key: String, holder: String, seen: List<String>): Boolean {
+    if seen.contains(key) {
+        return true
+    }
+    seen.append(key)
+    fallback not key.starts_with("$value") and not starts_itself.contains(key)
+    var owner_key = owner_of(key)
+    fallback owner_key == holder or not is_locked(key)
+    var called = callees[key]
+    if not called {
+        return true
+    }
+    var index = 0
+    while index < called.count() {
+        var callee = called[index]
+        fallback holds_through(callee, holder, seen)
+        index = index + 1
+    }
+    return true
+}
+
+func note_a_deferred(function: Model.FunctionModel) {
+    var key = function.key()
+    deferred_keys.append(key)
+}
+
+# ../../PROOFS.md#a-call-that-only-changes-a-singleton-waits-for-the-join
+func reach_from_the_roots() {
+    var index = 0
+    while index < started_in_parallel.count() {
+        var root = started_in_parallel[index]
+        if not is_a_band(root) {
+            reach_in_parallel(root)
+        }
+        index = index + 1
+    }
+    var band_index = 0
+    while band_index < started_in_parallel.count() {
+        var band = started_in_parallel[band_index]
+        if is_a_band(band) {
+            reach_from_a_band(band)
+        }
+        band_index = band_index + 1
+    }
+}
+
+func reach_from_a_band(key: String) {
+    fallback not reached_in_parallel.contains(key) and not deferred_keys.contains(key)
+    reached_in_parallel.append(key)
+    var called = callees[key]
+    fallback called
+    called.each(reach_from_a_band)
+}
+
+func is_deferred(key: String): Boolean {
+    return deferred_keys.contains(key)
+}
+
+# ../../OPTIMIZATIONS.md#thread-safety-for-singletons-the-cheapest-safe-form
+func singletons_reached(): List<String> {
+    var found = List<String>()
+    reached_in_parallel.each(note_a_reached_owner)
+    deferred_keys.each(reaches_from_a_band)
+    var index = 0
+    while index < reached_owners.count() {
+        var owner_key = reached_owners[index]
+        var owner = model.class_named(owner_key)
+        if owner and owner.is_singleton {
+            found.append(owner_key)
+        }
+        index = index + 1
+    }
+    return found
+}
+
+func note_a_reached_owner(key: String) {
+    var owner_key = owner_of(key)
+    add_a_reached_owner(owner_key)
+}
+
+func add_a_reached_owner(owner_key: String) {
+    fallback not reached_owners.contains(owner_key)
+    reached_owners.append(owner_key)
+}
+
+func reaches_from_a_band(key: String) {
+    var owner_key = owner_of(key)
+    add_a_reached_owner(owner_key)
+}
+
+func defers_calls_of(class_key: String): Boolean {
+    var index = 0
+    while index < deferred_keys.count() {
+        var key = deferred_keys[index]
+        if owner_of(key) == class_key {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func is_steady(class_key: String): Boolean {
+    return steady_singletons.contains(class_key)
+}
+
+func reach_in_parallel(key: String) {
+    fallback not reached_in_parallel.contains(key)
+    reached_in_parallel.append(key)
+    var called = callees[key]
+    fallback called
+    called.each(reach_in_parallel)
+}
+
+func owner_of(key: String): String {
+    var parts = key.split(".")
+    var last = parts.count() - 1
+    parts.remove_at(last)
+    return parts.join(".")
+}
+
+func is_a_singleton_function(high: HighProgram, key: String): Boolean {
+    var owner_key = owner_of(key)
+    var owner = high.model.class_named(owner_key)
+    fallback owner
+    return owner.is_singleton
+}
+
+func is_locked(key: String): Boolean {
+    var owner_key = owner_of(key)
+    return locked.contains(owner_key) and touching.contains(key)
+}
+
+# ../../PROOFS.md#a-function-that-touches-no-changing-state-takes-no-lock
+func touch_what_reads_a_changing_attribute(high: HighProgram) {
+    var nothing_locked = List<String>()
+    var forms = SingletonForms(high, nothing_locked)
+    var keys = own_reads.keys()
+    var index = 0
+    while index < keys.count() {
+        var key = keys[index]
+        var read = own_reads[key]
+        crash read
+        var changing = reads_any(read, forms.attributes_assigned_after_making)
+        if changing and not touching.contains(key) {
+            touching.append(key)
+        }
+        index = index + 1
+    }
+}
+
+func reads_any(read: List<String>, changing: List<String>): Boolean {
+    var index = 0
+    while index < read.count() {
+        var name = read[index]
+        if changing.contains(name) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func read_a_function(function: HighFunction) {
+    current_key = function.function.key()
+    current = List<String>()
+    current_own_reads = List<String>()
+    current_makes = List<String>()
+    current_touched = List<String>()
+    is_waiting = false
+    touches_itself = false
+    is_starting = false
+    is_unplain = false
+    read_a_block(function.body)
+    var key = function.function.key()
+    var is_a_leaf = current.is_empty() and current_makes.is_empty()
+    if is_a_leaf and not is_unplain and not is_waiting and not is_starting {
+        plain_leaves.append(key)
+    }
+    if is_starting {
+        starts_itself.append(key)
+    }
+    if touches_itself {
+        touching.append(key)
+    }
+    if not current_own_reads.is_empty() {
+        own_reads[key] = current_own_reads
+    }
+    callees[key] = current
+    makes[key] = current_makes
+    touched_owners[key] = current_touched
+    if is_waiting {
+        waits_itself.append(key)
+    }
+}
+
+func waits(key: String): Boolean {
+    var seen = List<String>()
+    return waits_through(key, seen)
+}
+
+func waits_through(key: String, seen: List<String>): Boolean {
+    if waits_itself.contains(key) {
+        return true
+    }
+    fallback not seen.contains(key)
+    seen.append(key)
+    var called = callees[key]
+    fallback called
+    var index = 0
+    while index < called.count() {
+        var callee = called[index]
+        if waits_through(callee, seen) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func make_resumable(key: String) {
+    fallback not resumable.contains(key) and waits(key) and not is_locked(key)
+    resumable.append(key)
+    var called = callees[key]
+    fallback called
+    called.each(make_resumable)
+}
+
+# ../../../spite_documentation/concurrency.md#what-the-compiler-does-at-a-wait
+func helps_blocking_calls(): Boolean {
+    return not started.is_empty() or not resumable.is_empty()
+}
+
+func blocks(key: String): Boolean {
+    return blocking.contains(key)
+}
+
+func is_a_wait(key: String): Boolean {
+    return key == sleep or blocking.contains(key)
+}
+
+# ../../../spite_documentation/repl.md#remote---repl-port
+func reaches_a_wait(key: String): Boolean {
+    return is_a_wait(key) or waits(key)
+}
+
+func is_resumable(key: String): Boolean {
+    return resumable.contains(key)
+}
+
+func read_a_block(block: Statements.Block?) {
+    fallback block
+    block.statements.each(read_a_statement)
+}
+
+func read_a_statement(statement: Compiler.Statement) {
+    switch statement {
+        Statements.Declare: read_a_held_value(statement.value)
+        Statements.Assign: read_a_held_value(statement.value)
+        Statements.Assign.Attribute: read_an_attribute_write(statement)
+        Statements.Assign.ThroughShape: read_both(statement.object, statement.value)
+        Statements.Evaluate: read_an_evaluation(statement)
+        Statements.Return: read_a_value(statement.value)
+        Statements.If: read_an_if(statement)
+        Statements.While: read_a_while(statement)
+        Statements.Block: read_a_block(statement)
+        Statements.Stop: return
+    }
+}
+
+func read_an_evaluation(evaluated: Statements.Evaluate) {
+    read_a_value(evaluated.value)
+    read_a_value(evaluated.waited)
+}
+
+func note_a_clear(call: Values.Call) {
+    fallback call.function.name == "clear" and call.receiver
+    if held_work.holds(call.receiver.value_type) {
+        is_waiting = true
+    }
+}
+
+func read_a_held_value(value: Compiler.Value?) {
+    fallback value
+    if held_work.holds(value.value_type) {
+        is_waiting = true
+    }
+    read_a_value(value)
+}
+
+func read_an_attribute_write(written: Statements.Assign.Attribute) {
+    current_touched.append(written.attribute.owner)
+    if held_work.holds(written.attribute.attribute_type) {
+        is_waiting = true
+    }
+    read_both(written.object, written.value)
+}
+
+# ../../ARCHITECTURE.md#an-else-if-chain-is-walked-in-a-loop
+func read_an_if(branch: Statements.If) {
+    var link: Statements.If? = branch
+    while link {
+        var current = link
+        read_a_value(current.condition)
+        read_a_block(current.then_branch)
+        link = current.else_if()
+        if not link {
+            read_a_block(current.else_branch)
+        }
+    }
+}
+
+func read_a_while(loop: Statements.While) {
+    is_unplain = true
+    read_a_value(loop.condition)
+    read_a_block(loop.body)
+}
+
+func read_both(first: Compiler.Value?, second: Compiler.Value?) {
+    read_a_value(first)
+    read_a_value(second)
+}
+
+func read_a_value(value: Compiler.Value?) {
+    fallback value
+    switch value {
+        Values.Call: read_a_call(value)
+        Values.Conversion: read_a_conversion(value)
+        Values.AttributeRead: read_an_attribute(value)
+        Values.Class.OfValue: read_a_value(value.described)
+        Values.Class.Membership: read_a_value(value.tested)
+        Values.EnumFromText: read_a_value(value.text)
+        Values.EnumText: read_a_value(value.number)
+        Values.ForeignCall: read_a_foreign_call(value)
+        Values.Function.Value: read_a_taken_function(value)
+        Values.Function.ValueCall: read_a_function_value_call(value)
+        Values.MachineOperation: read_a_value_in_a_chain(value)
+        Values.MakeObject: read_a_making(value)
+        Values.Negation: read_a_value(value.negated)
+        Values.NumberRoom: read_both(value.made, value.number)
+        Values.PresenceTest: read_a_value(value.tested)
+        Values.ShapeCall: read_a_shape_call(value)
+        Values.ThisRead: note_itself()
+        Values.WholeNumber: return
+        Values.DecimalNumber: return
+        Values.TextConstant: return
+        Values.NullConstant: return
+        Values.LocalRead: return
+        Values.Class.Object: return
+        Values.Function.Fact: return
+    }
+}
+
+# ../../ARCHITECTURE.md#an-operator-chain-is-walked-in-a-loop
+func read_a_value_in_a_chain(operation: Values.MachineOperation) {
+    var links = [operation]
+    var lowest = operation
+    var next = read_a_value_left_link_of(lowest)
+    while next {
+        links.append(next)
+        lowest = next
+        next = read_a_value_left_link_of(lowest)
+    }
+    read_a_value(lowest.left)
+    var index = links.count() - 1
+    while index >= 0 {
+        var link = links[index]
+        crash link
+        read_a_value(link.right)
+        index = index - 1
+    }
+}
+
+func read_a_value_left_link_of(operation: Values.MachineOperation): Values.MachineOperation? {
+    var left = operation.left
+    fallback left.class == Values.MachineOperation
+    return left
+}
+
+func read_an_attribute(read: Values.AttributeRead) {
+    current_touched.append(read.attribute.owner)
+    if read.object.class == Values.ThisRead and is_a_plain_value(read.attribute.attribute_type) {
+        current_own_reads.append("{read.attribute.owner}.{read.attribute.name}")
+        return
+    }
+    read_a_value(read.object)
+}
+
+# ../../PROOFS.md#a-function-that-touches-no-changing-state-takes-no-lock
+func is_a_plain_value(of_type: Model.Type): Boolean {
+    fallback not of_type.is_nullable
+    return of_type.kind == 'scalar' or of_type.kind == 'enumeration'
+}
+
+func note_itself() {
+    touches_itself = true
+}
+
+func read_a_making(made: Values.MakeObject) {
+    var class_key = made.value_type.name
+    current_makes.append(class_key)
+    if class_key == "ForeignCallback" {
+        has_callbacks = true
+        note_a_callback_root(made)
+    }
+    made.arguments.each(read_a_present)
+    fallback made.constructor
+    var constructor_key = made.constructor.key()
+    var made_model = model.class_named(class_key)
+    crash made_model
+    if not made_model.is_singleton {
+        current.append(constructor_key)
+    }
+    var listed = List<String>()
+    var known = constructors[class_key]
+    if known {
+        listed = known
+    }
+    fallback not listed.contains(constructor_key)
+    listed.append(constructor_key)
+    constructors[class_key] = listed
+}
+
+# ../../PROOFS.md#which-singletons-another-thread-reaches
+func note_a_callback_root(made: Values.MakeObject) {
+    fallback not made.arguments.is_empty()
+    var handed = made.arguments[0]
+    if handed.class == Values.Function.Value {
+        var key = handed.function.key()
+        if not started_in_parallel.contains(key) {
+            started_in_parallel.append(key)
+        }
+    }
+}
+
+func circle_of(class_key: String): String {
+    var paths = List<String>()
+    var visited = List<String>()
+    paths.append(class_key)
+    var index = 0
+    while index < paths.count() {
+        var path = paths[index]
+        var parts = path.split("|")
+        var last_index = parts.count() - 1
+        var last = parts[last_index]
+        crash last
+        var reached = singletons_made_by(last)
+        var reached_index = 0
+        while reached_index < reached.count() {
+            var next = reached[reached_index]
+            if next == class_key {
+                parts.append(next)
+                return circle_text(parts)
+            }
+            if not visited.contains(next) {
+                visited.append(next)
+                paths.append("{path}|{next}")
+            }
+            reached_index = reached_index + 1
+        }
+        index = index + 1
+    }
+    return ""
+}
+
+func circle_text(parts: List<String>): String {
+    var first = parts[0]
+    crash first
+    var second = parts[1]
+    crash second
+    var text = "'{first}' binds '{second}'"
+    var index = 2
+    while index < parts.count() {
+        var part = parts[index]
+        text = "{text}, which binds '{part}'"
+        index = index + 1
+    }
+    return text
+}
+
+func singletons_made_by(class_key: String): List<String> {
+    pending_keys = List<String>()
+    seen_keys = List<String>()
+    found_singletons = List<String>()
+    add_the_making(class_key)
+    while not pending_keys.is_empty() {
+        var last = pending_keys.count() - 1
+        var key = pending_keys[last]
+        crash key
+        pending_keys.remove_at(last)
+        follow_a_function(key)
+    }
+    return found_singletons
+}
+
+func add_the_making(class_key: String) {
+    pending_keys.append("{class_key}._attribute_defaults")
+    var known = constructors[class_key]
+    fallback known
+    known.each(add_a_pending_key)
+}
+
+func add_a_pending_key(key: String) {
+    pending_keys.append(key)
+}
+
+func follow_a_function(key: String) {
+    fallback not seen_keys.contains(key)
+    seen_keys.append(key)
+    var called = callees[key]
+    if called {
+        called.each(add_a_pending_key)
+    }
+    var made_here = makes[key]
+    fallback made_here
+    made_here.each(note_a_made_class)
+}
+
+func note_a_made_class(class_key: String) {
+    var made_model = model.class_named(class_key)
+    fallback made_model
+    if not made_model.is_singleton {
+        add_the_making(class_key)
+        return
+    }
+    fallback not found_singletons.contains(class_key)
+    found_singletons.append(class_key)
+}
+
+func read_a_present(value: Compiler.Value) {
+    read_a_value(value)
+}
+
+func read_a_call(call: Values.Call) {
+    var key = call.function.key()
+    if is_a_wait(key) {
+        is_waiting = true
+    }
+    note_a_clear(call)
+    current.append(key)
+    read_a_value(call.receiver)
+    call.arguments.each(read_a_present)
+}
+
+func read_a_foreign_call(call: Values.ForeignCall) {
+    is_unplain = true
+    call.arguments.each(read_a_present)
+}
+
+# ../../OPTIMIZATIONS.md#a-counted-loop-of-calls-to-one-singleton-takes-its-lock-once
+func is_a_plain_leaf(key: String): Boolean {
+    return plain_leaves.contains(key)
+}
+
+func read_a_taken_function(taken: Values.Function.Value) {
+    is_unplain = true
+    var key = taken.function.key()
+    if not taken_as_values.contains(key) {
+        taken_as_values.append(key)
+    }
+    read_a_value(taken.receiver)
+}
+
+# ../../OPTIMIZATIONS.md#a-singleton-only-function-values-of-another-shape-reach-takes-no-lock
+func read_a_function_value_call(call: Values.Function.ValueCall) {
+    crash call.called
+    crash reach
+    var reached = reach.reached_by(call.called, current_key)
+    var joined = reached.join(",")
+    var node = "$value:{joined}"
+    callees[node] = reached
+    current.append(node)
+    read_a_value(call.called)
+    call.arguments.each(read_a_present)
+}
+
+func read_a_shape_call(call: Values.ShapeCall) {
+    var fillers = model.fillers_of(call.shape.key)
+    var index = 0
+    while index < fillers.count() {
+        var filler = fillers[index]
+        current.append("{filler.name}.{call.member.name}")
+        index = index + 1
+    }
+    read_a_value(call.receiver)
+    call.arguments.each(read_a_present)
+}
+
+func read_a_conversion(conversion: Values.Conversion) {
+    if conversion.kind == 'join' {
+        is_waiting = true
+    }
+    if conversion.kind == 'into_handle' {
+        is_starting = true
+        starting_name = conversion.value_type.name
+        note_a_start(conversion.converted)
+        return
+    }
+    read_a_value(conversion.converted)
+}
+
+func note_a_start(work: Compiler.Value?) {
+    if work.class == Values.Call {
+        var key = work.function.key()
+        if starting_name == "Parallel" {
+            started_in_parallel.append(key)
+        } else {
+            started.append(key)
+        }
+        read_a_value(work.receiver)
+        work.arguments.each(read_a_present)
+        return
+    }
+    if work.class == Values.ShapeCall {
+        note_a_shape_start(work)
+        return
+    }
+    read_a_value(work)
+}
+
+func note_a_shape_start(work: Values.ShapeCall) {
+    var fillers = model.fillers_of(work.shape.key)
+    var index = 0
+    while index < fillers.count() {
+        var filler = fillers[index]
+        started.append("{filler.name}.{work.member.name}")
+        index = index + 1
+    }
+    read_a_value(work.receiver)
+    work.arguments.each(read_a_present)
+}
+
+# ../../OPTIMIZATIONS.md#a-counted-loop-of-reads-shares-its-singletons-lock
+func locks_only_itself(key: String): Boolean {
+    var seen = List<String>()
+    seen.append(key)
+    var waiting = List<String>()
+    add_the_callees(key, waiting)
+    while not waiting.is_empty() {
+        var next = waiting.remove_last()
+        crash next
+        if not seen.contains(next) {
+            seen.append(next)
+            fallback not is_locked(next) and not next.starts_with("$value") and not starts_itself.contains(next)
+            add_the_callees(next, waiting)
+        }
+    }
+    return true
+}
+
+func shares_the_lock(class_key: String): Boolean {
+    return shared_singletons.contains(class_key)
+}
+
+func find_the_shared_loops(high: HighProgram, assignments: Assignments) {
+    var coarse = CoarseLoops(model, this)
+    var index = 0
+    while index < high.built_functions.count() {
+        var function = high.built_functions[index]
+        var key = function.function.key()
+        if not is_resumable(key) {
+            coarse.owner = function.function.owner
+            find_the_shared_in(coarse, assignments, function.body)
+        }
+        index = index + 1
+    }
+}
+
+func find_the_shared_in(coarse: CoarseLoops, assignments: Assignments, block: Statements.Block?) {
+    fallback block
+    var index = 0
+    while index < block.statements.count() {
+        var statement = block.statements[index]
+        find_the_shared_at(coarse, assignments, statement)
+        index = index + 1
+    }
+}
+
+func find_the_shared_at(coarse: CoarseLoops, assignments: Assignments, statement: Compiler.Statement) {
+    if statement.class == Statements.While {
+        var held = coarse.singleton_held_by(statement)
+        var reading = not held.is_empty() and coarse.only_reads(assignments)
+        if reading and not shared_singletons.contains(held) {
+            shared_singletons.append(held)
+        }
+        find_the_shared_in(coarse, assignments, statement.body)
+        return
+    }
+    if statement.class == Statements.If {
+        find_the_shared_in_an_if(coarse, assignments, statement)
+        return
+    }
+    if statement.class == Statements.Block {
+        find_the_shared_in(coarse, assignments, statement)
+    }
+}
+
+# ../../ARCHITECTURE.md#an-else-if-chain-is-walked-in-a-loop
+func find_the_shared_in_an_if(coarse: CoarseLoops, assignments: Assignments, branch: Statements.If) {
+    var link: Statements.If? = branch
+    while link {
+        var current = link
+        find_the_shared_in(coarse, assignments, current.then_branch)
+        link = current.else_if()
+        if not link {
+            find_the_shared_in(coarse, assignments, current.else_branch)
+        }
+    }
+}

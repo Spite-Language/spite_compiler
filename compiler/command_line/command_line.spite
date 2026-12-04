@@ -1,0 +1,252 @@
+var program = Program()
+var standard_library = Mapping.StandardLibrary()
+var environment = Environment()
+var settings_file = SettingsFile()
+var gathering = Diagnostics.Gathering()
+var folder = ""
+var flags = Dictionary<String, String>()
+var written_flags = List<String>()
+var bare_flags = List<String>()
+var writes_high_ir = false
+var writes_low_ir = false
+var program_folder = ""
+var program_name = ""
+var only_checks = false
+var reloads = false
+var reload_host: Model.ReloadHost? = null
+
+func run() {
+    var settings = Settings()
+    folder = settings.folder
+    flags = settings.flags
+    written_flags = settings.written_flags
+    bare_flags = settings.bare_flags
+    writes_high_ir = settings.writes_high_ir
+    writes_low_ir = settings.writes_low_ir
+    program_folder = resolved_folder(folder)
+    program_name = entry_name_of(program_folder)
+    if not flags.contains("program") {
+        flags["program"] = program_folder
+    }
+    if flags["hot_reload"] == "true" and not flags.contains("development") {
+        flags["development"] = "true"
+    }
+    only_checks = flags["check"] == "true"
+    reloads = flags.contains("reload_at")
+    choose_the_standard_library()
+    if not reloads and not only_checks {
+        remove_the_last_build()
+    }
+}
+
+# ../../../spite_documentation/compiler.md#where-the-standard-library-comes-from
+func choose_the_standard_library() {
+    var found = LibraryFolder()
+    found.find(flags, bare_flags, program_folder)
+    var library_rule = Validators.CommandLine.StandardLibrary.Validator()
+    var library_answer = library_rule.check(found)
+    library_answer.tell()
+    standard_library.folder = found.folder
+    standard_library.system = found.system
+}
+
+# ../../../spite_documentation/programs.md#compile-time-settings-build
+func take_the_build(model: Model.ProgramModel) {
+    var build = model.class_named("Build")
+    fallback build
+    var path_before = executable_path()
+    var names = environment.flag_names()
+    var index = 0
+    while index < names.count() {
+        var name = names[index]
+        if environment.is_build_option(name) {
+            take_an_option(build, name)
+        }
+        index = index + 1
+    }
+    var field_index = 0
+    while field_index < build.declared_attributes.count() {
+        var field = build.declared_attributes[field_index]
+        take_from_the_environment(field)
+        field_index = field_index + 1
+    }
+    writes_high_ir = writes_high_ir or flags["high_ir"] == "true"
+    writes_low_ir = writes_low_ir or flags["low_ir"] == "true"
+    if flags["hot_reload"] == "true" and not flags.contains("development") {
+        flags["development"] = "true"
+    }
+    only_checks = flags["check"] == "true"
+    var command_line_rules = Validators.CommandLine.EveryRule()
+    command_line_rules.check(flags)
+    if reloads {
+        read_the_reload_host()
+    }
+    var path_now = executable_path()
+    if not only_checks and not reloads and path_now != path_before {
+        remove_the_last_build()
+    }
+}
+
+# ../../../spite_documentation/programs.md#compile-time-settings-build
+func take_from_the_environment(field: Model.AttributeModel) {
+    fallback not flags.contains(field.name)
+    fallback not environment.is_build_option(field.name)
+    var literal = Validators.NameResolution.Settings.Validator()
+    fallback literal.is_a_setting_of_the_program(field)
+    var variable = field.name.upper_case()
+    var place = "the environment"
+    var value = program.environment(variable)
+    if not value {
+        value = settings_file.value_of_a_setting(field.name)
+        place = ".env"
+    }
+    fallback value
+    var known = Validators.CommandLine.KnownFlag.Validator()
+    var known_answer = known.check_the_variable(field, variable, value, place)
+    known_answer.tell()
+    flags[field.name] = value
+}
+
+func take_an_option(build: Model.ClassModel, name: String) {
+    fallback not flags.contains(name)
+    var attribute = build.attribute_named(name)
+    fallback attribute
+    var literal = Validators.NameResolution.Settings.Validator()
+    var literal_answer = literal.check_the_option(attribute)
+    literal_answer.tell()
+    var written = declared_text(attribute.declaration)
+    var is_off = written.is_empty() or written == "false" or written == "0"
+    fallback not is_off
+    flags[name] = written
+}
+
+func declared_text(declaration: AbstractSyntaxTree.Shapes.Declarations.AttributeDeclaration?): String {
+    fallback declaration
+    var no_flags = Dictionary<String, String>()
+    var reader = Symbols.BuildCondition(no_flags, no_flags)
+    return reader.literal_text(declaration.value)
+}
+
+func runs_the_program(): Boolean {
+    return not only_checks and not reloads and flags["build"] != "true"
+}
+
+# ../../HOT_RELOAD.md#the-manifest
+func read_the_reload_host() {
+    var path = beside_the_executable("reload_host")
+    var manifest_path: Path? = path
+    crash manifest_path
+    var file = File(manifest_path)
+    var text = file.read_as_string()
+    var reload_rules = Validators.CommandLine.HotReload.Validator()
+    var reload_answer = reload_rules.check_a_readable_manifest(path, text)
+    reload_answer.tell()
+    crash text
+    var reader = ReloadHostReader()
+    var host = reader.read(text)
+    reload_host = host
+    note_the_changed_files(host)
+}
+
+# ../../../spite_documentation/repl.md#a-reload-that-breaks-what-the-running-code-rests-on
+func note_the_changed_files(host: Model.ReloadHost) {
+    var changed = List<String>()
+    var written = List<String>()
+    var library = Mapping.LibraryFile()
+    var index = 0
+    while index < host.file_paths.count() {
+        var path = host.file_paths[index]
+        var running = host.file_digests[path]
+        var now = digest_of_file(path)
+        if running != now {
+            changed.append(path)
+        }
+        if not library.is_typed_code(path) {
+            written.append(path)
+        }
+        index = index + 1
+    }
+    gathering.note_a_reload(changed, written)
+}
+
+func digest_of_file(path: String): String {
+    var file_path: Path? = path
+    crash file_path
+    var file = File(file_path)
+    var bytes = file.read_as_buffer()
+    if not bytes {
+        return "missing"
+    }
+    var digest = Model.Digest()
+    var bytes_count = bytes.count()
+    digest.add_bytes(bytes, 0, bytes_count)
+    return digest.digest_text()
+}
+
+func beside_the_executable(extension: String): String {
+    var executable = executable_path()
+    var stem = executable
+    if executable.ends_with(".exe") {
+        var length = executable.length()
+        var sliced_stem = executable.slice(0, length - 4)
+        crash sliced_stem
+        stem = sliced_stem
+    }
+    return "{stem}.{extension}"
+}
+
+func remove_the_last_build() {
+    var path = executable_path()
+    var last_path: Path? = path
+    crash last_path
+    var last = File(last_path)
+    if last.exists() {
+        var removed = last.remove()
+        var writable = Validators.CommandLine.WritableFile.Validator()
+        var writing = Attempt(path, removed)
+        var writable_answer = writable.check(writing)
+        writable_answer.tell()
+    }
+}
+
+func executable_path(): String {
+    var given = flags["executable_path"]
+    if given {
+        return given
+    }
+    var build = build_folder()
+    return "{build}/{program_name}.exe"
+}
+
+func build_folder(): String {
+    make_a_folder("{program_folder}/.spite")
+    make_a_folder("{program_folder}/.spite/build")
+    return "{program_folder}/.spite/build"
+}
+
+func make_a_folder(path: String) {
+    var folder_path: Path? = path
+    crash folder_path
+    var folder = Directory(folder_path)
+    fallback not folder.exists()
+    var made = folder.create()
+    var writable = Validators.CommandLine.WritableFile.Validator()
+    var writing = Attempt(path, made)
+    var writable_answer = writable.check(writing)
+    writable_answer.tell()
+}
+
+func entry_name_of(folder: String): String {
+    var names = Mapping.Names()
+    var segment = names.last_segment(folder)
+    return names.snake_case_of(segment)
+}
+
+func resolved_folder(named: String): String {
+    if named == "." {
+        var working = program.working_directory()
+        crash working
+        return working.replace("\\", "/")
+    }
+    return named
+}

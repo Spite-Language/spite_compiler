@@ -1,0 +1,309 @@
+# ../../../OPTIMIZATIONS.md#a-setters-calls-run-once-after-a-loop-of-writes
+
+var no_program = Model.ProgramModel()
+var program = HighIntermediaryRepresentation.HighProgram(no_program)
+var bodies = Dictionary<String, HighIntermediaryRepresentation.HighFunction>()
+var effects = Effects(bodies)
+var loop_reads = List<String>()
+var loop_assigned = List<String>()
+var reason = ""
+var current_owner = ""
+var folds = 0
+
+# ../../../OPTIMIZATIONS.md#a-setters-calls-run-once-after-a-loop-of-writes
+func optimized(high: HighIntermediaryRepresentation.HighProgram) {
+    fallback high.will_be_lowered()
+    crash high.context
+    var inspection = CommandLine.Inspection()
+    fallback not inspection.holds(high.context.build_flags)
+    program = high
+    bodies = Dictionary<String, HighIntermediaryRepresentation.HighFunction>()
+    high.built_functions.each(note_a_body)
+    effects = Effects(bodies)
+    high.built_functions.each(fold_in_a_function)
+}
+
+func note_a_body(built: HighIntermediaryRepresentation.HighFunction) {
+    var key = built.function.key()
+    bodies[key] = built
+}
+
+func fold_in_a_function(built: HighIntermediaryRepresentation.HighFunction) {
+    current_owner = built.function.owner
+    folds = 0
+    fold_in_a_block(built.body)
+}
+
+func fold_in_a_block(block: HighIntermediaryRepresentation.Statements.Block?) {
+    fallback block
+    var place = 0
+    while place < block.statements.count() {
+        var statement = block.statements[place]
+        var added = fold_inside(statement, block, place)
+        place = place + 1 + added
+    }
+}
+
+func fold_inside(
+    statement: Compiler.Statement,
+    block: HighIntermediaryRepresentation.Statements.Block,
+    place: Integer,
+): Integer {
+    if statement.class == HighIntermediaryRepresentation.Statements.Block {
+        fold_in_a_block(statement)
+    } else if statement.class == HighIntermediaryRepresentation.Statements.If {
+        fold_in_an_if(statement)
+    } else if statement.class == HighIntermediaryRepresentation.Statements.While {
+        fold_in_a_block(statement.body)
+        return fold_a_loop(statement, block, place)
+    }
+    return 0
+}
+
+# ../../../ARCHITECTURE.md#an-else-if-chain-is-walked-in-a-loop
+func fold_in_an_if(branch: HighIntermediaryRepresentation.Statements.If) {
+    var link: HighIntermediaryRepresentation.Statements.If? = branch
+    while link {
+        var current = link
+        fold_in_a_block(current.then_branch)
+        link = current.else_if()
+        if not link {
+            fold_in_a_block(current.else_branch)
+        }
+    }
+}
+
+# ../../../PROOFS.md#a-setters-calls-in-a-loop-of-writes-are-seen-only-after-it
+func fold_a_loop(
+    loop: HighIntermediaryRepresentation.Statements.While,
+    block: HighIntermediaryRepresentation.Statements.Block,
+    place: Integer,
+): Integer {
+    var writes = List<HighIntermediaryRepresentation.Values.Call>()
+    var others = List<Compiler.Statement>()
+    var index = 0
+    while index < loop.body.statements.count() {
+        var statement = loop.body.statements[index]
+        var write = setter_write_of(statement)
+        if write {
+            writes.append(write)
+        } else {
+            others.append(statement)
+        }
+        index = index + 1
+    }
+    fallback not writes.is_empty()
+    reason = ""
+    var folded = can_fold(loop, writes, others)
+    note_the_loop(loop, writes, folded)
+    fallback folded
+    return rewrite_the_loop(loop, block, place)
+}
+
+# ../../../PROOFS.md#a-setters-calls-in-a-loop-of-writes-are-seen-only-after-it
+func setter_write_of(statement: Compiler.Statement): HighIntermediaryRepresentation.Values.Call? {
+    fallback statement.class == HighIntermediaryRepresentation.Statements.Evaluate and not statement.waited
+    fallback statement.value and statement.value.class == HighIntermediaryRepresentation.Values.Call
+    var call = statement.value
+    fallback effects.is_a_setter_with_calls(call.function)
+    return call
+}
+
+# ../../../PROOFS.md#a-setters-calls-in-a-loop-of-writes-are-seen-only-after-it
+func can_fold(
+    loop: HighIntermediaryRepresentation.Statements.While,
+    writes: List<HighIntermediaryRepresentation.Values.Call>,
+    others: List<Compiler.Statement>,
+): Boolean {
+    loop_reads = List<String>()
+    loop_assigned = List<String>()
+    var index = 0
+    while index < others.count() {
+        var other = others[index]
+        if not reads_only(other) {
+            reason = "the loop runs another call or statement between the writes"
+            return false
+        }
+        index = index + 1
+    }
+    if not reads_a_value_only(loop.condition) {
+        reason = "the loop's condition calls a function"
+        return false
+    }
+    var written = List<String>()
+    var read = List<String>()
+    var seen = List<String>()
+    index = 0
+    while index < writes.count() {
+        var write = writes[index]
+        if not effects.is_silent(write.function) {
+            var refused_key = write.function.key()
+            reason = "'{refused_key}' runs {effects.why}"
+            return false
+        }
+        if not is_a_steady_receiver(write.receiver) {
+            reason = "the object written is given again inside the loop"
+            return false
+        }
+        if not reads_a_value_only(write.arguments[0]) {
+            reason = "the value written calls a function"
+            return false
+        }
+        var setter_key = write.function.key()
+        if not seen.contains(setter_key) {
+            seen.append(setter_key)
+            var own_written = effects.written_by(write.function)
+            if shares_any(own_written, written) {
+                reason = "two setters of the loop run calls that write the same attribute"
+                return false
+            }
+            own_written.each(written.append)
+            var own_read = effects.read_by(write.function)
+            own_read.each(read.append)
+        }
+        index = index + 1
+    }
+    var stored = effects.stored_attributes(writes)
+    if shares_any(written, loop_reads) {
+        reason = "the loop reads what the setter's calls write"
+        return false
+    }
+    if shares_any(written, read) or shares_any(written, stored) {
+        reason = "the setter's calls read or store what they write"
+        return false
+    }
+    return true
+}
+
+func shares_any(first: List<String>, second: List<String>): Boolean {
+    var index = 0
+    while index < first.count() {
+        var item = first[index]
+        if second.contains(item) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func is_a_steady_receiver(receiver: Compiler.Value?): Boolean {
+    fallback receiver
+    if receiver.class == HighIntermediaryRepresentation.Values.ThisRead {
+        return true
+    }
+    fallback receiver.class == HighIntermediaryRepresentation.Values.LocalRead
+    return not loop_assigned.contains(receiver.name)
+}
+
+func reads_only(statement: Compiler.Statement): Boolean {
+    if statement.class == HighIntermediaryRepresentation.Statements.Declare {
+        loop_assigned.append(statement.name)
+        return reads_a_value_only(statement.value)
+    }
+    if statement.class == HighIntermediaryRepresentation.Statements.Assign {
+        loop_assigned.append(statement.name)
+        return reads_a_value_only(statement.value)
+    }
+    return false
+}
+
+# ../../../PROOFS.md#a-setters-calls-in-a-loop-of-writes-are-seen-only-after-it
+func reads_a_value_only(value: Compiler.Value?): Boolean {
+    if not value {
+        return true
+    }
+    switch value {
+        HighIntermediaryRepresentation.Values.WholeNumber: return true
+        HighIntermediaryRepresentation.Values.DecimalNumber: return true
+        HighIntermediaryRepresentation.Values.NullConstant: return true
+        HighIntermediaryRepresentation.Values.TextConstant: return true
+        HighIntermediaryRepresentation.Values.LocalRead: return true
+        HighIntermediaryRepresentation.Values.ThisRead: return true
+        HighIntermediaryRepresentation.Values.AttributeRead: return reads_an_attribute(value)
+        HighIntermediaryRepresentation.Values.Conversion: return reads_a_value_only(value.converted)
+        HighIntermediaryRepresentation.Values.MachineOperation: return reads_both(value.left, value.right)
+        HighIntermediaryRepresentation.Values.Negation: return reads_a_value_only(value.negated)
+        HighIntermediaryRepresentation.Values.PresenceTest: return reads_a_value_only(value.tested)
+        HighIntermediaryRepresentation.Values.Call: return false
+        HighIntermediaryRepresentation.Values.MakeObject: return false
+        HighIntermediaryRepresentation.Values.ForeignCall: return false
+        HighIntermediaryRepresentation.Values.Class.Membership: return false
+        HighIntermediaryRepresentation.Values.Function.Value: return false
+        HighIntermediaryRepresentation.Values.Function.ValueCall: return false
+        HighIntermediaryRepresentation.Values.NumberRoom: return false
+        HighIntermediaryRepresentation.Values.ShapeCall: return false
+        HighIntermediaryRepresentation.Values.EnumText: return false
+        HighIntermediaryRepresentation.Values.EnumFromText: return false
+        HighIntermediaryRepresentation.Values.Class.Object: return false
+        HighIntermediaryRepresentation.Values.Class.OfValue: return false
+        HighIntermediaryRepresentation.Values.Function.Fact: return false
+    }
+}
+
+func reads_an_attribute(read: HighIntermediaryRepresentation.Values.AttributeRead): Boolean {
+    loop_reads.append("{read.attribute.owner}.{read.attribute.name}")
+    return reads_a_value_only(read.object)
+}
+
+func reads_both(left: Compiler.Value?, right: Compiler.Value?): Boolean {
+    fallback reads_a_value_only(left)
+    return reads_a_value_only(right)
+}
+
+# ../../../OPTIMIZATIONS.md#a-setters-calls-run-once-after-a-loop-of-writes
+func rewrite_the_loop(
+    loop: HighIntermediaryRepresentation.Statements.While,
+    block: HighIntermediaryRepresentation.Statements.Block,
+    place: Integer,
+): Integer {
+    crash program.context
+    var boolean = program.context.boolean()
+    var flag = "$folded_writes_{folds}"
+    folds = folds + 1
+    var no = HighIntermediaryRepresentation.Values.WholeNumber(boolean, 0, false)
+    var declared = HighIntermediaryRepresentation.Statements.Declare(flag, boolean, no, loop.line, "")
+    var after = HighIntermediaryRepresentation.Statements.Block(loop.line)
+    var called = List<String>()
+    var kept = List<Compiler.Statement>()
+    var index = 0
+    while index < loop.body.statements.count() {
+        var statement = loop.body.statements[index]
+        var write = setter_write_of(statement)
+        if write {
+            effects.add_the_store(write, kept, statement.line)
+            var yes = HighIntermediaryRepresentation.Values.WholeNumber(boolean, 1, false)
+            var noted = HighIntermediaryRepresentation.Statements.Assign(flag, yes, statement.line)
+            kept.append(noted)
+            effects.add_the_calls(write, after, called)
+        } else {
+            kept.append(statement)
+        }
+        index = index + 1
+    }
+    loop.body.statements = kept
+    var flag_read = HighIntermediaryRepresentation.Values.LocalRead(boolean, flag)
+    var ran = HighIntermediaryRepresentation.Statements.If(flag_read, after, null, loop.line, "")
+    block.statements.insert(place, declared)
+    block.statements.insert(place + 2, ran)
+    return 2
+}
+
+func note_the_loop(
+    loop: HighIntermediaryRepresentation.Statements.While,
+    writes: List<HighIntermediaryRepresentation.Values.Call>,
+    folded: Boolean,
+) {
+    var owner = program.model.class_named(current_owner)
+    fallback owner
+    var first = writes[0]
+    crash first
+    var setter = first.function.name
+    var text = "the calls of `{setter}` run on every write: {reason}"
+    if folded {
+        text = "the calls of `{setter}` run once, after the loop"
+    }
+    program.setter_loop_paths.append(owner.file.path)
+    program.setter_loop_lines.append(loop.line)
+    program.setter_loop_texts.append(text)
+}

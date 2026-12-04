@@ -1,0 +1,226 @@
+# ../../../PROOFS.md#a-value-proven-present-is-a-t
+
+var model = Model.ProgramModel()
+var facts = HighIntermediaryRepresentation.PresenceFacts()
+var keys = List<String>()
+var kinds = Dictionary<String, String>()
+var attribute_names = Dictionary<String, String>()
+var declared = Dictionary<String, Boolean>()
+var blocked = Dictionary<String, Boolean>()
+var blocked_members = List<String>()
+var ignored = List<String>()
+var value_keys = List<String>()
+var assigned_values = List<Compiler.Value>()
+var assigned_in = List<Model.FunctionModel>()
+var function = Model.FunctionModel("", "", null, null, null, null, null, null, false, false, false, false)
+
+func gather(
+    built_functions: List<HighIntermediaryRepresentation.HighFunction>,
+    starting_model: Model.ProgramModel,
+    starting_facts: HighIntermediaryRepresentation.PresenceFacts,
+) {
+    model = starting_model
+    facts = starting_facts
+    var index = 0
+    while index < built_functions.count() {
+        var built = built_functions[index]
+        function = built.function
+        read_block(built.body)
+        index = index + 1
+    }
+}
+
+func read_block(block: HighIntermediaryRepresentation.Statements.Block) {
+    block.statements.each(read_statement)
+}
+
+func read_statement(statement: Compiler.Statement) {
+    switch statement {
+        HighIntermediaryRepresentation.Statements.Declare: read_a_declaration(statement)
+        HighIntermediaryRepresentation.Statements.Assign: read_a_local_assignment(statement)
+        HighIntermediaryRepresentation.Statements.Assign.Attribute: read_an_attribute_assignment(statement)
+        HighIntermediaryRepresentation.Statements.Assign.ThroughShape: read_a_shape_assignment(statement)
+        HighIntermediaryRepresentation.Statements.If: read_an_if(statement)
+        HighIntermediaryRepresentation.Statements.While: read_block(statement.body)
+        HighIntermediaryRepresentation.Statements.Block: read_block(statement)
+        HighIntermediaryRepresentation.Statements.Evaluate: return
+        HighIntermediaryRepresentation.Statements.Return: return
+        HighIntermediaryRepresentation.Statements.Stop: return
+    }
+}
+
+func read_a_declaration(declaration: HighIntermediaryRepresentation.Statements.Declare) {
+    fallback declaration.declared_type.is_nullable
+    var key = facts.local_key(function, declaration.name)
+    note_a_key(key, "local")
+    declared[key] = true
+    note_a_value(key, declaration.value)
+}
+
+func read_a_local_assignment(assigned: HighIntermediaryRepresentation.Statements.Assign) {
+    var key = facts.local_key(function, assigned.name)
+    note_a_key(key, "local")
+    note_a_value(key, assigned.value)
+}
+
+func read_an_attribute_assignment(assigned: HighIntermediaryRepresentation.Statements.Assign.Attribute) {
+    var attribute = assigned.attribute
+    fallback attribute.attribute_type.is_nullable
+    var key = facts.attribute_key(attribute)
+    if not kinds.contains(key) and is_an_eligible_attribute(attribute) {
+        declared[key] = true
+    }
+    note_a_key(key, "attribute")
+    attribute_names[key] = attribute.name
+    note_a_value(key, assigned.value)
+}
+
+func read_a_shape_assignment(assigned: HighIntermediaryRepresentation.Statements.Assign.ThroughShape) {
+    if not assigned.value or assigned.value.value_type.is_nullable {
+        blocked_members.append(assigned.member)
+    }
+}
+
+# ../../../PROOFS.md#a-value-proven-present-is-a-t
+# ../../../ARCHITECTURE.md#an-else-if-chain-is-walked-in-a-loop
+func read_an_if(made: HighIntermediaryRepresentation.Statements.If) {
+    var first_outer: List<String>? = null
+    var link: HighIntermediaryRepresentation.Statements.If? = made
+    while link {
+        var current = link
+        link = null
+        read_block(current.then_branch)
+        if current.else_branch {
+            var outer = ignored.copy()
+            if not first_outer {
+                first_outer = outer
+            }
+            var tested_key = key_tested_by(current.condition)
+            if not tested_key.is_empty() {
+                ignored.append(tested_key)
+            }
+            link = current.else_if()
+            if not link {
+                read_block(current.else_branch)
+            }
+        }
+    }
+    fallback first_outer
+    ignored = first_outer
+}
+
+func key_tested_by(condition: Compiler.Value?): String {
+    if condition.class == HighIntermediaryRepresentation.Values.PresenceTest {
+        return key_of_a_read(condition.tested)
+    }
+    return ""
+}
+
+func key_of_a_read(read: Compiler.Value?): String {
+    if read.class == HighIntermediaryRepresentation.Values.LocalRead {
+        return facts.local_key(function, read.name)
+    }
+    if read.class == HighIntermediaryRepresentation.Values.AttributeRead {
+        return facts.attribute_key(read.attribute)
+    }
+    return ""
+}
+
+func note_a_key(key: String, kind: String) {
+    if not kinds.contains(key) {
+        kinds[key] = kind
+        keys.append(key)
+    }
+}
+
+func note_a_value(key: String, value: Compiler.Value?) {
+    fallback not ignored.contains(key)
+    if not value {
+        blocked[key] = true
+        return
+    }
+    fallback value.value_type.is_nullable
+    value_keys.append(key)
+    assigned_values.append(value)
+    assigned_in.append(function)
+}
+
+func is_an_eligible_attribute(attribute: Model.AttributeModel): Boolean {
+    fallback attribute.declaration and attribute.declaration.value
+    if attribute.declaration.value.class == AbstractSyntaxTree.Shapes.Expressions.LiteralExpression {
+        fallback attribute.declaration.value.kind != 'keyword_null'
+    }
+    fallback not attribute.owner.starts_with("Spite.")
+    var owner = model.class_named(attribute.owner)
+    fallback owner
+    var library = Mapping.LibraryFile()
+    fallback not library.holds(owner.file.path)
+    return was_present_running(attribute)
+}
+
+# ../../../PROOFS.md#a-reload-keeps-only-what-the-running-program-proved
+func was_present_running(attribute: Model.AttributeModel): Boolean {
+    if not model.reload_host {
+        return true
+    }
+    var key = facts.attribute_key(attribute)
+    return model.reload_host.present_attributes.contains(key)
+}
+
+func proved(): Boolean {
+    var failing = Dictionary<String, Boolean>()
+    var index = 0
+    while index < value_keys.count() {
+        var key = value_keys[index]
+        var value = assigned_values[index]
+        var assigned_function = assigned_in[index]
+        crash value and assigned_function
+        if not is_present_here(key, value, assigned_function) {
+            failing[key] = true
+        }
+        index = index + 1
+    }
+    var learned = false
+    index = 0
+    while index < keys.count() {
+        var key = keys[index]
+        var could = declared.contains(key) and not failing.contains(key) and not blocked.contains(key)
+        if could and not is_proven(key) and not is_a_blocked_member(key) {
+            prove(key)
+            learned = true
+        }
+        index = index + 1
+    }
+    return learned
+}
+
+func is_present_here(key: String, value: Compiler.Value, assigned_function: Model.FunctionModel): Boolean {
+    if facts.is_present(value, assigned_function) {
+        return true
+    }
+    var outer = function
+    function = assigned_function
+    var read_key = key_of_a_read(value)
+    function = outer
+    return read_key == key
+}
+
+func is_a_blocked_member(key: String): Boolean {
+    var name = attribute_names[key]
+    fallback name
+    return blocked_members.contains(name)
+}
+
+func is_proven(key: String): Boolean {
+    return facts.present_locals.contains(key) or facts.present_attributes.contains(key)
+}
+
+func prove(key: String) {
+    var kind = kinds[key]
+    crash kind
+    if kind == "local" {
+        facts.present_locals[key] = true
+    } else {
+        facts.present_attributes[key] = true
+    }
+}

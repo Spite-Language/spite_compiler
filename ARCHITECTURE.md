@@ -15,7 +15,7 @@ A representation is data only: no function on it writes text or decides an error
 ## The order
 
 Every stage folder is a class, and its own file named for the folder (`proofs/proofs.spite`, the class `Proofs`) is its entry, whose
-`run` does the stage. `spite_compiler.spite` only makes each stage and calls its `run`, in this order:
+`run` does the stage. `compiler/compiler.spite` only makes each stage and calls its `run`, in this order:
 
     command_line                           the settings, the program they name, the last build removed
     mapping                                the program's folders; then validators/mapping
@@ -51,7 +51,7 @@ only what the high representation gives. No stage reaches back into an earlier o
 
 ### What a stage built is let go once nothing reads it
 
-`spite_compiler.spite` runs the stages up to the high passes in `optimized` and the lowering in `lowered_from`, so
+`compiler/compiler.spite` runs the stages up to the high passes in `optimized` and the lowering in `lowered_from`, so
 what only they read (the symbol table's trees, the resolver, the builder and its recorded sites, the proofs, the
 lowering's state) is let go when each returns. After the lowering, a build that reads none of the high side again
 lets go of the high program too, keeping only its crash sites (`HighProgram.with_only_its_crash_sites`), and the
@@ -659,7 +659,7 @@ later tree.
 
 ## The targets
 
-A target is a folder of `generators/` (`windows_x64`), chosen once by which one `spite_compiler.spite` makes; no
+A target is a folder of `generators/` (`windows_x64`), chosen once by which one `compiler/compiler.spite` makes; no
 code asks which system it builds for (D1709). What every x64 target writes the same bytes for is shared in
 `generators/x64`: the instruction encoding (`Encoder`, `Fixup`, the divisions by a constant `Magic` and
 `UnsignedMagic`), the vector kernels and the register allocation. What a target alone owns stays in its folder:
@@ -766,14 +766,16 @@ it from a fresh clone:
    prerelease of this repository (`SEED_TAG` in the script, `seed-2026-10-25` now). The script uses
    `.spite/spite.exe` when it is there, and otherwise downloads the release's `spite.exe` and `spite.functions`
    into `.spite/` (`SEED=path` names another compiler instead).
-2. **The seed builds the source**, about ten minutes, from the folder above this one (`spite_compiler` is the
-   program's folder, so the paths written into the compiler are the same in every checkout).
+2. **The seed builds the source**, about ten minutes. The program's folder is `compiler/`, one level down, with the
+   `spite/` folder it loads (`load "../spite"`, its settings) beside it, since the standard library is reopened from a
+   `spite` folder beside the program (spite_compiler#718); the paths written into the compiler are the same in every
+   checkout.
 3. **The compiler builds itself** until two builds write the same bytes. That fixed point is the compiler, and
    `--install` puts it in `.spite/spite.exe`. A seed built from this same source is already the fixed point, so
    its first build writes the seed's own bytes.
 
-Day to day nobody runs the chain: in this folder, `.spite/spite.exe --build
---executable-path=.spite/spite_next.exe` builds the next compiler from the current source, and the
+Day to day nobody runs the chain: in `compiler/`, `../.spite/spite.exe --build
+--executable-path=../.spite/spite_next.exe` builds the next compiler from the current source, and the
 next one is kept when it rebuilds itself to the same bytes. The latest compiler builds the next one: a fresh clone
 building from an old seed is not a goal, so no push adds a stepping stone to `STONES` and nothing proves the chain
 (D1887). A change the current compiler cannot build is built through a compiler that accepts both forms. No agent

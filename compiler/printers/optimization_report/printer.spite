@@ -1,0 +1,955 @@
+var no_model = Model.ProgramModel()
+var high = HighIntermediaryRepresentation.HighProgram(no_model)
+var no_folders = Mapping.FolderMap()
+var symbols = Symbols.SymbolTable(no_folders)
+var references = Section("Lists that hold references")
+var heap_lists = Section("Lists not in the frame")
+var heap_objects = Section("Objects not in the frame")
+var copies = Section("Copies not elided")
+var checks = Section("Overflow checks kept")
+var waits = Section("Waits that hold the frame")
+var chains = Section("Chains run step by step")
+var literals = Section("Text literals made on each evaluation")
+var ordered_loops = Section("Loops run in order")
+var singletons = Section("Singletons other threads reach")
+var fixpoint_loops = Section("Fixed-point loops that run every pass")
+var lookups = Section("Lookups that walk their parents")
+var setter_loops = Section("Setter calls in loops of writes")
+var source_lines = Dictionary<String, List<String>>()
+var list_places = Dictionary<String, String>()
+var list_lines = Dictionary<String, Integer>()
+var current_path = ""
+var flat = List<Compiler.Statement>()
+var depths = List<Integer>()
+var depth = 0
+var statement_line = 0
+var whole_numbers = ["Tiny", "Byte", "Short", "UnsignedShort", "Integer", "UnsignedInteger", "Long", "UnsignedLong"]
+var growing = ["append", "prepend", "insert"]
+var paths = Outputs.RelativePaths("")
+var report_folder: String
+var program_name: String
+
+func Printer(
+    starting_high: HighIntermediaryRepresentation.HighProgram,
+    starting_symbols: Symbols.SymbolTable,
+    starting_report_path: String,
+    starting_program_name: String,
+    starting_paths: Outputs.RelativePaths,
+) {
+    high = starting_high
+    symbols = starting_symbols
+    report_folder = folder_of(starting_report_path)
+    program_name = starting_program_name
+    paths = starting_paths
+}
+
+func folder_of(path: String): String {
+    var segments = path.replace("\\", "/").split("/")
+    crash segments.remove_last()
+    return segments.join("/")
+}
+
+func text(): String {
+    high.built_functions.each(read_a_function)
+    add_the_list_references()
+    add_the_held_waits()
+    add_the_kept_chains()
+    add_the_fresh_literals()
+    add_the_ordered_loops()
+    add_the_singleton_forms()
+    add_the_fixpoint_loops()
+    add_the_setter_loops()
+    var written = List<String>()
+    written.append("# Optimisation report")
+    written.append("")
+    written.append(
+        "What the compiler could not optimise in `{program_name}`, and why: each line is a place in the source and what kept the optimisation from it.",
+    )
+    add_a_section(written, references)
+    add_a_section(written, heap_lists)
+    add_a_section(written, heap_objects)
+    add_a_section(written, copies)
+    add_a_section(written, checks)
+    add_a_section(written, waits)
+    add_a_section(written, chains)
+    add_a_section(written, literals)
+    add_a_section(written, ordered_loops)
+    add_a_section(written, singletons)
+    add_a_section(written, fixpoint_loops)
+    add_a_section(written, lookups)
+    add_a_section(written, setter_loops)
+    written.append("")
+    return written.join("\n")
+}
+
+func add_a_section(written: List<String>, section: Section) {
+    var counted = section.texts.count()
+    written.append("")
+    written.append("## {section.title} ({counted})")
+    written.append("")
+    if counted == 0 {
+        written.append("None.")
+        return
+    }
+    var index = 0
+    while index < section.texts.count() {
+        var entry_text = section.texts[index]
+        var written_path = section.paths[index]
+        var line = section.lines[index]
+        crash written_path
+        crash line
+        var path = resolved(written_path)
+        var link = paths.link(report_folder, path)
+        written.append("- [{path}:{line}]({link}#L{line}): {entry_text}")
+        index = index + 1
+    }
+}
+
+func read_a_function(built: HighIntermediaryRepresentation.HighFunction) {
+    var owner = high.model.class_named(built.function.owner)
+    fallback owner
+    fallback is_the_programs(owner.file.path, built.function.owner)
+    current_path = owner.file.path.replace("\\", "/")
+    flat = List<Compiler.Statement>()
+    depths = List<Integer>()
+    depth = 0
+    flatten(built.body)
+    flat.each(read_the_lists_made)
+    fallback built.function.declaration and not built.function.is_synthetic and not current_path.is_empty()
+    var place = 0
+    while place < flat.count() {
+        var declared = flat[place]
+        read_a_declaration(declared, place)
+        read_the_arithmetic(declared)
+        read_the_literals(declared)
+        read_the_lookups(declared)
+        place = place + 1
+    }
+}
+
+func is_the_programs(path: String, owner: String): Boolean {
+    var is_the_compilers = owner.starts_with("Spite.Work_of_") or path.is_empty()
+    return not symbols.is_library_path(path) and not is_the_compilers
+}
+
+func resolved(path: String): String {
+    var segments = path.split("/")
+    var kept = List<String>()
+    var index = 0
+    while index < segments.count() {
+        var segment = segments[index]
+        var climbs_back = segment == ".." and kept.count() > 0 and not ends_with_a_climb(kept)
+        if climbs_back {
+            crash kept.remove_last()
+        } else if segment != "." {
+            kept.append(segment)
+        }
+        index = index + 1
+    }
+    return kept.join("/")
+}
+
+func ends_with_a_climb(kept: List<String>): Boolean {
+    var last = kept.last()
+    crash last
+    return last == ".."
+}
+
+func flatten(block: HighIntermediaryRepresentation.Statements.Block?) {
+    fallback block
+    block.statements.each(flatten_a_statement)
+}
+
+func flatten_a_statement(statement: Compiler.Statement) {
+    flat.append(statement)
+    depths.append(depth)
+    switch statement {
+        HighIntermediaryRepresentation.Statements.If: flatten_branches(statement)
+        HighIntermediaryRepresentation.Statements.While: flatten_a_loop(statement)
+        HighIntermediaryRepresentation.Statements.Block: flatten(statement)
+        HighIntermediaryRepresentation.Statements.Declare: return
+        HighIntermediaryRepresentation.Statements.Assign: return
+        HighIntermediaryRepresentation.Statements.Assign.Attribute: return
+        HighIntermediaryRepresentation.Statements.Assign.ThroughShape: return
+        HighIntermediaryRepresentation.Statements.Evaluate: return
+        HighIntermediaryRepresentation.Statements.Return: return
+        HighIntermediaryRepresentation.Statements.Stop: return
+    }
+}
+
+# ../../../ARCHITECTURE.md#an-else-if-chain-is-walked-in-a-loop
+func flatten_branches(branch: HighIntermediaryRepresentation.Statements.If) {
+    var link: HighIntermediaryRepresentation.Statements.If? = branch
+    while link {
+        var current = link
+        flatten(current.then_branch)
+        link = current.else_if()
+        if link {
+            flat.append(link)
+            depths.append(depth)
+        } else {
+            flatten(current.else_branch)
+        }
+    }
+}
+
+func flatten_a_loop(loop: HighIntermediaryRepresentation.Statements.While) {
+    depth = depth + 1
+    flatten(loop.body)
+    depth = depth - 1
+}
+
+func line_of(statement: Compiler.Statement): Integer {
+    return statement.line
+}
+
+func read_the_lists_made(statement: Compiler.Statement) {
+    statement_line = line_of(statement)
+    fallback statement_line > 0
+    var found = values_of(statement)
+    found.each(find_lists_made)
+}
+
+func values_of(statement: Compiler.Statement): List<Compiler.Value> {
+    var found = List<Compiler.Value>()
+    switch statement {
+        HighIntermediaryRepresentation.Statements.Declare: add_present(found, statement.value)
+        HighIntermediaryRepresentation.Statements.Assign: add_present(found, statement.value)
+        HighIntermediaryRepresentation.Statements.Assign.Attribute: add_both(found, statement.object, statement.value)
+        HighIntermediaryRepresentation.Statements.Assign.ThroughShape: add_both(found, statement.object, statement.value)
+        HighIntermediaryRepresentation.Statements.Evaluate: add_present(found, statement.value)
+        HighIntermediaryRepresentation.Statements.If: add_present(found, statement.condition)
+        HighIntermediaryRepresentation.Statements.While: add_present(found, statement.condition)
+        HighIntermediaryRepresentation.Statements.Return: add_present(found, statement.value)
+        HighIntermediaryRepresentation.Statements.Stop: return found
+        HighIntermediaryRepresentation.Statements.Block: return found
+    }
+    return found
+}
+
+func add_present(found: List<Compiler.Value>, value: Compiler.Value?) {
+    fallback value
+    found.append(value)
+}
+
+func add_both(found: List<Compiler.Value>, first_value: Compiler.Value?, second_value: Compiler.Value?) {
+    add_present(found, first_value)
+    add_present(found, second_value)
+}
+
+# ../../../ARCHITECTURE.md#an-operator-chain-is-walked-in-a-loop
+func inner_values_in_a_chain(value: Compiler.Value): List<Compiler.Value> {
+    if value.class == HighIntermediaryRepresentation.Values.MachineOperation {
+        var links = links_of_a_chain(value)
+        return operands_of_a_chain(links)
+    }
+    return inner_values_of(value)
+}
+
+func links_of_a_chain(
+    operation: HighIntermediaryRepresentation.Values.MachineOperation,
+): List<HighIntermediaryRepresentation.Values.MachineOperation> {
+    var links = [operation]
+    var lowest = operation
+    var next = left_link_of(lowest)
+    while next {
+        links.append(next)
+        lowest = next
+        next = left_link_of(lowest)
+    }
+    return links
+}
+
+func left_link_of(
+    operation: HighIntermediaryRepresentation.Values.MachineOperation,
+): HighIntermediaryRepresentation.Values.MachineOperation? {
+    var left = operation.left
+    fallback left.class == HighIntermediaryRepresentation.Values.MachineOperation
+    return left
+}
+
+func operands_of_a_chain(links: List<HighIntermediaryRepresentation.Values.MachineOperation>): List<Compiler.Value> {
+    var found = List<Compiler.Value>()
+    var index = links.count() - 1
+    var lowest = links[index]
+    crash lowest
+    add_present(found, lowest.left)
+    while index >= 0 {
+        var link = links[index]
+        crash link
+        add_present(found, link.right)
+        index = index - 1
+    }
+    return found
+}
+
+func inner_values_of(value: Compiler.Value): List<Compiler.Value> {
+    var found = List<Compiler.Value>()
+    switch value {
+        HighIntermediaryRepresentation.Values.Call: add_a_call(found, value.receiver, value.arguments)
+        HighIntermediaryRepresentation.Values.ShapeCall: add_a_call(found, value.receiver, value.arguments)
+        HighIntermediaryRepresentation.Values.Function.ValueCall: add_a_call(found, value.called, value.arguments)
+        HighIntermediaryRepresentation.Values.ForeignCall: add_a_call(found, value.library, value.arguments)
+        HighIntermediaryRepresentation.Values.MakeObject: add_a_call(found, null, value.arguments)
+        HighIntermediaryRepresentation.Values.MachineOperation: add_both(found, value.left, value.right)
+        HighIntermediaryRepresentation.Values.Conversion: add_present(found, value.converted)
+        HighIntermediaryRepresentation.Values.Negation: add_present(found, value.negated)
+        HighIntermediaryRepresentation.Values.PresenceTest: add_present(found, value.tested)
+        HighIntermediaryRepresentation.Values.Class.Membership: add_present(found, value.tested)
+        HighIntermediaryRepresentation.Values.Class.OfValue: add_present(found, value.described)
+        HighIntermediaryRepresentation.Values.AttributeRead: add_present(found, value.object)
+        HighIntermediaryRepresentation.Values.Function.Value: add_present(found, value.receiver)
+        HighIntermediaryRepresentation.Values.NumberRoom: add_both(found, value.made, value.number)
+        HighIntermediaryRepresentation.Values.EnumText: add_present(found, value.number)
+        HighIntermediaryRepresentation.Values.EnumFromText: add_present(found, value.text)
+        HighIntermediaryRepresentation.Values.WholeNumber: return found
+        HighIntermediaryRepresentation.Values.DecimalNumber: return found
+        HighIntermediaryRepresentation.Values.TextConstant: return found
+        HighIntermediaryRepresentation.Values.NullConstant: return found
+        HighIntermediaryRepresentation.Values.LocalRead: return found
+        HighIntermediaryRepresentation.Values.ThisRead: return found
+        HighIntermediaryRepresentation.Values.Class.Object: return found
+        HighIntermediaryRepresentation.Values.Function.Fact: return found
+    }
+    return found
+}
+
+func add_a_call(found: List<Compiler.Value>, receiver: Compiler.Value?, arguments: List<Compiler.Value>) {
+    add_present(found, receiver)
+    arguments.each(found.append)
+}
+
+func find_lists_made(value: Compiler.Value) {
+    if value.class == HighIntermediaryRepresentation.Values.MakeObject {
+        note_a_list_made(value)
+    }
+    var inner = inner_values_in_a_chain(value)
+    inner.each(find_lists_made)
+}
+
+func note_a_list_made(made: HighIntermediaryRepresentation.Values.MakeObject) {
+    var list_key = made.value_type.name
+    fallback list_key.starts_with("List_of_")
+    fallback not is_known_earlier(list_key)
+    list_places[list_key] = current_path
+    list_lines[list_key] = statement_line
+}
+
+func is_known_earlier(list_key: String): Boolean {
+    var earlier = list_places[list_key]
+    var earlier_line = list_lines[list_key]
+    fallback earlier and earlier_line
+    if earlier == current_path {
+        return earlier_line <= statement_line
+    }
+    return earlier < current_path
+}
+
+func add_the_list_references() {
+    var keys = list_places.keys()
+    keys.each(add_a_list_reference)
+}
+
+func add_a_list_reference(list_key: String) {
+    var listed = high.model.class_named(list_key)
+    var path = list_places[list_key]
+    var line = list_lines[list_key]
+    crash listed
+    crash path
+    crash line
+    var element = listed.bound_types["$element_type"]
+    crash element
+    var held = high.model.class_named(element.name)
+    var is_a_class = element.kind == 'object' and element.name != "String"
+    fallback is_a_class and held
+    fallback held.shown != "Object"
+    var why = why_it_is_a_reference(element, held)
+    references.add(path, line, "`{listed.shown}` keeps a reference to each item: {why}")
+}
+
+func why_it_is_a_reference(element: Model.Type, held: Model.ClassModel): String {
+    if element.is_nullable {
+        return "an item may be null, and only an item that is always there is laid inline"
+    }
+    if held.function_named("drop") {
+        return "'{held.shown}' has a drop(), which runs on the object itself"
+    }
+    var index = 0
+    while index < held.declared_attributes.count() {
+        var attribute = held.declared_attributes[index]
+        if not is_inline(attribute.attribute_type) {
+            var shown = shown_type(attribute.attribute_type)
+            var article = article_of(shown)
+            return "its attribute '{attribute.name}' is {article} {shown}, which cannot be laid inline"
+        }
+        index = index + 1
+    }
+    return "'{held.shown}' is made only of numbers and enum values and would fit inline, but a list holds its items inline only when every append is given an object made for it and its items are only read"
+}
+
+func is_inline(held: Model.Type): Boolean {
+    fallback not held.is_nullable
+    return held.kind == 'scalar' or held.kind == 'enumeration'
+}
+
+func holds_only_numbers(held: Model.ClassModel): Boolean {
+    var index = 0
+    while index < held.declared_attributes.count() {
+        var attribute = held.declared_attributes[index]
+        var kind = attribute.attribute_type.kind
+        var is_plain = kind == 'scalar' or kind == 'enumeration'
+        fallback is_plain and not attribute.attribute_type.is_nullable
+        index = index + 1
+    }
+    return true
+}
+
+func shown_type(of_type: Model.Type): String {
+    var shown = of_type.name
+    var model = high.model.class_named(of_type.name)
+    if model {
+        shown = model.shown
+    }
+    if of_type.is_nullable {
+        return "{shown}?"
+    }
+    return shown
+}
+
+func article_of(shown: String): String {
+    var first_character = shown.slice(0, 1)
+    crash first_character
+    var first_letter = first_character.lower_case()
+    var vowels = ["a", "e", "i", "o", "u"]
+    if vowels.contains(first_letter) {
+        return "an"
+    }
+    return "a"
+}
+
+func read_a_declaration(statement: Compiler.Statement, place: Integer) {
+    if statement.class == HighIntermediaryRepresentation.Statements.Declare {
+        read_a_local(statement, place)
+    }
+}
+
+func read_a_local(declared: HighIntermediaryRepresentation.Statements.Declare, place: Integer) {
+    read_a_local_value(declared, declared.value, place)
+}
+
+func read_a_local_value(
+    declared: HighIntermediaryRepresentation.Statements.Declare,
+    value: Compiler.Value?,
+    place: Integer,
+) {
+    if value.class == HighIntermediaryRepresentation.Values.MakeObject {
+        read_a_made_local(declared, value, place)
+    }
+    if value.class == HighIntermediaryRepresentation.Values.Call {
+        read_a_copy(declared, value, place)
+    }
+}
+
+func read_a_made_local(
+    declared: HighIntermediaryRepresentation.Statements.Declare,
+    made: HighIntermediaryRepresentation.Values.MakeObject,
+    place: Integer,
+) {
+    var made_key = made.value_type.name
+    var model = high.model.class_named(made_key)
+    fallback model and made.value_type.kind == 'object'
+    var is_plain_text = made_key == "String" or model.shown == "Object"
+    fallback not is_plain_text and not model.is_singleton
+    fallback is_written_by_the_program(declared)
+    var shown_name = written_name(declared)
+    var is_a_list = made_key.starts_with("List_of_")
+    var why = what_lets_it_go(declared.name, place, is_a_list)
+    if is_a_list {
+        if why.is_empty() {
+            why = "the compiler makes every list on the heap"
+        }
+        heap_lists.add(current_path, declared.line, "`{shown_name}` is made on the heap: {why}")
+        return
+    }
+    fallback not why.is_empty()
+    heap_objects.add(current_path, declared.line, "`{shown_name}` (`{model.shown}`) is made on the heap: {why}")
+}
+
+func read_a_copy(
+    declared: HighIntermediaryRepresentation.Statements.Declare,
+    copied: HighIntermediaryRepresentation.Values.Call,
+    place: Integer,
+) {
+    fallback copied.function.name == "copy" and copied.arguments.is_empty()
+    var copied_type = copied.value_type
+    var model = high.model.class_named(copied_type.name)
+    fallback model and copied_type.kind == 'object'
+    fallback is_written_by_the_program(declared)
+    var written = source_line(current_path, declared.line)
+    var why = ""
+    if not holds_only_numbers(model) {
+        why = "'{model.shown}' holds text, a list or another object, and only a copy of a class of numbers is laid in the frame"
+    } else {
+        why = what_lets_it_go(declared.name, place, false)
+    }
+    if why.is_empty() {
+        why = "the compiler makes every copy on the heap"
+    }
+    copies.add(current_path, declared.line, "`{written}` allocates a copy: {why}")
+}
+
+func is_written_by_the_program(declared: HighIntermediaryRepresentation.Statements.Declare): Boolean {
+    var written = source_line(current_path, declared.line)
+    fallback written.starts_with("var ")
+    var bare = written_name(declared)
+    return declared.name == bare or declared.name.starts_with("{bare}_")
+}
+
+func written_name(declared: HighIntermediaryRepresentation.Statements.Declare): String {
+    var written = source_line(current_path, declared.line)
+    if not written.starts_with("var ") {
+        return declared.name
+    }
+    var written_length = written.length()
+    var rest = written.slice(4, written_length)
+    crash rest
+    var pieces = rest.split(" ")
+    var named = pieces.first()
+    crash named
+    var before_type = named.split(":")
+    var bare = before_type.first()
+    crash bare
+    return bare
+}
+
+func source_line(path: String, line: Integer): String {
+    var known = source_lines[path]
+    if not known {
+        var source_text = symbols.text_of_the_class(path)
+        var unix_text = source_text.replace("\r\n", "\n").replace("\r", "\n")
+        var split_lines = unix_text.split("\n")
+        source_lines[path] = split_lines
+        known = split_lines
+    }
+    crash known
+    var found = known[line - 1]
+    fallback found
+    return found.trim()
+}
+
+func what_lets_it_go(name: String, place: Integer, is_a_list: Boolean): String {
+    var declared_depth = depths[place]
+    crash declared_depth
+    var index = place + 1
+    while index < flat.count() {
+        var later = flat[index]
+        var later_depth = depths[index]
+        crash later_depth
+        var later_line = line_of(later)
+        if is_a_list and later_depth > declared_depth and grows(later, name) {
+            return "line {later_line} appends to it in a loop, so how many items it holds is not known while compiling"
+        }
+        if lets_go(later, name) {
+            var written = source_line(current_path, later_line)
+            return "line {later_line} lets it go: `{written}`"
+        }
+        index = index + 1
+    }
+    return ""
+}
+
+func grows(statement: Compiler.Statement, name: String): Boolean {
+    if statement.class == HighIntermediaryRepresentation.Statements.Evaluate {
+        return grows_by_a_call(statement.value, name)
+    }
+    return false
+}
+
+func grows_by_a_call(value: Compiler.Value?, name: String): Boolean {
+    if value.class == HighIntermediaryRepresentation.Values.Call {
+        return growing.contains(value.function.name) and holds(value.receiver, name)
+    }
+    return false
+}
+
+func lets_go(statement: Compiler.Statement, name: String): Boolean {
+    switch statement {
+        HighIntermediaryRepresentation.Statements.Declare: return is_kept(statement.value, name)
+        HighIntermediaryRepresentation.Statements.Assign: return is_kept(statement.value, name)
+        HighIntermediaryRepresentation.Statements.Assign.Attribute: return is_kept(statement.value, name) or escapes(statement.object, name)
+        HighIntermediaryRepresentation.Statements.Assign.ThroughShape: return is_kept(statement.value, name) or escapes(statement.object, name)
+        HighIntermediaryRepresentation.Statements.Evaluate: return escapes(statement.value, name)
+        HighIntermediaryRepresentation.Statements.Return: return is_kept(statement.value, name)
+        HighIntermediaryRepresentation.Statements.If: return escapes(statement.condition, name)
+        HighIntermediaryRepresentation.Statements.While: return escapes(statement.condition, name)
+        HighIntermediaryRepresentation.Statements.Stop: return false
+        HighIntermediaryRepresentation.Statements.Block: return false
+    }
+}
+
+func is_kept(value: Compiler.Value?, name: String): Boolean {
+    return holds(value, name) or escapes(value, name)
+}
+
+func holds(value: Compiler.Value?, name: String): Boolean {
+    if value.class == HighIntermediaryRepresentation.Values.LocalRead {
+        return value.name == name
+    }
+    if value.class == HighIntermediaryRepresentation.Values.Conversion {
+        return holds(value.converted, name)
+    }
+    return false
+}
+
+func escapes(value: Compiler.Value?, name: String): Boolean {
+    fallback value
+    switch value {
+        HighIntermediaryRepresentation.Values.Call: return escapes_from_a_call(value.receiver, value.arguments, name)
+        HighIntermediaryRepresentation.Values.ShapeCall: return escapes_from_a_call(value.receiver, value.arguments, name)
+        HighIntermediaryRepresentation.Values.Function.ValueCall: return escapes_from_a_call(value.called, value.arguments, name)
+        HighIntermediaryRepresentation.Values.ForeignCall: return passes(value.arguments, name)
+        HighIntermediaryRepresentation.Values.MakeObject: return passes(value.arguments, name)
+        HighIntermediaryRepresentation.Values.Function.Value: return is_kept(value.receiver, name)
+        HighIntermediaryRepresentation.Values.WholeNumber: return any_inner_escapes(value, name)
+        HighIntermediaryRepresentation.Values.DecimalNumber: return any_inner_escapes(value, name)
+        HighIntermediaryRepresentation.Values.TextConstant: return any_inner_escapes(value, name)
+        HighIntermediaryRepresentation.Values.NullConstant: return any_inner_escapes(value, name)
+        HighIntermediaryRepresentation.Values.LocalRead: return any_inner_escapes(value, name)
+        HighIntermediaryRepresentation.Values.ThisRead: return any_inner_escapes(value, name)
+        HighIntermediaryRepresentation.Values.AttributeRead: return any_inner_escapes(value, name)
+        HighIntermediaryRepresentation.Values.MachineOperation: return any_inner_escapes(value, name)
+        HighIntermediaryRepresentation.Values.Negation: return any_inner_escapes(value, name)
+        HighIntermediaryRepresentation.Values.Class.Membership: return any_inner_escapes(value, name)
+        HighIntermediaryRepresentation.Values.PresenceTest: return any_inner_escapes(value, name)
+        HighIntermediaryRepresentation.Values.Conversion: return any_inner_escapes(value, name)
+        HighIntermediaryRepresentation.Values.NumberRoom: return any_inner_escapes(value, name)
+        HighIntermediaryRepresentation.Values.EnumText: return any_inner_escapes(value, name)
+        HighIntermediaryRepresentation.Values.EnumFromText: return any_inner_escapes(value, name)
+        HighIntermediaryRepresentation.Values.Class.Object: return any_inner_escapes(value, name)
+        HighIntermediaryRepresentation.Values.Class.OfValue: return any_inner_escapes(value, name)
+        HighIntermediaryRepresentation.Values.Function.Fact: return any_inner_escapes(value, name)
+    }
+}
+
+func any_inner_escapes(value: Compiler.Value, name: String): Boolean {
+    var inner = inner_values_in_a_chain(value)
+    var index = 0
+    while index < inner.count() {
+        var held = inner[index]
+        if escapes(held, name) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func escapes_from_a_call(receiver: Compiler.Value?, arguments: List<Compiler.Value>, name: String): Boolean {
+    if passes(arguments, name) {
+        return true
+    }
+    fallback not holds(receiver, name)
+    return escapes(receiver, name)
+}
+
+func passes(arguments: List<Compiler.Value>, name: String): Boolean {
+    var index = 0
+    while index < arguments.count() {
+        var argument = arguments[index]
+        if is_kept(argument, name) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func read_the_arithmetic(statement: Compiler.Statement) {
+    statement_line = line_of(statement)
+    fallback statement_line > 0
+    var found = values_of(statement)
+    found.each(find_checked_arithmetic)
+}
+
+func find_checked_arithmetic(value: Compiler.Value) {
+    if value.class == HighIntermediaryRepresentation.Values.MachineOperation {
+        var links = links_of_a_chain(value)
+        links.each(note_a_check)
+    }
+    var inner = inner_values_in_a_chain(value)
+    inner.each(find_checked_arithmetic)
+}
+
+func note_a_check(operation: HighIntermediaryRepresentation.Values.MachineOperation) {
+    var is_checked = operation.operator == 'add' or operation.operator == 'subtract' or operation.operator == 'multiply'
+    var answer = operation.value_type
+    var is_whole = answer.kind == 'scalar' and whole_numbers.contains(answer.name)
+    fallback is_checked and is_whole and operation.written
+    fallback not operation.is_proven_to_fit
+    var article = article_of(answer.name)
+    var type_words = "{article} {answer.name}"
+    var written = written_out(operation.written)
+    var why = ""
+    if operation.are_ranges_studied {
+        why = ranged_reason(operation, written, type_words)
+    } else {
+        why = unstudied_reason(written, type_words)
+    }
+    checks.add(current_path, statement_line, "`{written.whole}` keeps its overflow check: {why}")
+}
+
+# ../../../ARCHITECTURE.md#an-operation-is-written-out-only-when-asked
+func written_out(
+    operation: HighIntermediaryRepresentation.Values.WrittenOperation?,
+): HighIntermediaryRepresentation.Values.WrittenOperation {
+    var printer = Printers.Spite.WrittenOperationPrinter(operation)
+    var whole = printer.text()
+    var left = printer.left_text()
+    var right = printer.right_text()
+    return HighIntermediaryRepresentation.Values.WrittenOperation(whole, left, right, "")
+}
+
+func ranged_reason(
+    operation: HighIntermediaryRepresentation.Values.MachineOperation,
+    written: HighIntermediaryRepresentation.Values.WrittenOperation,
+    type_words: String,
+): String {
+    var anything = "can be any value {type_words} holds, and nothing proves a smaller range for it"
+    if not operation.is_left_ranged {
+        return "'{written.left}' {anything}"
+    }
+    if not operation.is_right_ranged {
+        return "'{written.right}' {anything}"
+    }
+    var described = List<String>()
+    describe_operand(written.left, operation.left_lowest, operation.left_highest, described)
+    describe_operand(written.right, operation.right_lowest, operation.right_highest, described)
+    var operands = described.join(" and ")
+    return "{operands}, so the answer may not fit in {type_words}"
+}
+
+func describe_operand(written: String, lowest: Long, highest: Long, described: List<String>) {
+    var value: String = lowest
+    if lowest != highest {
+        described.append("'{written}' runs from {lowest} to {highest}")
+    } else if written != value {
+        described.append("'{written}' is {value}")
+    }
+}
+
+func unstudied_reason(written: HighIntermediaryRepresentation.Values.WrittenOperation, type_words: String): String {
+    if not is_a_number(written.left) {
+        return "'{written.left}' can be any value {type_words} holds, and nothing proves a smaller range for it"
+    }
+    if not is_a_number(written.right) {
+        return "'{written.right}' can be any value {type_words} holds, and nothing proves a smaller range for it"
+    }
+    return "'{written.left}' is {written.left} and '{written.right}' is {written.right}, so the answer may not fit in {type_words}"
+}
+
+func is_a_number(written: String): Boolean {
+    fallback not written.is_empty()
+    var index = 0
+    while index < written.length() {
+        var code = written.byte_at(index)
+        var is_a_digit = code >= 48 and code <= 57
+        var is_a_sign = index == 0 and code == 45
+        fallback is_a_digit or is_a_sign
+        index = index + 1
+    }
+    return true
+}
+
+func add_the_held_waits() {
+    var index = 0
+    while index < high.frame_hold_texts.count() {
+        var held_text = high.frame_hold_texts[index]
+        var path = high.frame_hold_paths[index]
+        var line = high.frame_hold_lines[index]
+        crash path
+        crash line
+        var forward = path.replace("\\", "/")
+        if not symbols.is_library_path(path) {
+            var shown = resolved(forward)
+            waits.add(shown, line, held_text)
+        }
+        index = index + 1
+    }
+}
+
+func add_the_kept_chains() {
+    var index = 0
+    while index < high.unfused_chain_texts.count() {
+        var kept_text = high.unfused_chain_texts[index]
+        var path = high.unfused_chain_paths[index]
+        var line = high.unfused_chain_lines[index]
+        crash path
+        crash line
+        var forward = path.replace("\\", "/")
+        if not symbols.is_library_path(path) {
+            var shown = resolved(forward)
+            chains.add(shown, line, kept_text)
+        }
+        index = index + 1
+    }
+}
+
+# ../../../OPTIMIZATIONS.md#a-text-literal-is-made-once-in-the-programs-data
+func add_the_fresh_literals() {
+    var index = 0
+    while index < high.fresh_literal_texts.count() {
+        var fresh_text = high.fresh_literal_texts[index]
+        var path = high.fresh_literal_paths[index]
+        var line = high.fresh_literal_lines[index]
+        crash path
+        crash line
+        var forward = path.replace("\\", "/")
+        var shown = resolved(forward)
+        literals.add(shown, line, fresh_text)
+        index = index + 1
+    }
+}
+
+func read_the_literals(statement: Compiler.Statement) {
+    fallback high.fresh_literal_texts.is_empty()
+    statement_line = line_of(statement)
+    fallback statement_line > 0
+    var found = values_of(statement)
+    found.each(find_fresh_literals)
+}
+
+func find_fresh_literals(value: Compiler.Value) {
+    if value.class == HighIntermediaryRepresentation.Values.TextConstant {
+        note_a_fresh_literal(value)
+    }
+    var inner = inner_values_in_a_chain(value)
+    inner.each(find_fresh_literals)
+}
+
+func note_a_fresh_literal(literal: HighIntermediaryRepresentation.Values.TextConstant) {
+    fallback not literal.lives_in_data and not literal.fresh_reason.is_empty()
+    var shown = shown_literal(literal.text)
+    literals.add(current_path, statement_line, "`{shown}` is made on each evaluation: {literal.fresh_reason}")
+}
+
+# ../../../OPTIMIZATIONS.md#a-lookup-at-one-distance-reads-its-parents
+func read_the_lookups(statement: Compiler.Statement) {
+    statement_line = line_of(statement)
+    fallback statement_line > 0
+    var found = values_of(statement)
+    found.each(find_walked_lookups)
+}
+
+func find_walked_lookups(value: Compiler.Value) {
+    if value.class == HighIntermediaryRepresentation.Values.Call and not value.walk_reason.is_empty() {
+        note_a_walked_lookup(value)
+    }
+    var inner = inner_values_in_a_chain(value)
+    inner.each(find_walked_lookups)
+}
+
+# ../../../OPTIMIZATIONS.md#a-lookup-at-one-distance-reads-its-parents
+func note_a_walked_lookup(lookup: HighIntermediaryRepresentation.Values.Call) {
+    var written = source_line(current_path, statement_line)
+    fallback written.contains("closest(")
+    lookups.add(current_path, statement_line, lookup.walk_reason)
+}
+
+func shown_literal(literal_text: String): String {
+    var escaped = literal_text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\t", "\\t")
+    return "\"{escaped}\""
+}
+
+func add_the_ordered_loops() {
+    var index = 0
+    while index < high.ordered_loop_texts.count() {
+        var kept_text = high.ordered_loop_texts[index]
+        var path = high.ordered_loop_paths[index]
+        var line = high.ordered_loop_lines[index]
+        crash path
+        crash line
+        var forward = path.replace("\\", "/")
+        if not symbols.is_library_path(path) {
+            var shown = resolved(forward)
+            ordered_loops.add(shown, line, kept_text)
+        }
+        index = index + 1
+    }
+}
+
+# ../../../OPTIMIZATIONS.md#thread-safety-for-singletons-the-cheapest-safe-form
+func add_the_singleton_forms() {
+    fallback high.waits
+    var waits = high.waits
+    var reached = waits.singletons_reached()
+    var index = 0
+    while index < reached.count() {
+        var class_key = reached[index]
+        var model = high.model.class_named(class_key)
+        crash model
+        var form = form_of(waits, class_key)
+        var path = model.file.path.replace("\\", "/")
+        var shown = resolved(path)
+        singletons.add(shown, 1, "`{model.shown}` {form}")
+        index = index + 1
+    }
+}
+
+func form_of(waits: HighIntermediaryRepresentation.Waits, class_key: String): String {
+    var form = lock_form_of(waits, class_key)
+    if waits.defers_calls_of(class_key) {
+        return "{form}; a band writes down its calls that only change it and makes them in order after the join"
+    }
+    return form
+}
+
+func lock_form_of(waits: HighIntermediaryRepresentation.Waits, class_key: String): String {
+    if waits.is_steady(class_key) {
+        return "takes no lock: it never changes after it is made"
+    }
+    if waits.is_atomic(class_key) {
+        return "takes no lock: what changes is whole numbers or `Boolean`s each function touches once, updated atomically"
+    }
+    if waits.is_a_locked_class(class_key) and waits.shares_the_lock(class_key) {
+        return "takes its lock, which a counted loop of reads shares"
+    }
+    if waits.is_a_locked_class(class_key) {
+        return "takes its lock: nothing cheaper is proven for how its functions change it"
+    }
+    return "takes no lock: nothing another thread runs touches what changes in it"
+}
+
+func add_the_fixpoint_loops() {
+    var index = 0
+    while index < high.fixpoint_loop_texts.count() {
+        var kept_text = high.fixpoint_loop_texts[index]
+        var path = high.fixpoint_loop_paths[index]
+        var line = high.fixpoint_loop_lines[index]
+        crash path
+        crash line
+        var forward = path.replace("\\", "/")
+        if not symbols.is_library_path(path) {
+            var shown = resolved(forward)
+            fixpoint_loops.add(shown, line, kept_text)
+        }
+        index = index + 1
+    }
+}
+
+# ../../../OPTIMIZATIONS.md#a-setters-calls-run-once-after-a-loop-of-writes
+func add_the_setter_loops() {
+    var index = 0
+    while index < high.setter_loop_texts.count() {
+        var kept_text = high.setter_loop_texts[index]
+        var path = high.setter_loop_paths[index]
+        var line = high.setter_loop_lines[index]
+        crash path
+        crash line
+        var forward = path.replace("\\", "/")
+        if not symbols.is_library_path(path) {
+            var shown = resolved(forward)
+            setter_loops.add(shown, line, kept_text)
+        }
+        index = index + 1
+    }
+}

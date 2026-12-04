@@ -1,0 +1,507 @@
+var no_program = Model.ProgramModel()
+var high = HighProgram(no_program)
+var scalars = Model.Scalars()
+var steady = List<String>()
+var atomic = List<String>()
+var written_from_outside = List<String>()
+var written_after_making = List<String>()
+var attributes_assigned_after_making = List<String>()
+var written_through_shapes = List<String>()
+var called_attributes = List<String>()
+var walked_owner = ""
+var walked_is_constructor = false
+var reads = 0
+var writes = 0
+var other_uses = 0
+var loop_depth = 0
+var touched_in_a_loop = false
+var refused = false
+
+func SingletonForms(starting_high: HighProgram, locked: List<String>) {
+    high = starting_high
+    high.built_functions.each(note_the_writes_of)
+    var index = 0
+    while index < locked.count() {
+        var class_key = locked[index]
+        if is_steady(class_key) {
+            steady.append(class_key)
+        } else {
+            note_if_atomic(class_key)
+        }
+        index = index + 1
+    }
+}
+
+func note_if_atomic(class_key: String) {
+    if is_atomic(class_key) {
+        atomic.append(class_key)
+    }
+}
+
+func note_the_writes_of(function: HighFunction) {
+    walked_owner = function.function.owner
+    walked_is_constructor = function.function.is_a_constructor() or function.function.name == "_attribute_defaults"
+    note_writes_in_a_block(function.body)
+}
+
+func note_writes_in_a_block(block: Statements.Block?) {
+    fallback block
+    block.statements.each(note_writes_in_a_statement)
+}
+
+func note_writes_in_a_statement(statement: Compiler.Statement) {
+    switch statement {
+        Statements.Declare: note_a_declare(statement)
+        Statements.Assign: note_an_assign(statement)
+        Statements.Assign.Attribute: note_an_attribute_write(statement)
+        Statements.Assign.ThroughShape: note_a_shape_write(statement)
+        Statements.Evaluate: note_an_evaluation(statement)
+        Statements.Return: note_a_return(statement)
+        Statements.If: note_writes_in_an_if(statement)
+        Statements.While: note_writes_in_a_while(statement)
+        Statements.Block: note_writes_in_a_block(statement)
+        Statements.Stop: note_a_stop(statement)
+    }
+}
+
+func note_a_declare(declare: Statements.Declare) {
+    note_calls_in(declare.value)
+}
+
+func note_an_assign(assign: Statements.Assign) {
+    note_calls_in(assign.value)
+}
+
+func note_a_return(returned: Statements.Return) {
+    note_calls_in(returned.value)
+}
+
+func note_an_evaluation(evaluated: Statements.Evaluate) {
+    note_calls_in(evaluated.value)
+    note_calls_in(evaluated.waited)
+}
+
+func note_a_stop(stop: Statements.Stop) {
+    stop.shown.each(note_calls_in_a_present)
+    note_calls_in(stop.then)
+}
+
+# ../../ARCHITECTURE.md#an-else-if-chain-is-walked-in-a-loop
+func note_writes_in_an_if(branch: Statements.If) {
+    var link: Statements.If? = branch
+    while link {
+        var current = link
+        note_calls_in(current.condition)
+        note_writes_in_a_block(current.then_branch)
+        link = current.else_if()
+        if not link {
+            note_writes_in_a_block(current.else_branch)
+        }
+    }
+}
+
+func note_writes_in_a_while(loop: Statements.While) {
+    note_calls_in(loop.condition)
+    note_writes_in_a_block(loop.body)
+}
+
+func note_an_attribute_write(written: Statements.Assign.Attribute) {
+    var class_key = written.attribute.owner
+    var is_its_own = written.object.class == Values.ThisRead and walked_owner == class_key
+    if not is_its_own {
+        add_once(written_from_outside, class_key)
+    }
+    if is_its_own and not walked_is_constructor {
+        add_once(written_after_making, class_key)
+    }
+    if not is_its_own or not walked_is_constructor {
+        add_once(attributes_assigned_after_making, "{class_key}.{written.attribute.name}")
+    }
+    note_calls_in(written.object)
+    note_calls_in(written.value)
+}
+
+func note_a_shape_write(written: Statements.Assign.ThroughShape) {
+    var fillers = high.model.fillers_of(written.shape.key)
+    var index = 0
+    while index < fillers.count() {
+        var filler = fillers[index]
+        add_once(written_through_shapes, filler.name)
+        index = index + 1
+    }
+    note_calls_in(written.object)
+    note_calls_in(written.value)
+}
+
+func add_once(names: List<String>, name: String) {
+    if not names.contains(name) {
+        names.append(name)
+    }
+}
+
+func note_calls_in_a_present(value: Compiler.Value) {
+    note_calls_in(value)
+}
+
+func note_calls_in(value: Compiler.Value?) {
+    fallback value
+    switch value {
+        Values.Call: note_a_call(value)
+        Values.ShapeCall: note_a_shape_call(value)
+        Values.Function.Value: note_a_receiver(value.receiver)
+        Values.Function.ValueCall: note_a_function_value_call(value)
+        Values.Conversion: note_calls_in(value.converted)
+        Values.AttributeRead: note_calls_in(value.object)
+        Values.Class.OfValue: note_calls_in(value.described)
+        Values.Class.Membership: note_calls_in(value.tested)
+        Values.EnumFromText: note_calls_in(value.text)
+        Values.EnumText: note_calls_in(value.number)
+        Values.ForeignCall: value.arguments.each(note_a_passed_value)
+        Values.MachineOperation: note_calls_in_in_a_chain(value)
+        Values.MakeObject: value.arguments.each(note_a_passed_value)
+        Values.Negation: note_calls_in(value.negated)
+        Values.NumberRoom: note_calls_in_both(value.made, value.number)
+        Values.PresenceTest: note_calls_in(value.tested)
+        Values.WholeNumber: return
+        Values.DecimalNumber: return
+        Values.TextConstant: return
+        Values.NullConstant: return
+        Values.LocalRead: return
+        Values.ThisRead: return
+        Values.Class.Object: return
+        Values.Function.Fact: return
+    }
+}
+
+# ../../ARCHITECTURE.md#an-operator-chain-is-walked-in-a-loop
+func note_calls_in_in_a_chain(operation: Values.MachineOperation) {
+    var links = [operation]
+    var lowest = operation
+    var next = note_calls_in_left_link_of(lowest)
+    while next {
+        links.append(next)
+        lowest = next
+        next = note_calls_in_left_link_of(lowest)
+    }
+    note_calls_in(lowest.left)
+    var index = links.count() - 1
+    while index >= 0 {
+        var link = links[index]
+        crash link
+        note_calls_in(link.right)
+        index = index - 1
+    }
+}
+
+func note_calls_in_left_link_of(operation: Values.MachineOperation): Values.MachineOperation? {
+    var left = operation.left
+    fallback left.class == Values.MachineOperation
+    return left
+}
+
+func note_calls_in_both(first: Compiler.Value?, second: Compiler.Value?) {
+    note_calls_in(first)
+    note_calls_in(second)
+}
+
+func note_a_call(call: Values.Call) {
+    note_a_receiver(call.receiver)
+    call.arguments.each(note_a_passed_value)
+}
+
+func note_a_shape_call(call: Values.ShapeCall) {
+    note_a_receiver(call.receiver)
+    call.arguments.each(note_a_passed_value)
+}
+
+func note_a_function_value_call(call: Values.Function.ValueCall) {
+    note_a_receiver(call.called)
+    call.arguments.each(note_a_passed_value)
+}
+
+func note_a_passed_value(value: Compiler.Value) {
+    note_a_receiver(value)
+}
+
+func note_a_receiver(receiver: Compiler.Value?) {
+    fallback receiver
+    if receiver.class == Values.AttributeRead {
+        var attribute = receiver.attribute
+        add_once(called_attributes, "{attribute.owner}.{attribute.name}")
+    }
+    note_calls_in(receiver)
+}
+
+func is_steady(class_key: String): Boolean {
+    var written = written_from_outside.contains(class_key) or written_after_making.contains(class_key)
+    fallback not written and not written_through_shapes.contains(class_key)
+    var model = high.model.class_named(class_key)
+    fallback model
+    return model.declared_attributes.all(stays_the_same)
+}
+
+func stays_the_same(attribute: Model.AttributeModel): Boolean {
+    var attribute_type = attribute.attribute_type
+    if attribute_type.kind == 'scalar' or attribute_type.kind == 'enumeration' {
+        return true
+    }
+    fallback attribute_type.kind == 'object' and not attribute_type.is_nullable
+    if attribute_type.name == "String" {
+        return not called_attributes.contains("{attribute.owner}.{attribute.name}")
+    }
+    var held = high.model.class_named(attribute_type.name)
+    fallback held
+    return held.is_singleton
+}
+
+func is_atomic(class_key: String): Boolean {
+    fallback not written_from_outside.contains(class_key) and not written_through_shapes.contains(class_key)
+    var index = 0
+    while index < high.built_functions.count() {
+        var function = high.built_functions[index]
+        var makes_it = function.function.is_a_constructor() or function.function.name == "_attribute_defaults"
+        var is_one_of_its_own = function.function.owner == class_key and not makes_it
+        fallback not is_one_of_its_own or touches_its_state_once(function)
+        index = index + 1
+    }
+    return true
+}
+
+func touches_its_state_once(function: HighFunction): Boolean {
+    reads = 0
+    writes = 0
+    other_uses = 0
+    loop_depth = 0
+    touched_in_a_loop = false
+    refused = false
+    walk_a_block(function.body)
+    fallback not refused and other_uses <= 0 and not touched_in_a_loop
+    return reads + writes <= 1
+}
+
+func walk_a_block(block: Statements.Block?) {
+    fallback block
+    block.statements.each(walk_a_statement)
+}
+
+func walk_a_statement(statement: Compiler.Statement) {
+    switch statement {
+        Statements.Declare: walk_a_declare(statement)
+        Statements.Assign: walk_an_assign(statement)
+        Statements.Assign.Attribute: walk_an_attribute_write(statement)
+        Statements.Assign.ThroughShape: walk_both(statement.object, statement.value)
+        Statements.Evaluate: walk_both(statement.value, statement.waited)
+        Statements.Return: walk_a_return(statement)
+        Statements.If: walk_an_if(statement)
+        Statements.While: walk_a_while(statement)
+        Statements.Block: walk_a_block(statement)
+        Statements.Stop: walk_a_stop(statement)
+    }
+}
+
+func walk_a_declare(declare: Statements.Declare) {
+    walk_a_value(declare.value)
+}
+
+func walk_an_assign(assign: Statements.Assign) {
+    walk_a_value(assign.value)
+}
+
+func walk_a_return(returned: Statements.Return) {
+    walk_a_value(returned.value)
+}
+
+func walk_a_stop(stop: Statements.Stop) {
+    stop.shown.each(walk_a_present)
+    walk_a_value(stop.then)
+}
+
+# ../../ARCHITECTURE.md#an-else-if-chain-is-walked-in-a-loop
+func walk_an_if(branch: Statements.If) {
+    var link: Statements.If? = branch
+    while link {
+        var current = link
+        walk_a_value(current.condition)
+        walk_a_block(current.then_branch)
+        link = current.else_if()
+        if not link {
+            walk_a_block(current.else_branch)
+        }
+    }
+}
+
+func walk_a_while(loop: Statements.While) {
+    loop_depth = loop_depth + 1
+    walk_a_value(loop.condition)
+    walk_a_block(loop.body)
+    loop_depth = loop_depth - 1
+}
+
+func walk_an_attribute_write(written: Statements.Assign.Attribute) {
+    var on_itself = written.object.class == Values.ThisRead
+    if not on_itself {
+        walk_both(written.object, written.value)
+        return
+    }
+    writes = writes + 1
+    note_a_touch()
+    var other = updated_amount(written)
+    if other {
+        var counts = is_a_counter(written.attribute.attribute_type)
+        rule_out_unless(counts)
+        walk_a_value(other)
+        return
+    }
+    var plain = is_a_plain_slot(written.attribute.attribute_type)
+    rule_out_unless(plain)
+    walk_a_value(written.value)
+}
+
+func rule_out_unless(allowed: Boolean) {
+    if not allowed {
+        refused = true
+    }
+}
+
+func note_a_touch() {
+    if loop_depth > 0 {
+        touched_in_a_loop = true
+    }
+}
+
+func walk_both(first: Compiler.Value?, second: Compiler.Value?) {
+    walk_a_value(first)
+    walk_a_value(second)
+}
+
+func walk_a_present(value: Compiler.Value) {
+    walk_a_value(value)
+}
+
+func walk_a_value(value: Compiler.Value?) {
+    fallback value
+    switch value {
+        Values.AttributeRead: walk_an_attribute_read(value)
+        Values.ThisRead: note_another_use()
+        Values.Call: walk_a_call(value)
+        Values.ShapeCall: walk_a_shape_call(value)
+        Values.Function.Value: walk_a_value(value.receiver)
+        Values.Function.ValueCall: walk_a_function_value_call(value)
+        Values.Conversion: walk_a_value(value.converted)
+        Values.Class.OfValue: walk_a_value(value.described)
+        Values.Class.Membership: walk_a_value(value.tested)
+        Values.EnumFromText: walk_a_value(value.text)
+        Values.EnumText: walk_a_value(value.number)
+        Values.ForeignCall: value.arguments.each(walk_a_present)
+        Values.MachineOperation: walk_a_value_in_a_chain(value)
+        Values.MakeObject: value.arguments.each(walk_a_present)
+        Values.Negation: walk_a_value(value.negated)
+        Values.NumberRoom: walk_both(value.made, value.number)
+        Values.PresenceTest: walk_a_value(value.tested)
+        Values.WholeNumber: return
+        Values.DecimalNumber: return
+        Values.TextConstant: return
+        Values.NullConstant: return
+        Values.LocalRead: return
+        Values.Class.Object: return
+        Values.Function.Fact: return
+    }
+}
+
+# ../../ARCHITECTURE.md#an-operator-chain-is-walked-in-a-loop
+func walk_a_value_in_a_chain(operation: Values.MachineOperation) {
+    var links = [operation]
+    var lowest = operation
+    var next = walk_a_value_left_link_of(lowest)
+    while next {
+        links.append(next)
+        lowest = next
+        next = walk_a_value_left_link_of(lowest)
+    }
+    walk_a_value(lowest.left)
+    var index = links.count() - 1
+    while index >= 0 {
+        var link = links[index]
+        crash link
+        walk_a_value(link.right)
+        index = index - 1
+    }
+}
+
+func walk_a_value_left_link_of(operation: Values.MachineOperation): Values.MachineOperation? {
+    var left = operation.left
+    fallback left.class == Values.MachineOperation
+    return left
+}
+
+func note_another_use() {
+    other_uses = other_uses + 1
+}
+
+func walk_an_attribute_read(read: Values.AttributeRead) {
+    var on_itself = read.object.class == Values.ThisRead
+    if not on_itself {
+        walk_a_value(read.object)
+        return
+    }
+    reads = reads + 1
+    note_a_touch()
+    var plain = is_a_plain_slot(read.attribute.attribute_type)
+    rule_out_unless(plain)
+}
+
+func walk_a_call(call: Values.Call) {
+    walk_a_value(call.receiver)
+    call.arguments.each(walk_a_present)
+}
+
+func walk_a_shape_call(call: Values.ShapeCall) {
+    walk_a_value(call.receiver)
+    call.arguments.each(walk_a_present)
+}
+
+func walk_a_function_value_call(call: Values.Function.ValueCall) {
+    walk_a_value(call.called)
+    call.arguments.each(walk_a_present)
+}
+
+func updated_amount(written: Statements.Assign.Attribute): Compiler.Value? {
+    var value = written.value
+    if value.class == Values.MachineOperation {
+        return amount_of_an_update(value, written.attribute)
+    }
+    return null
+}
+
+func amount_of_an_update(operation: Values.MachineOperation, attribute: Model.AttributeModel): Compiler.Value? {
+    fallback operation.operator == 'add' or operation.operator == 'subtract'
+    if reads_its_own(operation.left, attribute) {
+        return operation.right
+    }
+    if operation.operator == 'add' and reads_its_own(operation.right, attribute) {
+        return operation.left
+    }
+    return null
+}
+
+func reads_its_own(value: Compiler.Value?, attribute: Model.AttributeModel): Boolean {
+    if value.class == Values.AttributeRead {
+        var on_itself = value.object.class == Values.ThisRead
+        return on_itself and value.attribute.name == attribute.name and value.attribute.owner == attribute.owner
+    }
+    return false
+}
+
+func is_a_plain_slot(of_type: Model.Type): Boolean {
+    fallback of_type.kind == 'scalar' and not of_type.is_nullable
+    var scalar = scalars.of(of_type.name)
+    fallback scalar
+    return not scalar.is_decimal
+}
+
+func is_a_counter(of_type: Model.Type): Boolean {
+    fallback is_a_plain_slot(of_type) and of_type.name != "Boolean"
+    var scalar = scalars.of(of_type.name)
+    fallback scalar
+    return scalar.size == 4 or scalar.size == 8
+}

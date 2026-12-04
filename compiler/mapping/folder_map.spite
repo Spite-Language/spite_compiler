@@ -1,0 +1,1175 @@
+var standard_library = StandardLibrary()
+var roots = List<MappedFolder>()
+var folders_by_namespace = Dictionary<String, MappedFolder>()
+var classes_by_namespace = Dictionary<String, List<ClassFile>>()
+var implicit_classes = Dictionary<String, ClassFile>()
+var names = Names()
+var shown_paths = ShownPaths()
+var misnamed = List<Misnamed>()
+var root_settings_files = List<UnreadSettingsFile>()
+var misplaced_library_folders = List<MisplacedLibraryFolder>()
+var loaded_library_folders = List<MappedFolder>()
+var beside: BesideTheProgram? = null
+var settings_classes = ["Environment", "Build"]
+
+var unmapped_path = ""
+var reopened_roots = List<String>()
+
+func add_root(path: String, loaded_from: String, line: Integer) {
+    var folder_path: Path? = path
+    crash folder_path
+    var directory = Directory(folder_path)
+    var renaming = misnamed_at(path)
+    if not renaming {
+        var named = Validators.Mapping.FolderName.Validator()
+        var named_answer = named.check(path, directory.folder_name, loaded_from, line)
+        named_answer.tell()
+    }
+    add_a_commit_root(path, loaded_from, line)
+}
+
+# ../../../spite_documentation/packages.md#loading-a-repository-pinned-to-a-commit
+func add_a_commit_root(path: String, loaded_from: String, line: Integer) {
+    var folder_path: Path? = path
+    crash folder_path
+    var directory = Directory(folder_path)
+    var folder_name = directory.folder_name
+    var renaming = misnamed_at(path)
+    if renaming {
+        folder_name = renaming.right
+    }
+    var found = directory.exists()
+    var finding = CommandLine.Attempt(path, found)
+    var exists = Validators.Mapping.FolderExists.Validator()
+    var exists_answer = exists.check(finding, loaded_from, line)
+    exists_answer.tell()
+    var already = is_a_root(directory.path)
+    fallback not already
+    take_out_of_its_own_tree(directory.path, loaded_from)
+    var namespace = names.of_folder(folder_name)
+    var overlapping = Validators.Mapping.OverlappingLoad.Validator(this)
+    var overlapping_answer = overlapping.check_load(directory.path, loaded_from, line)
+    overlapping_answer.tell()
+    var folder = MappedFolder(namespace, namespace, directory.path)
+    if is_a_root_class(directory.path) {
+        folder.key_prefix = namespace
+        folder.file_name = folder_name
+    }
+    if is_a_loaded_library_folder(folder_name, directory.path, loaded_from) {
+        add_a_loaded_library_folder(folder, folder_name)
+        return
+    }
+    var is_the_program = roots.is_empty() and loaded_from.is_empty()
+    var namesake = folders_by_namespace[namespace]
+    if namesake and makes_a_class(namesake) and makes_a_class(folder) {
+        namesake.paths.append(directory.path)
+    } else {
+        folders_by_namespace[namespace] = folder
+    }
+    roots.append(folder)
+    shown_paths.add_root(directory.path, folder_name)
+    map_entries(folder)
+    if is_the_program and makes_a_class(folder) {
+        note_a_misplaced_library_folder(folder)
+    }
+    join_an_earlier_roots_reopenings(folder)
+    take_in_the_earlier_namesakes(folder)
+    join_the_library_reopenings()
+}
+
+# ../../../spite_documentation/packages.md#the-spite-folder-beside-the-program
+func is_a_loaded_library_folder(folder_name: String, path: String, loaded_from: String): Boolean {
+    fallback folder_name == standard_library.namespace_folder and not loaded_from.is_empty()
+    return is_a_root_class(path)
+}
+
+# ../../../spite_documentation/packages.md#the-spite-folder-beside-the-program
+func add_a_loaded_library_folder(folder: MappedFolder, folder_name: String) {
+    roots.append(folder)
+    shown_paths.add_root(folder.path, folder_name)
+    map_entries(folder)
+    loaded_library_folders.append(folder)
+    join_the_library_reopenings()
+}
+
+# ../../../spite_documentation/packages.md#the-spite-folder-beside-the-program
+func beside_the_program(): BesideTheProgram {
+    if beside {
+        return beside
+    }
+    var program_root = roots.first()
+    crash program_root
+    var made = BesideTheProgram(program_root.path)
+    beside = made
+    return made
+}
+
+# ../../../spite_documentation/packages.md#the-spite-folder-beside-the-program
+func a_misplaced_library_folder_holds(entry: String): Boolean {
+    var index = 0
+    while index < misplaced_library_folders.count() {
+        var found = misplaced_library_folders[index]
+        if found.entries.contains(entry) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+# ../../../spite_documentation/packages.md#the-spite-folder-beside-the-program
+func note_a_misplaced_library_folder(root: MappedFolder) {
+    var path = "{root.path}/{standard_library.namespace_folder}"
+    var folder_path: Path? = path
+    crash folder_path
+    var directory = Directory(folder_path)
+    fallback directory.exists() and holds_a_spite_file(path)
+    var found_beside = beside_the_program()
+    var found = MisplacedLibraryFolder(path, found_beside)
+    misplaced_library_folders.append(found)
+}
+
+# ../../../spite_documentation/packages.md#replacing-a-loaded-class
+func take_in_the_earlier_namesakes(root: MappedFolder) {
+    fallback makes_a_class(root)
+    var program_root = roots.first()
+    crash program_root
+    var index = 0
+    while index < roots.count() {
+        var earlier = roots[index]
+        var is_another = not same_folder(earlier.path, root.path) and not same_folder(earlier.path, program_root.path)
+        if is_another and makes_a_class(earlier) {
+            take_in_a_namesake(earlier, root)
+        }
+        index = index + 1
+    }
+}
+
+func take_in_a_namesake(earlier: MappedFolder, root: MappedFolder) {
+    var prefix = "{earlier.key_prefix}."
+    var namesake = "{prefix}{root.namespace}"
+    var kept = List<MappedFolder>()
+    var index = 0
+    while index < earlier.folders.count() {
+        var inner = earlier.folders[index]
+        if inner.namespace == namesake {
+            rekey_folder(inner, prefix)
+            merge_mapped(root, inner)
+            note_a_reopened_root(root.namespace)
+        } else {
+            kept.append(inner)
+        }
+        index = index + 1
+    }
+    earlier.folders = kept
+}
+
+func note_a_reopened_root(namespace: String) {
+    if not reopened_roots.contains(namespace) {
+        reopened_roots.append(namespace)
+    }
+}
+
+# ../../../spite_documentation/classes_and_files.md#a-folder-is-a-class
+func is_a_root_class(path: String): Boolean {
+    var library = LibraryFile()
+    return not library.holds("{path}/")
+}
+
+# ../../../spite_documentation/packages.md#monkey-patching-mods
+func join_an_earlier_roots_reopenings(root: MappedFolder) {
+    fallback makes_a_class(root)
+    var prefix = "{root.key_prefix}."
+    var kept = List<MappedFolder>()
+    var index = 0
+    while index < root.folders.count() {
+        var inner = root.folders[index]
+        var outside = without_prefix(inner.namespace, prefix)
+        var reopened = earlier_root_class(outside, root)
+        if reopened {
+            rekey_folder(inner, prefix)
+            merge_mapped(reopened, inner)
+            note_a_reopened_root(reopened.namespace)
+        } else {
+            kept.append(inner)
+        }
+        index = index + 1
+    }
+    root.folders = kept
+}
+
+# ../../../spite_documentation/packages.md#replacing-a-loaded-class
+func shares_its_name(root: MappedFolder): Boolean {
+    if reopened_roots.contains(root.namespace) {
+        return true
+    }
+    var index = 0
+    while index < roots.count() {
+        var other = roots[index]
+        if other.path != root.path and other.namespace == root.namespace and makes_a_class(other) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func earlier_root_class(namespace: String, joining: MappedFolder): MappedFolder? {
+    var index = 0
+    while index < roots.count() {
+        var root = roots[index]
+        fallback not same_folder(root.path, joining.path)
+        if makes_a_class(root) and root.namespace == namespace {
+            return root
+        }
+        index = index + 1
+    }
+    return null
+}
+
+# ../../../spite_documentation/classes_and_files.md#reopening-a-class
+func join_the_library_reopenings() {
+    fallback library_root()
+    var index = 0
+    while index < roots.count() {
+        var root = roots[index]
+        if makes_a_class(root) and not root.holds_the_library {
+            join_a_roots_reopenings(root)
+        }
+        index = index + 1
+    }
+    loaded_library_folders.each(join_a_loaded_library_folder)
+}
+
+# ../../../spite_documentation/packages.md#the-spite-folder-beside-the-program
+func join_a_loaded_library_folder(loaded: MappedFolder) {
+    fallback not loaded.holds_the_library
+    var library_folder = folders_by_namespace[standard_library.implied_namespace]
+    fallback library_folder
+    var library = LibraryFile()
+    var library_path = "{library_folder.path}/"
+    fallback library.holds(library_path)
+    join_the_library(loaded, library_folder)
+    loaded.files = List<ClassFile>()
+    loaded.folders = List<MappedFolder>()
+    loaded.key_prefix = ""
+}
+
+# ../../../spite_documentation/packages.md#the-spite-folder-beside-the-program
+func is_a_library_reopening(root: MappedFolder): Boolean {
+    var found = loaded_library_folders.find_by_path(root.path)
+    if found {
+        return true
+    }
+    return false
+}
+
+func library_root(): MappedFolder? {
+    var library = LibraryFile()
+    var index = 0
+    while index < roots.count() {
+        var root = roots[index]
+        var folder_path = "{root.path}/"
+        if library.holds(folder_path) {
+            return root
+        }
+        index = index + 1
+    }
+    return null
+}
+
+# ../../../spite_documentation/classes_and_files.md#reopening-a-class
+func join_a_roots_reopenings(root: MappedFolder) {
+    var spite_namespace = names.joined(root.key_prefix, standard_library.implied_namespace)
+    var library_folder = folders_by_namespace[standard_library.implied_namespace]
+    fallback library_folder
+    var library_path = "{library_folder.path}/"
+    var library = LibraryFile()
+    fallback library.holds(library_path)
+    var kept = List<MappedFolder>()
+    var index = 0
+    while index < root.folders.count() {
+        var inner = root.folders[index]
+        if inner.namespace == spite_namespace {
+            join_the_library(inner, library_folder)
+        } else {
+            kept.append(inner)
+        }
+        index = index + 1
+    }
+    root.folders = kept
+}
+
+# ../../../spite_documentation/classes_and_files.md#reopening-a-class
+func join_the_library(reopening: MappedFolder, library_folder: MappedFolder) {
+    var old_namespace = reopening.namespace
+    var prefix = "{old_namespace}."
+    var outer_prefix = without_suffix(old_namespace, library_folder.namespace)
+    var mapped = folders_by_namespace[old_namespace]
+    if mapped and mapped.path == reopening.path {
+        folders_by_namespace.remove_at(old_namespace)
+    }
+    implicit_classes.remove_at(old_namespace)
+    reopening.namespace = library_folder.namespace
+    reopening.key_prefix = library_folder.key_prefix
+    reopening.holds_the_library = true
+    var index = 0
+    while index < reopening.files.count() {
+        var class_file = reopening.files[index]
+        var outside = library_folder.namespace
+        if class_file.namespace != old_namespace {
+            var simple = without_prefix(class_file.namespace, prefix)
+            outside = standard_library.key_of(simple)
+        }
+        class_file.reopens_the_library = true
+        rekey_file(class_file, outside)
+        index = index + 1
+    }
+    index = 0
+    while index < reopening.folders.count() {
+        var inner = reopening.folders[index]
+        var simple = without_prefix(inner.namespace, prefix)
+        var key = standard_library.key_of(simple)
+        var dropped = prefix
+        if key != simple {
+            dropped = outer_prefix
+        }
+        rekey_folder(inner, dropped)
+        mark_the_reopenings(inner)
+        index = index + 1
+    }
+    merge_mapped(library_folder, reopening)
+}
+
+func without_suffix(namespace: String, suffix: String): String {
+    fallback namespace.ends_with(suffix)
+    var end = namespace.length() - suffix.length()
+    var rest = namespace.slice(0, end)
+    crash rest
+    return rest
+}
+
+func mark_the_reopenings(folder: MappedFolder) {
+    var index = 0
+    while index < folder.files.count() {
+        var class_file = folder.files[index]
+        class_file.reopens_the_library = true
+        index = index + 1
+    }
+    folder.folders.each(mark_the_reopenings)
+}
+
+# ../../../spite_documentation/classes_and_files.md#a-folder-is-a-class
+func outside_its_root(namespace: String): String {
+    var index = 0
+    while index < roots.count() {
+        var root = roots[index]
+        var prefix = "{root.key_prefix}."
+        if makes_a_class(root) and namespace.starts_with(prefix) {
+            return without_prefix(namespace, prefix)
+        }
+        index = index + 1
+    }
+    return namespace
+}
+
+# ../../../spite_documentation/packages.md#the-spite-class-holds-the-library
+func reached_from_the_library(written: String, from_namespace: String): List<ClassFile> {
+    fallback is_a_library_class(from_namespace)
+    return reached_last(written)
+}
+
+# ../../../spite_documentation/packages.md#the-spite-class-holds-the-library
+func reached_last(written: String): List<ClassFile> {
+    var found = class_files_of(written)
+    if not found.is_empty() {
+        return found
+    }
+    return library_class_files_of(written)
+}
+
+# ../../../spite_documentation/packages.md#the-spite-class-holds-the-library
+func key_reached(found: ClassFile?, written: String): String {
+    if found {
+        return found.namespace
+    }
+    return written
+}
+
+# ../../../spite_documentation/packages.md#the-spite-class-holds-the-library
+func library_class_files_of(written: String): List<ClassFile> {
+    var prefix = "{standard_library.implied_namespace}."
+    var key = "{prefix}{written}"
+    if written.starts_with(prefix) {
+        key = without_prefix(written, prefix)
+    }
+    fallback is_a_library_class(key)
+    return class_files_of(key)
+}
+
+func is_a_library_class(namespace: String): Boolean {
+    var files = classes_by_namespace[namespace]
+    fallback files
+    var library = LibraryFile()
+    var index = 0
+    while index < files.count() {
+        var class_file = files[index]
+        if library.holds(class_file.path) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func without_prefix(namespace: String, prefix: String): String {
+    if not namespace.starts_with(prefix) {
+        return namespace
+    }
+    var start = prefix.length()
+    var end = namespace.length()
+    var rest = namespace.slice(start, end)
+    crash rest
+    return rest
+}
+
+func rekey_file(class_file: ClassFile, namespace: String) {
+    var known = classes_by_namespace[class_file.namespace]
+    if known {
+        var kept = List<ClassFile>()
+        var index = 0
+        while index < known.count() {
+            var held = known[index]
+            if held.path != class_file.path {
+                kept.append(held)
+            }
+            index = index + 1
+        }
+        if kept.is_empty() {
+            classes_by_namespace.remove_at(class_file.namespace)
+        } else {
+            classes_by_namespace[class_file.namespace] = kept
+        }
+    }
+    class_file.namespace = namespace
+    add_to_the_class(namespace, class_file)
+}
+
+func rekey_folder(folder: MappedFolder, prefix: String) {
+    var namespace = without_prefix(folder.namespace, prefix)
+    var mapped = folders_by_namespace[folder.namespace]
+    if mapped and mapped.path == folder.path {
+        folders_by_namespace.remove_at(folder.namespace)
+    }
+    implicit_classes.remove_at(folder.namespace)
+    folder.namespace = namespace
+    folder.key_prefix = namespace
+    if not folders_by_namespace.contains(namespace) {
+        folders_by_namespace[namespace] = folder
+    }
+    var index = 0
+    while index < folder.files.count() {
+        var class_file = folder.files[index]
+        var outside = without_prefix(class_file.namespace, prefix)
+        rekey_file(class_file, outside)
+        index = index + 1
+    }
+    index = 0
+    while index < folder.folders.count() {
+        var inner = folder.folders[index]
+        rekey_folder(inner, prefix)
+        index = index + 1
+    }
+}
+
+func merge_mapped(existing: MappedFolder, joining: MappedFolder) {
+    joining.paths.each(existing.paths.append)
+    joining.files.each(existing.files.append)
+    var index = 0
+    while index < joining.folders.count() {
+        var inner = joining.folders[index]
+        var held = existing.folders.find_by_namespace(inner.namespace)
+        if held {
+            merge_mapped(held, inner)
+        } else {
+            existing.folders.append(inner)
+        }
+        index = index + 1
+    }
+}
+
+# ../../../spite_documentation/classes_and_files.md#a-union-or-type-two-classes-declare
+func root_holding(path: String): MappedFolder? {
+    var forward = path.replace("\\", "/")
+    var holding: MappedFolder? = null
+    var longest = 0
+    var index = 0
+    while index < roots.count() {
+        var root = roots[index]
+        var folder = root.path.replace("\\", "/")
+        var length = folder.length()
+        if forward.starts_with("{folder}/") and length > longest {
+            holding = root
+            longest = length
+        }
+        index = index + 1
+    }
+    return holding
+}
+
+func root_at(path: String): MappedFolder? {
+    var index = 0
+    while index < roots.count() {
+        var root = roots[index]
+        if same_folder(root.path, path) {
+            return root
+        }
+        index = index + 1
+    }
+    return null
+}
+
+func loads_the_library(): Boolean {
+    var library = LibraryFile()
+    var index = 0
+    while index < roots.count() {
+        var root = roots[index]
+        var folder_path = "{root.path}/"
+        if library.holds(folder_path) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func is_a_root(path: String): Boolean {
+    var index = 0
+    while index < roots.count() {
+        var root = roots[index]
+        if same_folder(root.path, path) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func take_out_of_its_own_tree(path: String, loaded_from: String) {
+    var index = 0
+    while index < roots.count() {
+        var root = roots[index]
+        var owns_it = inside(path, root.path) and inside(loaded_from, root.path)
+        if owns_it {
+            unmap(path)
+        }
+        index = index + 1
+    }
+}
+
+# ../../../spite_documentation/programs.md#preloaded-files
+func take_out_a_preload(path: String) {
+    fallback is_the_programs_own(path)
+    unmap(path)
+    roots.each(take_out_its_files)
+    var mapped = folders_by_namespace.values()
+    mapped.each(take_out_its_files)
+    var kept = List<Misnamed>()
+    var index = 0
+    while index < misnamed.count() {
+        var renaming = misnamed[index]
+        if not is_inside_the_unmapped(renaming.path) {
+            kept.append(renaming)
+        }
+        index = index + 1
+    }
+    misnamed = kept
+}
+
+func take_out_its_files(folder: MappedFolder) {
+    var kept = folder.files.filter(stays_a_class_file)
+    folder.files = kept
+    folder.folders.each(take_out_its_files)
+}
+
+func stays_a_class_file(class_file: ClassFile): Boolean {
+    var leaves = is_inside_the_unmapped(class_file.path)
+    return not leaves
+}
+
+func unmap(path: String) {
+    unmapped_path = path
+    var namespaces = folders_by_namespace.keys()
+    namespaces.each(unmap_folder_if_inside)
+    var class_names = classes_by_namespace.keys()
+    class_names.each(unmap_class_if_inside)
+}
+
+func unmap_folder_if_inside(namespace: String) {
+    var folder = folders_by_namespace[namespace]
+    crash folder
+    var outer = folder.folders.filter(stays_mapped)
+    folder.folders = outer
+    if is_inside_the_unmapped(folder.path) {
+        folders_by_namespace.remove_at(namespace)
+        implicit_classes.remove_at(namespace)
+    }
+}
+
+func stays_mapped(folder: MappedFolder): Boolean {
+    var leaves = is_inside_the_unmapped(folder.path)
+    return not leaves
+}
+
+func unmap_class_if_inside(namespace: String) {
+    var files = classes_by_namespace[namespace]
+    crash files
+    var first = files[0]
+    crash first
+    if is_inside_the_unmapped(first.path) {
+        classes_by_namespace.remove_at(namespace)
+    }
+}
+
+func is_inside_the_unmapped(path: String): Boolean {
+    return same_folder(path, unmapped_path) or inside(path, unmapped_path)
+}
+
+func same_folder(first: String, second: String): Boolean {
+    return resolved(first) == resolved(second)
+}
+
+func root_overlapping(path: String, loaded_from: String): MappedFolder? {
+    var index = 0
+    while index < roots.count() {
+        var root = roots[index]
+        var owns_it = inside(path, root.path) and inside(loaded_from, root.path)
+        var path_inside = inside(path, root.path) and not owns_it
+        if path_inside or inside(root.path, path) {
+            return root
+        }
+        index = index + 1
+    }
+    return null
+}
+
+func inside(path: String, folder: String): Boolean {
+    var prefix = "{resolved(folder)}/"
+    return resolved(path).starts_with(prefix)
+}
+
+func resolved(path: String): String {
+    var parts = path.replace("\\", "/").split("/")
+    var kept = List<String>()
+    var index = 0
+    while index < parts.count() {
+        var part = parts[index]
+        if part == ".." {
+            if not kept.is_empty() {
+                crash kept.remove_last()
+            }
+        } else if not part.is_empty() and part != "." {
+            kept.append(part)
+        }
+        index = index + 1
+    }
+    return kept.join("/")
+}
+
+func map_entries(folder: MappedFolder) {
+    var folder_path: Path? = folder.path
+    crash folder_path
+    var directory = Directory(folder_path)
+    var entries = directory.entries()
+    crash entries
+    var folder_names = entries.filter_directories().map_folder_names()
+    var index = 0
+    while index < folder_names.count() {
+        var folder_name = folder_names[index]
+        var is_printed = holds_printed_classes(folder, folder_name)
+        if not is_hidden(folder_name) and not is_printed {
+            map_sub_folder(folder, folder_name)
+        }
+        index = index + 1
+    }
+    var file_names = entries.filter_files().map_file_names()
+    index = 0
+    while index < file_names.count() {
+        var file_name = file_names[index]
+        if is_spite_file(file_name) {
+            map_file(folder, file_name)
+        }
+        index = index + 1
+    }
+}
+
+func map_sub_folder(folder: MappedFolder, folder_name: String) {
+    var path = "{folder.path}/{folder_name}"
+    fallback names.written_in_snake_case(folder_name) or holds_a_spite_file(path)
+    var spelled = spelled_folder(path, folder_name)
+    var namespace = names.of_folder(spelled)
+    var once = Validators.Mapping.FileOrFolder.Validator()
+    var once_answer = once.check(folder, namespace)
+    once_answer.tell()
+    var joined_namespace = names.joined(folder.key_prefix, namespace)
+    var sub_folder = MappedFolder(joined_namespace, namespace, path)
+    sub_folder.key_prefix = joined_namespace
+    if folder.holds_the_library {
+        joined_namespace = standard_library.key_of(namespace)
+        sub_folder.namespace = joined_namespace
+        sub_folder.key_prefix = joined_namespace
+    }
+    sub_folder.holds_the_library = is_the_implied_namespace(folder, namespace)
+    sub_folder.file_name = spelled
+    var existing = folders_by_namespace[joined_namespace]
+    if existing {
+        merge_into(existing, sub_folder)
+        return
+    }
+    folders_by_namespace[joined_namespace] = sub_folder
+    folder.folders.append(sub_folder)
+    map_entries(sub_folder)
+}
+
+func holds_the_folder(existing: MappedFolder, namespace: String): Boolean {
+    var index = 0
+    while index < existing.folders.count() {
+        var held = existing.folders[index]
+        if held.namespace == namespace {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func merge_into(existing: MappedFolder, reopening: MappedFolder) {
+    existing.paths.append(reopening.path)
+    map_entries(reopening)
+    reopening.files.each(existing.files.append)
+    var index = 0
+    while index < reopening.folders.count() {
+        var inner = reopening.folders[index]
+        if not holds_the_folder(existing, inner.namespace) {
+            existing.folders.append(inner)
+        }
+        index = index + 1
+    }
+}
+
+func map_file(folder: MappedFolder, file_name: String) {
+    var path = "{folder.path}/{file_name}"
+    var spite_extension_length = 6
+    var name_length = file_name.length()
+    var base_name = file_name.slice(0, name_length - spite_extension_length)
+    crash base_name
+    var spelled = spelled_file(path, base_name)
+    var simple_name = names.class_name_of(spelled)
+    var namespace = names.joined(folder.key_prefix, simple_name)
+    var is_its_own = is_the_folders_own(folder, simple_name)
+    if is_its_own {
+        namespace = folder.key_prefix
+    } else if folder.holds_the_library {
+        namespace = standard_library.key_of(simple_name)
+    }
+    var once = Validators.Mapping.FileOrFolder.Validator()
+    var once_answer = once.check_file(folder, simple_name, path, namespace)
+    once_answer.tell()
+    var mapped = ClassFile(namespace, simple_name, path)
+    mapped.is_a_folders_own = is_its_own
+    folder.files.append(mapped)
+    add_to_the_class(namespace, mapped)
+    if not is_its_own and base_name == spelled {
+        note_a_root_settings_file(folder, mapped, file_name)
+    }
+}
+
+# ../../../spite_documentation/programs.md#run-time-settings-environment
+func note_a_root_settings_file(folder: MappedFolder, mapped: ClassFile, file_name: String) {
+    fallback settings_classes.contains(mapped.simple_name)
+    var program_root = roots.first()
+    fallback program_root
+    fallback program_root.path == folder.path and makes_a_class(folder)
+    var found_beside = beside_the_program()
+    var found = UnreadSettingsFile(mapped.path, file_name, mapped.namespace, mapped.simple_name, found_beside)
+    root_settings_files.append(found)
+}
+
+# ../../../spite_documentation/programs.md#run-time-settings-environment
+func holds_a_class_file_at(path: String): Boolean {
+    var every = classes_by_namespace.values()
+    var index = 0
+    while index < every.count() {
+        var files = every[index]
+        var file_index = 0
+        while file_index < files.count() {
+            var class_file = files[file_index]
+            if same_folder(class_file.path, path) {
+                return true
+            }
+            file_index = file_index + 1
+        }
+        index = index + 1
+    }
+    return false
+}
+
+# ../../../spite_documentation/packages.md#the-spite-class-holds-the-library
+func is_the_implied_namespace(folder: MappedFolder, namespace: String): Boolean {
+    fallback namespace == standard_library.implied_namespace and not makes_a_class(folder)
+    var library = LibraryFile()
+    return library.holds("{folder.path}/")
+}
+
+# ../../../spite_documentation/classes_and_files.md#a-folder-is-a-class
+func is_the_folders_own(folder: MappedFolder, simple_name: String): Boolean {
+    return makes_a_class(folder) and simple_name == folder.simple_name
+}
+
+# ../../../spite_documentation/classes_and_files.md#a-folder-is-a-class
+func makes_a_class(folder: MappedFolder): Boolean {
+    return not folder.key_prefix.is_empty()
+}
+
+# ../../../spite_documentation/packages.md
+func add_to_the_class(namespace: String, mapped: ClassFile) {
+    var known = classes_by_namespace[namespace]
+    if known {
+        known.append(mapped)
+    } else {
+        var files = List<ClassFile>()
+        files.append(mapped)
+        classes_by_namespace[namespace] = files
+    }
+}
+
+# ../../../spite_documentation/packages.md
+func holds_a_spite_file(path: String): Boolean {
+    var folder_path: Path? = path
+    crash folder_path
+    var directory = Directory(folder_path)
+    var entries = directory.entries()
+    crash entries
+    var file_names = entries.filter_files().map_file_names()
+    var index = 0
+    while index < file_names.count() {
+        var file_name = file_names[index]
+        if is_spite_file(file_name) {
+            return true
+        }
+        index = index + 1
+    }
+    var folder_names = entries.filter_directories().map_folder_names()
+    var folder_index = 0
+    while folder_index < folder_names.count() {
+        var folder_name = folder_names[folder_index]
+        var inner = "{path}/{folder_name}"
+        if not is_hidden(folder_name) and holds_a_spite_file(inner) {
+            return true
+        }
+        folder_index = folder_index + 1
+    }
+    return false
+}
+
+# ../../../spite_documentation/classes_and_files.md#a-misnamed-file-or-folder-is-renamed
+func spelled_folder(path: String, folder_name: String): String {
+    if names.is_rightly_spelled(folder_name) {
+        return folder_name
+    }
+    var right = names.right_spelling_of(folder_name)
+    if may_rename(path, folder_name, right) {
+        note_misnamed(path, folder_name, right, true)
+        return right
+    }
+    var named = Validators.Mapping.FolderName.Validator()
+    var named_answer = named.check_the_spelling(path, folder_name, 0)
+    named_answer.tell()
+    return folder_name
+}
+
+# ../../../spite_documentation/classes_and_files.md#a-misnamed-file-or-folder-is-renamed
+func spelled_file(path: String, base_name: String): String {
+    if names.is_rightly_spelled(base_name) {
+        return base_name
+    }
+    var right = names.right_spelling_of(base_name)
+    var right_file = "{right}.spite"
+    if may_rename(path, base_name, right_file) {
+        note_misnamed(path, base_name, right, false)
+        return right
+    }
+    var named = Validators.Mapping.FileName.Validator()
+    var named_answer = named.check_the_spelling(path, base_name)
+    named_answer.tell()
+    return base_name
+}
+
+func note_misnamed(path: String, written: String, right: String, is_folder: Boolean) {
+    var known = misnamed_at(path)
+    fallback not known
+    var renaming = Misnamed(path, written, right, is_folder)
+    misnamed.append(renaming)
+}
+
+func misnamed_at(path: String): Misnamed? {
+    var index = 0
+    while index < misnamed.count() {
+        var renaming = misnamed[index]
+        if same_folder(renaming.path, path) {
+            return renaming
+        }
+        index = index + 1
+    }
+    return null
+}
+
+# ../../../spite_documentation/classes_and_files.md#a-misnamed-file-or-folder-is-renamed
+func may_rename(path: String, written: String, right_entry: String): Boolean {
+    var entry = names.last_segment(path)
+    fallback names.has_one_right_spelling(written)
+    fallback is_the_programs_own(path)
+    return not is_taken(path, entry, right_entry)
+}
+
+func is_the_programs_own(path: String): Boolean {
+    var program_root = roots.first()
+    fallback program_root
+    fallback inside(path, program_root.path)
+    var resolved_path = resolved(path)
+    var forward = "/{resolved_path}/"
+    var library = LibraryFile()
+    fallback not library.holds(forward)
+    var is_kept_away = forward.contains("/.spite/") or forward.contains("/spite_standard_library/")
+    return not is_kept_away and not forward.contains("/spite_compiler/")
+}
+
+# ../../../spite_documentation/packages.md#a-package-is-fixed-like-the-program
+func is_shared(path: String): Boolean {
+    fallback not path.is_empty() and not roots.is_empty()
+    var program_root = roots.first()
+    crash program_root
+    var library = LibraryFile()
+    if library.holds(path) or not inside(path, program_root.path) {
+        return true
+    }
+    var index = 1
+    while index < roots.count() {
+        var root = roots[index]
+        if inside(path, root.path) and inside(root.path, program_root.path) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+# ../../../spite_documentation/packages.md#a-package-is-fixed-like-the-program
+func share_a_root(path: String, other_path: String): Boolean {
+    var holding = resolved_root_holding(path)
+    fallback holding
+    return inside(other_path, holding.path)
+}
+
+func resolved_root_holding(path: String): MappedFolder? {
+    var holding: MappedFolder? = null
+    var longest = 0
+    var index = 0
+    while index < roots.count() {
+        var root = roots[index]
+        var length = resolved(root.path).length()
+        if inside(path, root.path) and length > longest {
+            holding = root
+            longest = length
+        }
+        index = index + 1
+    }
+    return holding
+}
+
+# ../../../spite_documentation/classes_and_files.md#a-misnamed-file-or-folder-is-renamed
+func is_taken(path: String, entry: String, right_entry: String): Boolean {
+    var wanted = right_entry.lower_case()
+    var own = entry.lower_case()
+    fallback wanted != own
+    var forward = path.replace("\\", "/")
+    var segments = forward.split("/")
+    crash segments.remove_last()
+    var parent = segments.join("/")
+    var parent_path: Path? = parent
+    crash parent_path
+    var directory = Directory(parent_path)
+    var entries = directory.entries()
+    crash entries
+    var taken = entries.filter_directories().map_folder_names()
+    var file_names = entries.filter_files().map_file_names()
+    file_names.each(taken.append)
+    var index = 0
+    while index < taken.count() {
+        var name = taken[index]
+        var lowered = name.lower_case()
+        if lowered == wanted {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func is_spite_file(file_name: String): Boolean {
+    return file_name.ends_with(".spite")
+}
+
+func is_hidden(name: String): Boolean {
+    return name.starts_with(".")
+}
+
+# ../../../spite_documentation/compiler.md#inspect-merged-classes
+func holds_printed_classes(folder: MappedFolder, folder_name: String): Boolean {
+    var marker_path: Path? = "{folder.path}/{folder_name}/.final-classes"
+    crash marker_path
+    var marker = File(marker_path)
+    return marker.exists()
+}
+
+func has(namespace: String): Boolean {
+    var files = class_files_of(namespace)
+    return not files.is_empty()
+}
+
+func class_count(): Integer {
+    return classes_by_namespace.count()
+}
+
+func class_named(namespace: String): ClassFile? {
+    var files = class_files_of(namespace)
+    return files.last()
+}
+
+# ../../../spite_documentation/programs.md
+func written_class_named(namespace: String): ClassFile? {
+    var files = classes_by_namespace[namespace]
+    fallback files
+    return files.last()
+}
+
+func class_files_of(namespace: String): List<ClassFile> {
+    var files = classes_by_namespace[namespace]
+    if files {
+        return files
+    }
+    var found = List<ClassFile>()
+    var implicit = implicit_class_of(namespace)
+    if implicit {
+        found.append(implicit)
+    }
+    return found
+}
+
+# ../../../spite_documentation/classes_and_files.md#a-folder-is-a-class
+func implicit_class_of(namespace: String): ClassFile? {
+    fallback not classes_by_namespace.contains(namespace)
+    var known = implicit_classes[namespace]
+    if known {
+        return known
+    }
+    var folder = folders_by_namespace[namespace]
+    fallback folder
+    fallback makes_a_class(folder)
+    var path = "{folder.path}/{folder.file_name}.spite"
+    var made = ClassFile(namespace, folder.simple_name, path)
+    made.is_implicit = true
+    implicit_classes[namespace] = made
+    return made
+}
+
+func is_implicit(path: String): Boolean {
+    var made = implicit_classes.values()
+    var index = 0
+    while index < made.count() {
+        var class_file = made[index]
+        if class_file.path == path {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+# ../../../spite_documentation/classes_and_files.md#a-folder-is-a-class
+func nested_classes_of(namespace: String): List<ClassFile> {
+    var folder = folders_by_namespace[namespace]
+    fallback folder and makes_a_class(folder)
+    var nested = List<ClassFile>()
+    var nested_prefix = "{namespace}."
+    var index = 0
+    while index < folder.files.count() {
+        var class_file = folder.files[index]
+        var is_inside = class_file.namespace.starts_with(nested_prefix)
+        if is_inside and not nested.find_by_namespace(class_file.namespace) {
+            nested.append(class_file)
+        }
+        index = index + 1
+    }
+    index = 0
+    while index < folder.folders.count() {
+        var inner = folder.folders[index]
+        var inner_class = class_named(inner.namespace)
+        if inner_class and inner.namespace.starts_with(nested_prefix) {
+            nested.append(inner_class)
+        }
+        index = index + 1
+    }
+    return nested
+}
+
+func folder_named(namespace: String): MappedFolder? {
+    return folders_by_namespace[namespace]
+}
+
+func root_namespaces(): List<String> {
+    return roots.map_namespaces()
+}
+
+# ../../../spite_documentation/packages.md#a-repositorys-folder-named-like-it
+func written_name_of(namespace: String): String {
+    var index = 0
+    while index < roots.count() {
+        var root = roots[index]
+        var prefix = "{root.key_prefix}."
+        var doubled = "{prefix}{root.key_prefix}"
+        var is_inside = namespace == doubled or namespace.starts_with("{doubled}.")
+        if makes_a_class(root) and is_inside {
+            return without_prefix(namespace, prefix)
+        }
+        index = index + 1
+    }
+    return namespace
+}
+
+func every_class(): List<ClassFile> {
+    var all = List<ClassFile>()
+    var index = 0
+    while index < roots.count() {
+        collect_classes(roots[index], all)
+        index = index + 1
+    }
+    return all
+}
+
+func collect_classes(folder: MappedFolder, into: List<ClassFile>) {
+    var implicit = implicit_class_of(folder.namespace)
+    if implicit {
+        into.append(implicit)
+    }
+    var index = 0
+    while index < folder.files.count() {
+        into.append(folder.files[index])
+        index = index + 1
+    }
+    index = 0
+    while index < folder.folders.count() {
+        collect_classes(folder.folders[index], into)
+        index = index + 1
+    }
+}
