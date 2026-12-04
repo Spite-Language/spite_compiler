@@ -1824,8 +1824,8 @@ A program that reads no reflection makes none of these classes, so it is unchang
 [reflection.md](../spite_documentation/reflection.md#the-calls-written-in-the-source)), so every program that makes a
 class object names `Spite.CallDeclaration`, its `Argument` and their lists, even when nothing reads them and
 [the field has no slot](#a-reflection-field-nothing-reads-has-no-slot). `high_optimization_passes/unasked_call_declarations`
-runs after `unread_fields`: when no built function of any other class makes, calls, holds or is handed one of them, and
-no attribute still laid out holds one, those classes and their functions leave the program, so they take no class
+runs just before the layout is made (`layouts_by_use`), once the unread fields and untouched attributes have gone: when no built function of any other class makes, calls, holds or is handed one of them, and
+no attribute still laid out holds one (a write of an absent field in `_attribute_defaults`, which goes later anyway, does not count, and the empty list it would write goes now), those classes and their functions leave the program, so they take no class
 number and the program is byte for byte what it was before the classes existed. A program that reads
 `.call_declarations` keeps them. Builds that keep everything (`CommandLine.Inspection`) keep them too.
 
