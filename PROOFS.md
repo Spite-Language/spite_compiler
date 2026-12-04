@@ -2024,6 +2024,32 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
 - **Checked by**: tests/an_observer_reader_subscribing_from_a_list_is_freed,
   tests/an_observer_reader_kept_by_a_function_is_freed.
 
+### A function taken only as a replaced default is never compared
+
+- **Status**: built (spite_compiler#717, D3600 to confirm).
+- **Rule**: a function taken as a value only as the default of attributes of its own class (`var _called:
+  Spite.Function<Nothing> = _not_made`), bound to the object being made, never exists while the program runs when every
+  object of the class that runs its defaults is made by a constructor that writes the attribute first. The defaults
+  must hold the value only in that attribute: nothing else in them reads the attribute, names `this` other than to
+  read or write an attribute or to bind a function stored straight into one, or calls a function value. Each making of
+  the class must skip the defaults or run a constructor whose statements, up to its write of the attribute, read
+  nothing of `this` and do not return. A class the compiler makes elsewhere (a singleton, the entry, a class object's
+  kind, `Buffer`, `String`) never counts. Such a function is no candidate of the function-value comparers, hashes and
+  holders (`same_function_and_owner_*`, `hash_of_function_and_owner_*`, `held_form_*`, `own_held_form_*`), so its
+  owner's `equals` is not built for them.
+- **Buys**: the comparers name only functions that can reach them. `Spite.Function`'s `_not_made` made
+  `Spite.Function.equals` and through it `Spite.FunctionDeclaration.equals`, which read every reflection field, so
+  [unread fields](OPTIMIZATIONS.md#a-reflection-field-nothing-reads-has-no-slot) kept them all.
+- **Falls back**: any other taking of the function, any other making of the class (a copy, an object made without a
+  constructor, a constructor that reads `this` or returns before the write), and a `--repl`, `--repl-port`,
+  `--hot-reload` or `--development` build keep it a candidate.
+- **Lives in**: `high_intermediary_representation/building/placeholder_defaults.spite` (embedded in the builder):
+  `Context.note_a_taken_function` records where each function is taken, the builder judges the defaults at each quiet
+  point before it recompares the comparers (`fill_the_reflection`), and `function_comparers.candidates_of` asks
+  `never_exists`. Between quiet points a default not judged yet is left out, and the comparers are recompared once it
+  is.
+- **Checked by**: tests/a_placeholder_default_is_never_compared.
+
 ### A copy never shares or remakes a C registration
 
 - **Status**: built (#512, Mortaro 2026-11-15, reach D2537 to confirm).
