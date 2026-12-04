@@ -1,0 +1,589 @@
+# ../../../ARCHITECTURE.md#the-targets
+
+var state = EmitterState()
+var encoder = Generators.X64.Encoder()
+var start_stack_label = -1
+var command_line_label = -1
+var thread_slot_count_label = -1
+var half_label = -1
+var minus_half_label = -1
+var one_label = -1
+var _thread_block_size = "00 20 00 00"
+var _jump_if_below = 130
+var _jump_if_above_or_equal = 131
+var _jump_if_equal = 132
+var _jump_if_not_equal = 133
+var _jump_if_below_or_equal = 134
+var _jump_if_above = 135
+var _jump_if_less_or_equal = 142
+var _keeping = "51 52 56 57 41 50 41 51 41 52 41 53"
+var _giving_back = "41 5B 41 5A 41 59 41 58 5F 5E 5A 59 C3"
+var _map_anonymous_pages = "31 FF BA 03 00 00 00 41 BA 22 00 00 00 49 C7 C0 FF FF FF FF 45 31 C9 B8 09 00 00 00 0F 05"
+var _is_a_failed_call = "48 3D 00 F0 FF FF"
+var _answer_one = "B8 01 00 00 00"
+var _answer_zero = "31 C0"
+var _to_the_x87_stack = "48 83 EC 10 F2 0F 11 04 24 DD 04 24"
+var _from_the_x87_stack = "DD 1C 24 F2 0F 10 04 24 48 83 C4 10"
+var _two_to_the_power = "D9 C0 D9 FC DC E9 D9 C9 D9 F0 D9 E8 DE C1 D9 FD DD D9"
+var _to_double = "F3 0F 5A C0"
+var _to_float = "F2 0F 5A C0"
+var carried_names = ["write", "isatty", "strlen", "exit", "_exit"]
+var carried_offsets = List<Integer>()
+var carried_name_labels = List<Integer>()
+var c_library_label = -1
+var comparing_routine = -1
+var _threads_are_not_built = "threads are not built for the Linux target yet (spite_compiler#213)"
+
+func SystemRoutines(starting_state: EmitterState) {
+    state = starting_state
+    encoder = starting_state.encoder
+}
+
+func emit_the_start(entry: String): Integer {
+    start_stack_label = zeroed_label(8)
+    state.program.name_state(start_stack_label, "start.stack")
+    encoder.align_to(16)
+    var start = encoder.position()
+    code("31 ED")
+    at_label("48 89 25", start_stack_label)
+    code("48 83 E4 F0")
+    code(
+        "31 FF BE {_thread_block_size} BA 03 00 00 00 41 BA 22 00 00 00 49 C7 C0 FF FF FF FF 45 31 C9 B8 09 00 00 00 0F 05",
+    )
+    code(_is_a_failed_call)
+    var no_block = encoder.jump_if(_jump_if_above)
+    code("48 89 00 48 89 C3 B8 BA 00 00 00 0F 05 48 89 43 48")
+    code("BF 02 10 00 00 48 89 DE B8 9E 00 00 00 0F 05 48 85 C0")
+    var no_register = encoder.jump_if(_jump_if_not_equal)
+    var at = encoder.call_relative()
+    var fixup = Generators.X64.Fixup(at, entry, 0)
+    state.call_fixups.append(fixup)
+    code("89 C7 B8 E7 00 00 00 0F 05")
+    land(no_block)
+    land(no_register)
+    write_and_leave("the program could not make its first thread's block")
+    return start
+}
+
+func emit_the_routines() {
+    var names = List<String>()
+    var index = 0
+    while index < state.import_fixups.count() {
+        var fixup = state.import_fixups[index]
+        if not names.contains(fixup.target) {
+            names.append(fixup.target)
+        }
+        index = index + 1
+    }
+    index = 0
+    while index < state.library_imports.count() {
+        var library_name = state.library_imports[index]
+        if not names.contains(library_name) {
+            names.append(library_name)
+        }
+        index = index + 1
+    }
+    if names.contains("GetProcAddress") or names.contains("LoadLibraryA") {
+        emit_the_carried_functions()
+    }
+    names.each(emit_a_routine)
+}
+
+# ../../../ARCHITECTURE.md#the-targets
+func emit_the_carried_functions() {
+    var library_bytes = "libc.so.6".to_buffer()
+    library_bytes.append(0)
+    c_library_label = text_label(library_bytes)
+    var bodies = Dictionary<String, String>()
+    bodies["write"] = "B8 01 00 00 00 0F 05 C3"
+    bodies["isatty"] = "48 83 EC 48 BE 01 54 00 00 48 89 E2 B8 10 00 00 00 0F 05 48 83 C4 48 48 85 C0 0F 94 C0 0F B6 C0 C3"
+    bodies["strlen"] = "31 C0 80 3C 07 00 74 05 48 FF C0 EB F5 C3"
+    bodies["exit"] = "B8 E7 00 00 00 0F 05"
+    bodies["_exit"] = "B8 E7 00 00 00 0F 05"
+    var index = 0
+    while index < carried_names.count() {
+        var name = carried_names[index]
+        var body = bodies[name]
+        crash body
+        encoder.align_to(16)
+        var carried_at = encoder.position()
+        carried_offsets.append(carried_at)
+        code(body)
+        var name_bytes = name.to_buffer()
+        name_bytes.append(0)
+        var label = text_label(name_bytes)
+        carried_name_labels.append(label)
+        index = index + 1
+    }
+    var comparing = encoder.position()
+    comparing_routine = comparing
+    code("8A 07 3A 06")
+    var differ = encoder.jump_if(_jump_if_not_equal)
+    code("84 C0")
+    var same = encoder.jump_if(_jump_if_equal)
+    code("48 FF C7 48 FF C6")
+    back(comparing)
+    land(same)
+    code("31 C0 C3")
+    land(differ)
+    code("C3")
+}
+
+func emit_the_library_opening() {
+    at_label("48 8D 3D", c_library_label)
+    code("48 89 CE")
+    call_at(comparing_routine)
+    var other = encoder.jump_if(_jump_if_not_equal)
+    code(_answer_one)
+    var done = encoder.jump()
+    land(other)
+    code(_answer_zero)
+    land(done)
+}
+
+func emit_the_function_finding() {
+    var found_jumps = List<Integer>()
+    var index = 0
+    while index < carried_names.count() {
+        var label = carried_name_labels[index]
+        var offset = carried_offsets[index]
+        crash label
+        crash offset
+        at_label("48 8D 3D", label)
+        code("48 89 D6")
+        call_at(comparing_routine)
+        var other = encoder.jump_if(_jump_if_not_equal)
+        code("48 8D 05")
+        var at = encoder.position()
+        encoder.dword(0)
+        encoder.patch_dword(at, offset - (at + 4))
+        var found = encoder.jump()
+        found_jumps.append(found)
+        land(other)
+        index = index + 1
+    }
+    code(_answer_zero)
+    found_jumps.each(land)
+}
+
+func call_at(routine: Integer) {
+    var at = encoder.call_relative()
+    encoder.patch_dword(at, routine - (at + 4))
+}
+
+func text_label(bytes: Buffer): Integer {
+    state.program.data.append(bytes)
+    var label = state.program.data.count() - 1
+    state.program.constant_labels.append(label)
+    return label
+}
+
+func emit_a_routine(name: String) {
+    encoder.align_to(16)
+    state.routine_offsets[name] = encoder.position()
+    code(_keeping)
+    emit_the_body(name)
+    code(_giving_back)
+}
+
+func emit_the_body(name: String) {
+    var simple = simple_body(name)
+    if simple {
+        code(simple)
+    } else if name == "LoadLibraryA" {
+        emit_the_library_opening()
+    } else if name == "GetProcAddress" {
+        emit_the_function_finding()
+    } else if name == "WriteFile" {
+        emit_the_writing()
+    } else if name == "HeapAlloc" {
+        emit_the_heap_allocating()
+    } else if name == "HeapFree" {
+        emit_the_heap_freeing()
+    } else if name == "HeapReAlloc" {
+        emit_the_heap_resizing()
+    } else if name == "VirtualAlloc" {
+        emit_the_page_reserving()
+    } else if name == "VirtualFree" {
+        emit_the_page_freeing()
+    } else if name == "TlsAlloc" {
+        emit_the_slot_counting()
+    } else if name == "lstrlenA" {
+        emit_the_text_length()
+    } else if name == "GetCommandLineW" {
+        emit_the_command_line()
+    } else if is_threaded(name) {
+        write_and_leave(_threads_are_not_built)
+    } else {
+        emit_the_maths(name)
+    }
+}
+
+func simple_body(name: String): String? {
+    var bodies = Dictionary<String, String>()
+    bodies["ExitProcess"] = "89 CF B8 E7 00 00 00 0F 05"
+    bodies["GetStdHandle"] = "B8 F6 FF FF FF 29 C8 48 63 C0"
+    bodies["GetProcessHeap"] = _answer_one
+    bodies["FreeLibrary"] = _answer_one
+    bodies["TlsFree"] = _answer_one
+    bodies["CloseHandle"] = _answer_one
+    bodies["SetEvent"] = _answer_one
+    bodies["CreateEventA"] = _answer_one
+    bodies["SetThreadStackGuarantee"] = _answer_one
+    bodies["AddVectoredExceptionHandler"] = _answer_one
+    bodies["GetActiveProcessorCount"] = _answer_one
+    bodies["SetUnhandledExceptionFilter"] = _answer_zero
+    bodies["GetLastError"] = _answer_zero
+    bodies["SetLastError"] = _answer_zero
+    bodies["RtlLookupFunctionEntry"] = _answer_zero
+    bodies["RtlVirtualUnwind"] = _answer_zero
+    bodies["RtlCaptureContext"] = _answer_zero
+    bodies["CreateWaitableTimerExW"] = _answer_zero
+    bodies["SetWaitableTimer"] = _answer_zero
+    bodies["AcquireSRWLockExclusive"] = _answer_zero
+    bodies["ReleaseSRWLockExclusive"] = _answer_zero
+    bodies["WakeConditionVariable"] = _answer_zero
+    bodies["WakeAllConditionVariable"] = _answer_zero
+    bodies["GetCurrentThreadId"] = "64 8B 04 25 48 00 00 00"
+    bodies["TlsGetValue"] = "64 48 8B 04 CD 80 14 00 00"
+    bodies["TlsSetValue"] = "64 48 89 14 CD 80 14 00 00 {_answer_one}"
+    bodies["Sleep"] = "89 C8 31 D2 41 B8 E8 03 00 00 41 F7 F0 48 69 D2 40 42 0F 00 48 83 EC 10 48 89 04 24 48 89 54 24 08 48 89 E7 31 F6 B8 23 00 00 00 0F 05 48 83 C4 10"
+    bodies["QueryPerformanceFrequency"] = "48 C7 01 00 CA 9A 3B {_answer_one}"
+    bodies["QueryPerformanceCounter"] = "49 89 C8 48 83 EC 10 BF 01 00 00 00 48 89 E6 B8 E4 00 00 00 0F 05 48 8B 04 24 48 69 C0 00 CA 9A 3B 48 03 44 24 08 48 83 C4 10 49 89 00 {_answer_one}"
+    bodies["GetModuleHandleA"] = "48 B8 00 00 40 00 00 00 00 00"
+    return bodies[name]
+}
+
+func is_threaded(name: String): Boolean {
+    var threaded = ["CreateThread", "WaitForSingleObject", "WaitForMultipleObjects", "SleepConditionVariableSRW"]
+    return threaded.contains(name)
+}
+
+func emit_the_writing() {
+    code("48 89 CF 48 89 D6 44 89 C2 4D 89 CA")
+    var writing = encoder.position()
+    code("48 85 D2")
+    var written = encoder.jump_if(_jump_if_equal)
+    code("B8 01 00 00 00 0F 05 48 85 C0")
+    var failed = encoder.jump_if(_jump_if_less_or_equal)
+    code("48 01 C6 48 29 C2")
+    back(writing)
+    land(written)
+    code("4D 85 D2")
+    var not_asked = encoder.jump_if(_jump_if_equal)
+    code("45 89 02")
+    land(not_asked)
+    code(_answer_one)
+    var done = encoder.jump()
+    land(failed)
+    code(_answer_zero)
+    land(done)
+}
+
+func emit_the_heap_allocating() {
+    code("49 8D 70 10")
+    code(_map_anonymous_pages)
+    code(_is_a_failed_call)
+    var failed = encoder.jump_if(_jump_if_above)
+    code("48 89 30 48 83 C0 10")
+    var done = encoder.jump()
+    land(failed)
+    code(_answer_zero)
+    land(done)
+}
+
+func emit_the_heap_freeing() {
+    code("4D 85 C0")
+    var nothing = encoder.jump_if(_jump_if_equal)
+    code("49 8D 78 F0 48 8B 37 B8 0B 00 00 00 0F 05")
+    land(nothing)
+    code(_answer_one)
+}
+
+func emit_the_heap_resizing() {
+    code("41 50 41 51 49 8D 71 10")
+    code(_map_anonymous_pages)
+    code(_is_a_failed_call)
+    var failed = encoder.jump_if(_jump_if_above)
+    code("41 59 41 58 49 8D 71 10 48 89 30 48 8D 78 10 50 49 8B 48 F0 48 83 E9 10 4C 39 C9")
+    var fits = encoder.jump_if(_jump_if_below_or_equal)
+    code("4C 89 C9")
+    land(fits)
+    code("4C 89 C6 F3 A4 49 8D 78 F0 48 8B 37 B8 0B 00 00 00 0F 05 58 48 83 C0 10")
+    var done = encoder.jump()
+    land(failed)
+    code("41 59 41 58")
+    code(_answer_zero)
+    land(done)
+}
+
+func emit_the_page_reserving() {
+    code("48 89 D6 31 FF BA 03 00 00 00 41 BA 22 00 00 00 49 C7 C0 FF FF FF FF 45 31 C9 B8 09 00 00 00 0F 05")
+    code(_is_a_failed_call)
+    var mapped = encoder.jump_if(_jump_if_below_or_equal)
+    code(_answer_zero)
+    land(mapped)
+}
+
+func emit_the_page_freeing() {
+    code("41 81 F8 00 80 00 00")
+    var decommitting = encoder.jump_if(_jump_if_not_equal)
+    code("48 89 CF BE 00 00 01 00 B8 0B 00 00 00 0F 05")
+    var done = encoder.jump()
+    land(decommitting)
+    code("48 89 CF 48 89 D6 BA 04 00 00 00 B8 1C 00 00 00 0F 05")
+    land(done)
+    code(_answer_one)
+}
+
+func emit_the_slot_counting() {
+    thread_slot_count_label = zeroed_label(8)
+    state.program.name_state(thread_slot_count_label, "thread.slot_count")
+    code(_answer_one)
+    at_label("F0 0F C1 05", thread_slot_count_label)
+}
+
+func emit_the_text_length() {
+    code(_answer_zero)
+    var counting = encoder.position()
+    code("80 3C 01 00")
+    var ended = encoder.jump_if(_jump_if_equal)
+    code("48 FF C0")
+    back(counting)
+    land(ended)
+}
+
+func emit_the_command_line() {
+    command_line_label = zeroed_label(8)
+    state.program.name_state(command_line_label, "start.command_line")
+    at_label("48 8B 05", command_line_label)
+    code("48 85 C0")
+    var made = encoder.jump_if(_jump_if_not_equal)
+    at_label("48 8B 35", start_stack_label)
+    code("48 8B 0E 4C 8D 46 08 BA 02 00 00 00 45 31 C9")
+    var measuring = encoder.position()
+    code("49 39 C9")
+    var measured = encoder.jump_if(_jump_if_above_or_equal)
+    code("4B 8B 3C C8")
+    var each_byte = encoder.position()
+    code("80 3F 00")
+    var argument_measured = encoder.jump_if(_jump_if_equal)
+    code("48 83 C2 02 48 FF C7")
+    back(each_byte)
+    land(argument_measured)
+    code("48 83 C2 06 49 FF C1")
+    back(measuring)
+    land(measured)
+    code("51 41 50 48 89 D6")
+    code(_map_anonymous_pages)
+    code("41 58 59")
+    code(_is_a_failed_call)
+    var failed = encoder.jump_if(_jump_if_above)
+    at_label("48 89 05", command_line_label)
+    code("48 89 C7 45 31 C9")
+    var writing = encoder.position()
+    code("49 39 C9")
+    var written = encoder.jump_if(_jump_if_above_or_equal)
+    code("4D 85 C9")
+    var first = encoder.jump_if(_jump_if_equal)
+    code("66 C7 07 20 00 48 83 C7 02")
+    land(first)
+    code("66 C7 07 22 00 48 83 C7 02 4B 8B 34 C8")
+    var copying = encoder.position()
+    code("0F B6 06 85 C0")
+    var copied = encoder.jump_if(_jump_if_equal)
+    code("66 89 07 48 83 C7 02 48 FF C6")
+    back(copying)
+    land(copied)
+    code("66 C7 07 22 00 48 83 C7 02 49 FF C1")
+    back(writing)
+    land(written)
+    code("66 C7 07 00 00")
+    at_label("48 8B 05", command_line_label)
+    var done = encoder.jump()
+    land(failed)
+    code(_answer_zero)
+    land(done)
+    land(made)
+}
+
+func emit_the_maths(name: String) {
+    var double_name = name
+    var is_float = name.ends_with("f")
+    if is_float {
+        var length = name.length()
+        var shortened = name.slice(0, length - 1)
+        crash shortened
+        double_name = shortened
+        code(_to_double)
+    }
+    emit_the_double_maths(name, double_name)
+    if is_float {
+        code(_to_float)
+    }
+}
+
+func emit_the_double_maths(name: String, double_name: String) {
+    var on_the_unit = Dictionary<String, String>()
+    on_the_unit["sin"] = "D9 FE"
+    on_the_unit["cos"] = "D9 FF"
+    on_the_unit["tan"] = "D9 F2 DD D8"
+    on_the_unit["atan"] = "D9 E8 D9 F3"
+    on_the_unit["asin"] = "D9 C0 D8 C8 D9 E8 DE E1 D9 FA D9 F3"
+    on_the_unit["acos"] = "D9 C0 D8 C8 D9 E8 DE E1 D9 FA D9 C9 D9 F3"
+    on_the_unit["exp"] = "D9 EA DE C9 {_two_to_the_power}"
+    var rounding = Dictionary<String, String>()
+    rounding["floor"] = "66 0F 3A 0B C0 09"
+    rounding["ceil"] = "66 0F 3A 0B C0 0A"
+    rounding["trunc"] = "66 0F 3A 0B C0 0B"
+    var logarithms = Dictionary<String, String>()
+    logarithms["log"] = "D9 ED"
+    logarithms["log2"] = "D9 E8"
+    logarithms["log10"] = "D9 EC"
+    var one_operand = on_the_unit[double_name]
+    var rounded = rounding[double_name]
+    var logarithm = logarithms[double_name]
+    if one_operand {
+        code(_to_the_x87_stack)
+        code(one_operand)
+        code(_from_the_x87_stack)
+    } else if rounded {
+        code(rounded)
+    } else if logarithm {
+        code("48 83 EC 10 F2 0F 11 04 24")
+        code(logarithm)
+        code("DD 04 24 D9 F1")
+        code(_from_the_x87_stack)
+    } else if double_name == "round" {
+        emit_the_rounding_away_from_zero()
+    } else if double_name == "fmod" {
+        emit_the_remainder()
+    } else if double_name == "atan2" {
+        code("48 83 EC 10 F2 0F 11 04 24 DD 04 24 F2 0F 11 0C 24 DD 04 24 D9 F3")
+        code(_from_the_x87_stack)
+    } else if double_name == "pow" {
+        code("48 83 EC 10 F2 0F 11 0C 24 DD 04 24 F2 0F 11 04 24 DD 04 24 D9 F1")
+        code(_two_to_the_power)
+        code(_from_the_x87_stack)
+    } else {
+        write_and_leave("the Linux target has no routine for the system's {name} yet")
+    }
+}
+
+func emit_the_rounding_away_from_zero() {
+    if half_label < 0 {
+        half_label = constant_label("00 00 00 00 00 00 E0 3F")
+        minus_half_label = constant_label("00 00 00 00 00 00 E0 BF")
+        one_label = constant_label("00 00 00 00 00 00 F0 3F")
+    }
+    code("66 0F 28 C8 66 0F 3A 0B C9 0B 66 0F 28 D0 F2 0F 5C D1")
+    at_label("66 0F 2E 15", half_label)
+    var not_up = encoder.jump_if(_jump_if_below)
+    at_label("F2 0F 58 0D", one_label)
+    var done = encoder.jump()
+    land(not_up)
+    at_label("F2 0F 10 1D", minus_half_label)
+    code("66 0F 2E DA")
+    var kept = encoder.jump_if(_jump_if_below)
+    at_label("F2 0F 5C 0D", one_label)
+    land(kept)
+    land(done)
+    code("66 0F 28 C1")
+}
+
+func emit_the_remainder() {
+    code("48 83 EC 10 F2 0F 11 0C 24 DD 04 24 F2 0F 11 04 24 DD 04 24")
+    var reducing = encoder.position()
+    code("D9 F8 DF E0 F6 C4 04")
+    back_if(_jump_if_not_equal, reducing)
+    code("DD D9")
+    code(_from_the_x87_stack)
+}
+
+func write_and_leave(text: String) {
+    var message = "spite: {text}\n"
+    var bytes = message.to_buffer()
+    state.program.data.append(bytes)
+    var label = state.program.data.count() - 1
+    state.program.constant_labels.append(label)
+    at_label("48 8D 35", label)
+    var length = bytes.count()
+    code("BA")
+    encoder.dword(length)
+    code("BF 02 00 00 00 B8 01 00 00 00 0F 05 BF 01 00 00 00 B8 E7 00 00 00 0F 05")
+}
+
+func constant_label(text: String): Integer {
+    var room = Buffer()
+    var index = 0
+    var count = text.length()
+    while index + 1 < count {
+        var high_code = text.byte_at(index)
+        var low_code = text.byte_at(index + 1)
+        var high = digit_of(high_code)
+        var low = digit_of(low_code)
+        var value: Byte? = high * 16 + low
+        crash value
+        room.append(value)
+        index = index + 3
+    }
+    state.program.data.append(room)
+    var label = state.program.data.count() - 1
+    state.program.constant_labels.append(label)
+    return label
+}
+
+func zeroed_label(size: Integer): Integer {
+    var room = Buffer()
+    var index = 0
+    while index < size {
+        room.append(0)
+        index = index + 1
+    }
+    state.program.data.append(room)
+    return state.program.data.count() - 1
+}
+
+func code(text: String) {
+    var index = 0
+    var count = text.length()
+    while index + 1 < count {
+        var high_code = text.byte_at(index)
+        var low_code = text.byte_at(index + 1)
+        var high = digit_of(high_code)
+        var low = digit_of(low_code)
+        encoder.byte(high * 16 + low)
+        index = index + 3
+    }
+}
+
+func digit_of(character: Integer): Integer {
+    var value = character - 48
+    if character >= 65 {
+        value = character - 55
+    }
+    return value
+}
+
+func at_label(text: String, label: Integer) {
+    code(text)
+    var at = encoder.position()
+    encoder.dword(0)
+    var fixup = Generators.X64.Fixup(at, "", label)
+    state.data_fixups.append(fixup)
+}
+
+func land(at: Integer) {
+    var here = encoder.position()
+    encoder.patch_dword(at, here - (at + 4))
+}
+
+func back_if(condition_code: Integer, target: Integer) {
+    var at = encoder.jump_if(condition_code)
+    encoder.patch_dword(at, target - (at + 4))
+}
+
+func back(target: Integer) {
+    var at = encoder.jump()
+    encoder.patch_dword(at, target - (at + 4))
+}

@@ -1,0 +1,480 @@
+# ../../../ARCHITECTURE.md#the-targets
+
+var file = Buffer()
+var no_program = LowIntermediaryRepresentation.LoweredProgram()
+var emitter = Emitter(no_program)
+var code = Buffer()
+var data = Buffer()
+var imports = List<String>()
+var text_address = 4096
+var data_address = 0
+var image_base: Long = 4194304
+var page_size = 4096
+var header_size = 4096
+var address_table_offset = 0
+var label_offsets = List<Integer>()
+var slot_offsets = List<Integer>()
+var name_offsets = List<Integer>()
+var read_only_start = 0
+var read_only_labels = List<Boolean>()
+var section_names = Buffer()
+var section_name_offsets = List<Integer>()
+var section_headers_offset = 0
+var _file_header_size = 64
+var _magic_first_byte = 127
+var _program_header_size = 56
+var _section_header_size = 64
+var _executable_type = 2
+var _x86_64_machine = 62
+var _loadable_segment = 1
+var _stack_segment = 1685382481
+var _readable = 4
+var _writable = 2
+var _runnable = 1
+var _program_bits = 1
+var _string_table = 3
+var _allocated = 2
+var _allocated_and_writable = 3
+var _allocated_and_runnable = 6
+
+func ExecutableAndLinkableFormat(starting_emitter: Emitter, starting_code: Buffer) {
+    emitter = starting_emitter
+    code = starting_code
+}
+
+func written(): Buffer {
+    var code_count = code.count()
+    var code_room = aligned(code_count, page_size)
+    data_address = text_address + code_room
+    emitter.state.import_fixups.each(add_an_import)
+    emitter.state.library_imports.each(add_a_name)
+    lay_out_the_data()
+    patch_the_code()
+    lay_out_the_section_names()
+    write_the_headers()
+    write_padded(code, page_size)
+    write_padded(data, 8)
+    write_the_section_headers()
+    return file
+}
+
+func add_an_import(fixup: Generators.X64.Fixup) {
+    add_a_name(fixup.target)
+}
+
+func add_a_name(name: String) {
+    if not imports.contains(name) {
+        imports.append(name)
+    }
+}
+
+func aligned(size: Integer, alignment: Integer): Integer {
+    return (size + alignment - 1) / alignment * alignment
+}
+
+func lay_out_the_data() {
+    address_table_offset = 0
+    var import_count = imports.count()
+    var offset = aligned(8 * import_count, 8)
+    note_the_read_only_labels()
+    var index = 0
+    while index < emitter.state.program.data.count() {
+        label_offsets.append(0)
+        index = index + 1
+    }
+    offset = laid_out_labels(offset, false)
+    index = 0
+    while index < emitter.state.foreign_names.count() {
+        slot_offsets.append(offset)
+        offset = offset + 16
+        index = index + 1
+    }
+    index = 0
+    while index < emitter.state.foreign_names.count() {
+        var name = emitter.state.foreign_names[index]
+        name_offsets.append(offset)
+        offset = offset + name.length() + 1
+        index = index + 1
+    }
+    if keeps_a_read_only_segment() {
+        read_only_start = aligned(offset, page_size)
+        offset = laid_out_labels(read_only_start, true)
+    }
+    fill_the_data(offset)
+}
+
+# ../../../OPTIMIZATIONS.md#data-nothing-writes-costs-no-memory-until-read
+func keeps_a_read_only_segment(): Boolean {
+    return not emitter.state.program.hot_reload
+}
+
+func note_the_read_only_labels() {
+    var program = emitter.state.program
+    var index = 0
+    while index < program.data.count() {
+        read_only_labels.append(false)
+        index = index + 1
+    }
+    fallback keeps_a_read_only_segment()
+    index = 0
+    while index < program.constant_labels.count() {
+        var label = program.constant_labels[index]
+        read_only_labels[label] = true
+        index = index + 1
+    }
+    if program.place_table >= 0 {
+        read_only_labels[program.place_table] = true
+    }
+    if program.call_table >= 0 {
+        read_only_labels[program.call_table] = true
+    }
+}
+
+func laid_out_labels(start: Integer, read_only: Boolean): Integer {
+    var offset = start
+    var index = 0
+    while index < emitter.state.program.data.count() {
+        if read_only_labels[index] == read_only {
+            var bytes = emitter.state.program.data[index]
+            label_offsets[index] = offset
+            var bytes_count = bytes.count()
+            offset = aligned(offset + bytes_count, 8)
+        }
+        index = index + 1
+    }
+    return offset
+}
+
+func fill_the_data(size: Integer) {
+    var index = 0
+    while index < size {
+        data.append(0)
+        index = index + 1
+    }
+    index = 0
+    while index < imports.count() {
+        var name = imports[index]
+        var routine = emitter.state.routine_offsets[name]
+        crash routine
+        var address = code_address(routine)
+        data.write_long_little_endian_at(address_table_offset + 8 * index, address)
+        index = index + 1
+    }
+    index = 0
+    while index < emitter.state.program.data.count() {
+        var bytes = emitter.state.program.data[index]
+        var label_offset = label_offsets[index]
+        crash label_offset
+        write_bytes_at(label_offset, bytes)
+        index = index + 1
+    }
+    index = 0
+    while index < emitter.state.foreign_names.count() {
+        var name = emitter.state.foreign_names[index]
+        var name_offset = name_offsets[index]
+        crash name_offset
+        write_text_at(name_offset, name)
+        index = index + 1
+    }
+    fill_the_pointers()
+    if emitter.state.program.hot_reload {
+        fill_the_slots()
+    }
+}
+
+# ../../../OPTIMIZATIONS.md#a-text-literal-is-made-once-in-the-programs-data
+func fill_the_pointers() {
+    var program = emitter.state.program
+    var index = 0
+    while index < program.pointer_labels.count() {
+        var label = program.pointer_labels[index]
+        var place = program.pointer_places[index]
+        var target = program.pointer_targets[index]
+        var target_label = program.pointer_target_labels[index]
+        crash label
+        crash place
+        crash target
+        crash target_label
+        var label_offset = label_offsets[label]
+        crash label_offset
+        var address = label_address(target_label)
+        data.write_long_little_endian_at(label_offset + place, address + target)
+        index = index + 1
+    }
+}
+
+# ../../../HOT_RELOAD.md#the-parts
+func fill_the_slots() {
+    var keys = emitter.state.slot_labels.keys()
+    var index = 0
+    while index < keys.count() {
+        var key = keys[index]
+        var label = emitter.state.slot_labels[key]
+        var body = emitter.state.body_offsets[key]
+        crash label
+        crash body
+        var label_offset = label_offsets[label]
+        crash label_offset
+        var address = code_address(body)
+        data.write_long_little_endian_at(label_offset, address)
+        index = index + 1
+    }
+}
+
+func code_address(offset: Integer): Long {
+    var base = image_base + text_address
+    return base + offset
+}
+
+func label_address(label: Integer): Long {
+    var label_offset = label_offsets[label]
+    crash label_offset
+    var base = image_base + data_address
+    return base + label_offset
+}
+
+func write_text_at(at: Integer, text: String) {
+    var bytes = text.to_buffer()
+    write_bytes_at(at, bytes)
+}
+
+func write_bytes_at(at: Integer, bytes: Buffer) {
+    var index = 0
+    while index < bytes.count() {
+        data[at + index] = bytes[index]
+        index = index + 1
+    }
+}
+
+func patch_the_code() {
+    emitter.state.import_fixups.each(fix_an_import)
+    emitter.state.library_fixups.each(fix_an_import)
+    emitter.state.data_fixups.each(fix_a_label)
+    emitter.state.slot_fixups.each(fix_a_slot)
+}
+
+func relative(at: Integer, target: Integer): Integer {
+    var next = text_address + at + 4
+    return target - next
+}
+
+func fix_an_import(fixup: Generators.X64.Fixup) {
+    var place = imports.index_of(fixup.target)
+    crash place
+    var target = data_address + address_table_offset + 8 * place
+    var distance = relative(fixup.at, target)
+    code.write_integer_little_endian_at(fixup.at, distance)
+}
+
+func fix_a_label(fixup: Generators.X64.Fixup) {
+    var label_offset = label_offsets[fixup.index]
+    crash label_offset
+    var distance = relative(fixup.at, data_address + label_offset)
+    code.write_integer_little_endian_at(fixup.at, distance)
+}
+
+func fix_a_slot(fixup: Generators.X64.Fixup) {
+    var target = slot_offsets[fixup.index]
+    if fixup.target == "name" {
+        target = name_offsets[fixup.index]
+    }
+    crash target
+    if fixup.target == "owner" {
+        target = target + 8
+    }
+    var distance = relative(fixup.at, data_address + target)
+    code.write_integer_little_endian_at(fixup.at, distance)
+}
+
+func write_padded(section: Buffer, alignment: Integer) {
+    var index = 0
+    while index < section.count() {
+        var read = section[index]
+        crash read
+        file.append(read)
+        index = index + 1
+    }
+    var file_count = file.count()
+    var padded = aligned(file_count, alignment)
+    while file.count() < padded {
+        file.append(0)
+    }
+}
+
+func segment_count(): Integer {
+    if read_only_start > 0 {
+        return 4
+    }
+    return 3
+}
+
+func section_count(): Integer {
+    if read_only_start > 0 {
+        return 5
+    }
+    return 4
+}
+
+func lay_out_the_section_names() {
+    section_names.append(0)
+    var names = [".text", ".data", ".rodata", ".shstrtab"]
+    var index = 0
+    while index < names.count() {
+        var name = names[index]
+        var name_offset = section_names.count()
+        section_name_offsets.append(name_offset)
+        var bytes = name.to_buffer()
+        var bytes_count = bytes.count()
+        section_names.append_buffer(bytes, 0, bytes_count)
+        section_names.append(0)
+        index = index + 1
+    }
+    var data_count = data.count()
+    var names_count = section_names.count()
+    section_headers_offset = data_address + aligned(data_count, 8) + aligned(names_count, 8)
+}
+
+func write_the_headers() {
+    file.append(_magic_first_byte)
+    file.append(69)
+    file.append(76)
+    file.append(70)
+    file.append(2)
+    file.append(1)
+    file.append(1)
+    while file.count() < 16 {
+        file.append(0)
+    }
+    word(_executable_type)
+    word(_x86_64_machine)
+    dword(1)
+    var entry_offset = emitter.entry_offset()
+    var entry = code_address(entry_offset)
+    qword(entry)
+    qword(_file_header_size)
+    qword(section_headers_offset)
+    dword(0)
+    word(_file_header_size)
+    word(_program_header_size)
+    var segments = segment_count()
+    word(segments)
+    word(_section_header_size)
+    var sections = section_count()
+    word(sections)
+    word(sections - 1)
+    var code_end = text_address + code.count()
+    write_a_segment(_loadable_segment, _readable + _runnable, 0, code_end, code_end)
+    var writable_size = data.count()
+    if read_only_start > 0 {
+        writable_size = read_only_start
+    }
+    write_a_segment(_loadable_segment, _readable + _writable, data_address, writable_size, writable_size)
+    if read_only_start > 0 {
+        var read_only_size = data.count() - read_only_start
+        var read_only_at = data_address + read_only_start
+        write_a_segment(_loadable_segment, _readable, read_only_at, read_only_size, read_only_size)
+    }
+    write_a_segment(_stack_segment, _readable + _writable, 0, 0, 0)
+    while file.count() < header_size {
+        file.append(0)
+    }
+}
+
+func write_a_segment(kind: Integer, flags: Integer, at: Integer, file_size: Integer, memory_size: Integer) {
+    dword(kind)
+    dword(flags)
+    qword(at)
+    var address: Long = 0
+    var alignment = 16
+    if kind == _loadable_segment {
+        address = image_base + at
+        alignment = page_size
+    }
+    qword(address)
+    qword(address)
+    qword(file_size)
+    qword(memory_size)
+    qword(alignment)
+}
+
+func write_the_section_headers() {
+    var names_at = file.count()
+    var index = 0
+    while index < section_names.count() {
+        var named = section_names[index]
+        crash named
+        file.append(named)
+        index = index + 1
+    }
+    while file.count() < section_headers_offset {
+        file.append(0)
+    }
+    index = 0
+    while index < _section_header_size {
+        file.append(0)
+        index = index + 1
+    }
+    var code_count = code.count()
+    var text_name = section_name_offsets[0]
+    crash text_name
+    write_a_section(text_name, _program_bits, _allocated_and_runnable, text_address, code_count, 16)
+    var writable_size = data.count()
+    if read_only_start > 0 {
+        writable_size = read_only_start
+    }
+    var data_name = section_name_offsets[1]
+    crash data_name
+    write_a_section(data_name, _program_bits, _allocated_and_writable, data_address, writable_size, 8)
+    if read_only_start > 0 {
+        var read_only_name = section_name_offsets[2]
+        crash read_only_name
+        var read_only_size = data.count() - read_only_start
+        write_a_section(read_only_name, _program_bits, _allocated, data_address + read_only_start, read_only_size, 8)
+    }
+    var names_name = section_name_offsets[3]
+    crash names_name
+    dword(names_name)
+    dword(_string_table)
+    qword(0)
+    qword(0)
+    qword(names_at)
+    var names_count = section_names.count()
+    qword(names_count)
+    dword(0)
+    dword(0)
+    qword(1)
+    qword(0)
+}
+
+func write_a_section(name: Integer, kind: Integer, flags: Integer, at: Integer, size: Integer, alignment: Integer) {
+    dword(name)
+    dword(kind)
+    qword(flags)
+    var address = image_base + at
+    qword(address)
+    qword(at)
+    qword(size)
+    dword(0)
+    dword(0)
+    qword(alignment)
+    qword(0)
+}
+
+func word(value: Integer) {
+    var low_byte = value % 256
+    var high_byte = value / 256
+    var low: Byte? = low_byte
+    crash low
+    var high: Byte? = high_byte
+    crash high
+    file.append(low)
+    file.append(high)
+}
+
+func dword(value: Integer) {
+    file.append_integer_little_endian(value)
+}
+
+func qword(value: Long) {
+    file.append_long_little_endian(value)
+}
