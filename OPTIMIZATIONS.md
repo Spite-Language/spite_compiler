@@ -495,8 +495,8 @@ func guarded(amount: Integer): Integer? {
 ```
 
 Both products are written unchecked: `bounded` runs from 0 to 100, `amount` from 1 to 999. An attribute anything
-writes outside its default, and every attribute in a `--repl`, `--repl-port`, `--hot-reload` or `--development`
-build (whose later code may write it), keeps its type's range. What a user can observe: `--optimization-report`
+writes outside its default keeps its type's range, and so does one in a reload whose running program did not have
+the same number ([PROOFS.md](PROOFS.md#a-reload-keeps-only-what-the-running-program-proved)). What a user can observe: `--optimization-report`
 no longer lists such an operation under "Overflow checks kept".
 
 ## Arithmetic whose operands' bounds prove it fits is not checked
@@ -5930,6 +5930,9 @@ at once. The pass that finds them is `low_optimization_passes/vector_loops/pass.
 loop, and the loop itself is left as it was to run whatever passes remain (fewer than one group, or all of them when
 the vector loop cannot run). The generator writes the vector loop with AVX2 instructions
 (`generators/x64/vector_kernels.spite`).
+
+A `--hot-reload`, `--repl` or `--repl-port` build finds no vector loop: the search took 60 of the 141 seconds a hot-reload
+build of a 2D shooter took, and such a build is made to start fast, not to run fast (D3624).
 
 **When it applies:** the loop's test is `counter < bound`, signed, with a bound the loop does not change; its body is
 one straight run of blocks whose only branches are the tests that halt the program (a list's bounds check), each a

@@ -495,17 +495,23 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   conformance/a_proven_lookup_is_not_checked_again, conformance/a_passed_child_placed_with_nothing_wanted_above_it,
   conformance/a_lookup_read_through_another_object_while_made_stays_nullable,
   tests/a_lookup_read_through_another_object_after_placing_is_proven.
-### A live build proves no attribute
+### A reload keeps only what the running program proved
 
-- **Status**: built (D1746).
-- **Rule**: in a `--hot-reload` or `--repl` build only locals are proven present; an attribute is read as the
-  `T?` it is declared, so a null an older version of the program left in a running object is still checked
-  ([repl.md](../spite_documentation/repl.md)).
-- **Buys**: a reload or a REPL assignment can never break a proof the running objects were built under. Those builds
-  are for iteration time, not for the checks a proof drops.
-- **Falls back**: the attribute keeps its narrowing: a check of it is written and is not the "already narrowed" error.
-- **Lives in**: `proofs/present_assignments` (`is_an_eligible_attribute`), told by `proofs/proven_present`.
-- **Checked by**: tests/proven_present_hot_reload, tests/proven_present_repl.
+- **Status**: built (D3620, replacing D1746's "a live build proves no attribute").
+- **Rule**: a `--hot-reload`, `--repl`, `--repl-port` or `--development` build proves what a plain build proves,
+  over the code the program runs, so it accepts every program a plain build accepts. A proof about an attribute
+  ([present](#a-value-proven-present-is-a-t), or [a number nothing writes](#an-attribute-nothing-writes-is-read-as-its-default))
+  also rests on what the running objects hold, so the manifest beside the executable lists them (`present` and
+  `number` lines), and the compile of a reload or of a REPL line keeps such a proof only when the running program
+  had it too, the same number included. Every other proof is made again over the whole new program, and a reload or
+  line that breaks one is refused with the error it causes, while the program keeps running.
+- **Buys**: the same program builds in every build kind; a null or a number an older version of the program left in
+  a running object is never read under a proof it does not meet.
+- **Falls back**: an attribute the running program did not prove keeps its narrowing in the reload: a check of it is
+  written and is not the "already narrowed" error.
+- **Lives in**: `proofs/present_assignments` (`was_present_running`) and `high_intermediary_representation/attribute_uses.spite`
+  (`was_proven_running`); `outputs/reload_facts.spite` writes the manifest lines.
+- **Checked by**: tests/proven_present_hot_reload, tests/proven_present_repl, tests/hot_reload_proves_ranges.
 
 ### A class test narrows its block
 
@@ -871,8 +877,8 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   the scalars, `Spite.*`) count as written.
 - **Buys**: a named bound proves arithmetic as its literal does, so the overflow check goes.
 - **Missing**: a default that is not one literal (`var _bound = _hundred * 2`, a preset) keeps its type's range.
-- **Falls back**: in a `--repl`, `--repl-port`, `--hot-reload` or `--development` build, where code loaded later may
-  write it, every attribute keeps its type's range.
+- **Falls back**: in a reload, an attribute the running program did not prove with the same number keeps its type's
+  range ([A reload keeps only what the running program proved](#a-reload-keeps-only-what-the-running-program-proved)).
 - **Lives in**: `high_intermediary_representation/attribute_uses.spite`, the one walk that decides which attributes
   nothing writes. The proof `ranges` runs it before it proves and records the numbers
   (`HighProgram.numbers_nothing_writes`); the pass `untouched_attributes` runs it again over what the high passes
