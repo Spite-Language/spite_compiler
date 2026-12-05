@@ -291,8 +291,8 @@ identical bytes.
 
 Every function of the program's own classes outside a generic class is built in every build, called or not, so a
 mistake in it is refused the way one in a reached function is. One that takes a member a walk hands it (as
-`keep_the_unreached` says) is built per member walked, never on its own. An inspectable build keeps them (`keep_the_unreached`).
-A production build checks them once the reached program is built (`Builder.check_the_unreached`), in the same
+`check_the_unreached` says) is built per member walked, never on its own. Every build, inspectable or not
+(D3740), checks them once the reached program is built (`Builder.check_the_unreached`), in the same
 context, and then puts back everything the check made: `building/checkpoint.spite` remembers the context (the lists
 the builder only appends to are cut back to their length, a dictionary or a value is set back to a copy) and the
 built functions, and `building/model_checkpoint.spite` the program model (its classes and shapes, the fillers, members
@@ -372,7 +372,9 @@ one per write and joined again once copies are read through); then direct calls 
 and the cleaning again on the functions it changed; then, on every function again, leaving out the counts of data
 constants, releasing in place, vector loops,
 and the last shaping of blocks, live values and copy coalescing. A build that swaps code (`--hot-reload`, `--repl`,
-`--repl-port`) skips that last run over every function (`ProductionOnly`, D3624): it is made to start fast.
+`--repl-port`) runs none of them (`LowOptimizationPasses.run`, D3746, extending D3624): the lowered code goes straight
+to the generator, so it starts fast and a reload can tell a function unchanged from its lowered code
+([HOT_RELOAD.md](HOT_RELOAD.md#a-reload-writes-only-the-functions-whose-lowered-code-changed)).
 
 ## The folders
 

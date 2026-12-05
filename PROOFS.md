@@ -3204,19 +3204,22 @@ texts in at most 3, so the other limits never stopped a loop.
 
 ### A reload reaches every object whose attributes it changes
 
-- **Status**: built as a refusal: objects are not moved yet.
+- **Status**: built (D3743): objects of a program class move in place; other changes are refused.
 - **Rule**: after the last high pass, every class the running program's manifest describes is compared with the
-  layout the reload compiled (its size, and each attribute's name, type and place). A class whose layout differs
-  refuses the reload, naming the class and the attributes that are new or gone, since the objects the program holds
-  would be read through attributes they do not have; an enum whose values change other than by new ones added last
-  refuses it too, since a value the program holds keeps its number. Class ids are seeded from the manifest, so a
-  class keeps the id its objects carry. Object literals of one layout in one function are told apart only by their
-  place among each other (`Object_<layout>_<n>`), so a reload that changes how many a function writes is refused:
-  the running objects of one would take the other's class.
-- **What it buys**: no reloaded function ever reads a live object through a layout it was not made with: the reload
-  is refused instead, and the program keeps all of its code.
-- **When it does not apply**: a build without `--hot-reload` has no reload. Moving the objects to the new layout
-  is to build.
+  layout the reload compiled (its size, and each attribute's name, type and place). A program class is laid out from
+  the running layout (a kept attribute keeps its place, a new one takes a free place within the room every object was
+  made with), so a class whose size stayed the same takes the reload and `_reload_settle` moves its live objects
+  ([HOT_RELOAD.md](HOT_RELOAD.md#a-reload-moves-objects-to-new-attributes)). A class that outgrew its room, a class of
+  the standard library whose layout changed, and a class whose generated `_live_*` tag state changed refuse the
+  reload, naming the class and the attributes that are new or gone; an enum whose values change other than by new ones
+  added last refuses it too, since a value the program holds keeps its number. Class ids are seeded from the manifest,
+  so a class keeps the id its objects carry. Object literals of one layout in one function are told apart only by
+  their place among each other (`Object_<layout>_<n>`), so a reload that changes how many a function writes is
+  refused: the running objects of one would take the other's class.
+- **What it buys**: no reloaded function ever reads a live object through a layout it was not made with: the objects
+  move first, or the reload is refused and the program keeps all of its code.
+- **When it does not apply**: a build without `--hot-reload` has no reload.
 - **Lives in**: `proofs/reload_reaches_moved_objects`, registered after `lent_attributes` through
   `HighOptimizationPasses.Proving`.
-- **Checked by**: tests/hot_reload_refuses_new_attributes.
+- **Checked by**: tests/hot_reload_takes_new_attributes, tests/hot_reload_moves_objects_to_new_attributes,
+  tests/hot_reload_refuses_attributes_past_the_room.
