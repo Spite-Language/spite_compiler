@@ -233,6 +233,59 @@ pieces as before. The reload's new or removed `_live_*` attributes move the obje
 ([A reload moves objects to new attributes](#a-reload-moves-objects-to-new-attributes)), and the validator lets a class
 holding `_live_reassemble` take them (D3749).
 
+## A build that swaps code translates each function on its own
+
+A build that swaps code is a plain translation (spite_compiler#727): what the code of one function is must follow
+from its own text and the declarations it reads, never from what another function's body does, so that a reload
+can translate a changed function alone. Every study whose answer would carry a fact from one body into another's
+code gives its general answer instead (`HighProgram.translates_alone`): no parameter is taken without a count
+(`taken_parameters`), no object is embedded in or lent to its holder (`embedded_attributes`, `lent_attributes`),
+no list stores its items inline (`inline_items`), no chain is fused and no loop banded (`fused_chains`,
+`banded_loops`), every default is made (`replaced_defaults`), and no attribute counts as one nothing writes
+(`numbers_nothing_writes` of the range proof stays: it decides which conversions a program may write). The passes that were already off in such a build stay off. The
+program behaves as the plain build; it only runs slower.
+
+Some facts are the language's meaning and still read every body: which functions wait (`Waits`, so which become
+resumable and which singletons are locked), what each call may write (`Assignments`), which classes can close a
+cycle, and what reflection and `Function` facts answer. A reload therefore still builds the whole program.
+
+## A compile server translates a changed body alone
+
+A `spite --hot-reload` (or REPL) run that starts the program also starts a compile server beside it
+(`CommandLine.CompileServer.Launch`): it writes `<program>.compile_server.cmd` beside the executable, which runs the
+compiler with the build's flags and `--compile-server=<id>` in the background, again each time it ends (at most 50
+times), with nothing on the console. The server (`CommandLine.CompileServer.Server`) builds the program once as a reload
+would, keeps everything it built, listens on the first free local port from 47300 and writes `<port> <id>` into
+`<program>.compile_server`. When the program ends, the run writes the id into `<program>.compile_server_stop` and
+sends `stop`; a server, or the next one the batch file would start, that finds its id there ends. Each answer is
+logged in `<program>.compile_server.log` (`answered <first line> in <ms> ms`, and `translated <keys>` for the
+functions the server built again), which is how the spec test sees that only the changed function was translated. A run that starts
+the program stops the server an earlier run left.
+
+A reload compile (`--reload-at`) first asks the server (`CommandLine.CompileServer.Client`): it sends `reload <address>`
+and prints what the server answers up to `end`, the same lines a reload prints. When the server answers `full`, or no
+server listens, the compile goes on as before, and the server ends so the batch file starts a fresh one, which builds
+what the program then runs.
+
+The server answers a reload itself (`CommandLine.CompileServer.QuickReload`) when
+- every file of the program it built has the digest the running manifest holds (it built what the program runs),
+- the session holds no typed line, or only a line that calls a function of the entry with literals
+  ([A line that only calls a function](#a-line-that-only-calls-a-function): the client writes `<program>.reload_call`
+  once the server answered), and the typed code is left out of the comparison,
+- a fresh parse and resolution of the program finds each class of the changed files with the attributes, defaults,
+  function signatures and enums it had when the server built it (only bodies changed; each function is paired with the
+  one of the same signature),
+- every function built from a changed file, built again in the kept program from its new declaration, prints the same
+  as before once its numbers, texts and lines are left out (`Printers.HighIntermediaryRepresentation.Printer.masks_constants`):
+  it calls, reads, writes and makes the same things, so every study of the whole program
+  (waits, assignments, singletons, cycles) keeps its answer.
+
+It then lowers only those functions (and what the lowering writes for the whole program), leaves out of the reload
+every function whose lowered digest the program already runs and keeps every function it did not lower as running
+(`UnchangedFunctions.keep_what_was_not_lowered`), and writes the reload library and the manifest as a reload compile
+does (`Outputs.written_reload`). A changed body therefore reloads without building, proving or lowering the rest of
+the program. Anything else is answered `full`.
+
 ## The standard library is optimised once
 
 A build that swaps code runs no low pass over the program's code (D3746), but it runs the placement and the cleaning

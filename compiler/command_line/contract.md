@@ -7,7 +7,7 @@ The settings a run is given.
 answers `--connect`, handing the port to `validators/command_line/connect_port` and what the socket answered to
 `validators/command_line/connection`, `inspection.spite` says whether a run is interactive and whether it carries the swap machinery or a REPL session, `settings_file.spite` reads the `.env` file and
 `reload_host_reader.spite` reads a running program's manifest, and `quick_call.spite` answers a REPL line that only calls
-a function of the entry with literals without compiling anything (`../HOT_RELOAD.md#a-line-that-only-calls-a-function`). `library_folder.spite` finds the standard library
+a function of the entry with literals without compiling anything (`../HOT_RELOAD.md#a-line-that-only-calls-a-function`). `compile_server/` is the compile server a `--hot-reload` or REPL run starts beside the program (its own `contract.md`). `library_folder.spite` finds the standard library
 (`--standard-library-path`, else the volume of the library the compiler preloads when it is built) and what it
 holds, which `validators/command_line/standard_library` judges before `Mapping.StandardLibrary` keeps it.
 
