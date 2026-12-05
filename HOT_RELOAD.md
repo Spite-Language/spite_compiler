@@ -127,9 +127,11 @@ the place names them), since `<program>.functions` knows only the executable's c
 A `--repl` build carries the parts above without the watcher (`--repl --hot-reload` adds it): `Spite.ReloadPoint`
 then also holds the session `Spite.Session` and the console `Spite.ReadEvaluatePrintLoop`
 (`spite_standard_library/common/spite/read_evaluate_print_loop.spite`, and `windows/spite/` for reading the input
-without waiting). The start of the program hands the entry instance to the session and starts the console, every
-check point asks the console whether a whole line waits, and once the constructor returns the console reads and
-runs lines until the input ends.
+without waiting). The start of the program hands the entry instance to the session and starts the console (the
+prompt, and the port of `--repl-port`). Check points ask the console whether a whole line waits only once the entry
+constructor has returned (`ReloadPoint.constructed`, set by `ReloadPoint.serve`), so a line sent earlier waits and
+never runs against a program still being built (spite_compiler#738, D3853); from then on the console reads and runs
+lines until the input ends.
 
 Each line is a reload. The console writes `<program>.reload_session`: a `var\t<name>\t<type>` line for each
 `var` the session keeps, `func\t<count>` and that many lines for each typed function, `load\t<path>` for a file
@@ -260,7 +262,10 @@ manifest digests (a save that is not swapped in yet, or that does not compile, m
 later), then builds the program once as a reload would, leaving the typed line of the session out, keeps what it
 built, lowers the whole program once for the facts its shared routines rest on, listens on the first free local port
 from 47300 and writes `<port> <id>` into `<program>.compile_server`. When the program ends, the run writes the stop
-file and sends `stop`; a run that starts the program stops the server an earlier run left. Each answer is logged in
+file and sends `stop`; a run that starts the program stops the server an earlier run left. However the program
+ends, killed included, the server ends with it (spite_compiler#740, D3854): the run also starts
+`<program>.compile_server_watch.ps1` (PowerShell, hidden), which waits for the program's process and, once it is gone,
+writes the stop file and stops the server's process (`--compile-server=<id>` on its command line). Each answer is logged in
 `<program>.compile_server.log` (`answered <first line> in <ms> ms`, `translated <keys>` for the functions the server
 built again and `spent` with the time of each step), which is how the spec test sees that only the changed function
 was translated.
@@ -275,19 +280,50 @@ The server answers a reload itself (`CommandLine.CompileServer.QuickReload`) whe
 - the session holds no typed line, or only a line that calls a function of the entry with literals
   ([A line that only calls a function](#a-line-that-only-calls-a-function): the client writes `<program>.reload_call`
   once the server answered), and the typed code is left out of the comparison,
-- a fresh parse and resolution of the program finds each class of the changed files with the attributes, defaults,
-  function signatures and enums it had when the server built it (only bodies changed; each function is paired with the
-  one of the same signature),
-- every function built from a changed file, built again in the kept program from its new declaration, prints the same
-  as before once its numbers, texts and lines are left out (`Printers.HighIntermediaryRepresentation.Printer.masks_constants`):
-  it calls, reads, writes and makes the same things, so every study of the whole program
-  (waits, assignments, singletons, cycles) keeps its answer.
+- a fresh parse and resolution of the program finds each class of the changed files with the attributes, function
+  signatures and enums it had when the server built it, or with private attributes added (each function is paired
+  with the one of the same signature). A changed default takes the new declaration into the kept class, builds the
+  class's defaults again (the reload settles the objects already made, as a full reload does) and builds again every
+  function of the program that names a changed public attribute, without the range proof (the checks after the swap
+  prove them; the manifest keeps the number the running program was proven with, so a reload that puts the default
+  back is proven as before). An added private attribute joins the kept class and is laid out from the
+  running layout (`Layout.lay_out_to_move`); one that does not fit in the running objects goes `full`,
+- every function built from a changed file, built again in the kept program from its new declaration, either prints
+  the same as before once its numbers, texts and lines are left out
+  (`Printers.HighIntermediaryRepresentation.Printer.masks_constants`), or, when it calls, reads, writes or makes other
+  things, the whole-program studies run again on the kept program with the new functions and keep their answers
+  (`QuickReload.keeps_the_program_facts`): the same functions wait, the same singletons are locked, shared, atomic or
+  steady, the same work is started, no function becomes a function value, and no rebuilt function may write an
+  attribute it could not write before (new attributes aside). The new answers then replace the kept ones. New code that
+  asks what a function does, or makes a class the program never made, goes `full`.
 
 It then lowers only those functions (and what the lowering writes for the whole program), leaves out of the reload
 every function whose lowered digest the program already runs and keeps every function it did not lower as running
 (`UnchangedFunctions.keep_what_was_not_lowered`), and writes the reload library and the manifest as a reload compile
 does (`Outputs.written_reload`). A changed body therefore reloads without building, proving or lowering the rest of
 the program. Anything else is answered `full`.
+
+## A run starts from the kept build
+
+A build that swaps code keeps, beside the manifest, `<program>.build_host` (the manifest as built) and
+`<program>.build_key` (a digest of the compiler that built it and the build's flags). A `spite --hot-reload` or REPL
+run first looks at them (`CommandLine.CompileServer.KeptBuild`): when the executable is there, the compiler and the
+flags are the same, and every program file the kept manifest lists has the digest it lists (typed code aside), the run
+puts the kept manifest back as the running one and starts the executable at once, without mapping or building
+anything, and starts the compile server beside it as after a build. Any other run builds as before. The standard
+library is installed with the compiler, so a new compiler is the only way it changes.
+
+## The checks run after the swap
+
+The server's quick answer swaps code in without proving it (decision 3 of spite_compiler#727, D3850). Right after it
+has sent the answer, the server runs every proof over the program it keeps, the rebuilt functions in place
+(`QuickReload.checked_after_the_swap`), and logs `checked after the swap in <ms> ms` with what it found. A refusal
+(a check the proofs find, a local nothing reads, a lost write) is printed at once on the program's console (the server
+writes `CONOUT$`, the console the run shares with it): `spite: the checks after the swap refuse the code now running`
+and the compiler's own listing. The code stays swapped in; the next quick answer runs the checks again, and when they
+pass the server prints `spite: the checks after the swap pass again`. A reload that goes `full` compiles and proves the
+whole program as before, so it refuses or clears the code itself. A refusal that makes the translation impossible
+(parse, resolution, building) still refuses the swap at once: the server answers `full`.
 
 ## The standard library is optimised once
 
