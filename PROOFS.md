@@ -2069,11 +2069,11 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   and a comparer first made after the builder's last quiet point (by a high pass that builds later, or while checking
   the functions nobody calls).
 - **Lives in**: `high_intermediary_representation/building/compared_flows.spite` (`ComparedFlows`), embedded in the
-  builder: at each quiet point, after the placeholder defaults are judged, `follow` runs `FunctionValueReach` over
-  every function built so far, the synthetic functions and the fills, and records what reaches each comparer; the
-  comparers are recompared when that changes. A comparer made between quiet points gets no branch until the next one.
-  When the builder would stop, it follows once more and builds on while that grows anything
-  (`Builder.comparisons_flowed_further`). Each high pass that builds later follows again over the whole program and
+  builder: when the builder would stop, `follow` runs `FunctionValueReach` over every function built so far, the
+  synthetic functions and the fills, and records what reaches each comparer; when that changed, the comparers are
+  recompared and the builder builds on what they need, then follows again (`Builder.comparisons_flowed_further`).
+  Until a comparer is first followed it has no branch, so the flow runs a few times per build, not at every quiet
+  point. Each high pass that builds later follows again over the whole program and
   crashes the compile (never a silent wrong comparer) if more would reach a comparer (`check_the_late_flows`).
   `function_comparers.candidates_of` asks `may_reach`; `FunctionValueReach.visit_a_taken_function` reads a function
   taken inside a comparer as the comparer's `left`.
