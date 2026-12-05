@@ -2,6 +2,7 @@ var state = ResolutionState()
 var monomorphiser = Instances(state)
 var same_members = SameMembers(state)
 var scalars = Model.Scalars()
+var written_named: AbstractSyntaxTree.Shapes.Types.NamedType? = null
 
 func Types(starting_state: ResolutionState) {
     state = starting_state
@@ -118,7 +119,10 @@ func type_of_a_named(written: AbstractSyntaxTree.Shapes.Types.NamedType): Model.
     if not written.asked.is_empty() {
         return asked_type_of(written)
     }
+    var outer_named = written_named
+    written_named = written
     var found = type_of_a_path(written.path, written.arguments)
+    written_named = outer_named
     if written.is_nullable {
         return found.nullable()
     }
@@ -133,11 +137,13 @@ func type_of_a_name(name: String): Model.Type {
 }
 
 func type_of_a_path(path: List<String>, arguments: List<AbstractSyntaxTree.Shapes.Types.GenericArgument>): Model.Type {
+    var named_here = written_named
+    written_named = null
     var first = path[0]
     crash first
     var written = path.join(".")
     if first.starts_with("$") {
-        check_no_arguments(written, arguments)
+        check_no_arguments(written, arguments, named_here)
         return bound_type_of(path)
     }
     if state.bound_member_type and state.bound_member_is_a_class and written == state.bound_member_name {
@@ -173,34 +179,44 @@ func type_of_a_path(path: List<String>, arguments: List<AbstractSyntaxTree.Shape
     }
     var declared = declared_type_of(path)
     if declared {
-        check_no_arguments(written, arguments)
+        check_no_arguments(written, arguments, named_here)
         return declared
     }
     var found = state.symbols.find(written, state.context.file.namespace)
     if not found and scalars.of(written) {
-        check_no_arguments(written, arguments)
+        check_no_arguments(written, arguments, named_here)
         return Model.Type('scalar', written)
     }
     var number = Model.NumberType()
     var library = Mapping.LibraryFile()
     var is_in_the_library = library.holds(state.context.file.path)
     if not found and written == number.key and is_in_the_library {
-        check_no_arguments(written, arguments)
+        check_no_arguments(written, arguments, named_here)
         return number.made_in(state.program)
     }
     unknown_answer = unknown.check_a_class_known_while_compiling(written, found, path, this, here)
     unknown_answer.tell()
     if not found {
-        check_a_class_member(path)
+        var member_naming = check_a_class_member(path, named_here)
+        if not member_naming.is_empty() and named_here {
+            return type_of_a_path(named_here.path, named_here.arguments)
+        }
     }
     var suggestion = suggested_type(path, found)
+    var suggestion_answer = unknown.check_a_suggestion(found, suggestion, named_here, state)
+    if suggestion_answer.is_fixable() and named_here {
+        var fixing = Fixes.AfterBuilding.EveryFix()
+        fixing.fixed_a_suggested_type(state, named_here, suggestion, here, "unknown type '{written}'")
+        found = state.symbols.find(suggestion, state.context.file.namespace)
+        written = suggestion
+    }
     unknown_answer = unknown.check(written, found, suggestion, here)
     unknown_answer.tell()
     crash found
     if not state.symbols.file_for(found.path) {
         monomorphiser.read_later_class(found)
     }
-    return class_type_of(found, arguments)
+    return class_type_of(found, arguments, named_here)
 }
 
 func names_a_run_time_class(path: List<String>): Boolean {
@@ -515,7 +531,11 @@ func function_type_of(arguments: List<AbstractSyntaxTree.Shapes.Types.GenericArg
     return made
 }
 
-func check_no_arguments(written: String, arguments: List<AbstractSyntaxTree.Shapes.Types.GenericArgument>) {
+func check_no_arguments(
+    written: String,
+    arguments: List<AbstractSyntaxTree.Shapes.Types.GenericArgument>,
+    named: AbstractSyntaxTree.Shapes.Types.NamedType?,
+) {
     var generic_arguments = Validators.NameResolution.GenericArguments.Validator()
     var no_names = List<String>()
     var argument_count = arguments.count()
@@ -526,6 +546,13 @@ func check_no_arguments(written: String, arguments: List<AbstractSyntaxTree.Shap
         no_names,
         argument_count,
     )
+    var removal = generic_arguments.check_a_removal(generic_arguments_answer, named, state)
+    if removal.is_fixable() and named {
+        var fixing = Fixes.AfterBuilding.EveryFix()
+        var here = current_place()
+        fixing.fixed_the_generic_arguments(state, written, named, here, generic_arguments_answer)
+        return
+    }
     generic_arguments_answer.tell()
 }
 
@@ -675,7 +702,7 @@ func declared_type_in(path: List<String>, model: Model.ClassModel): Model.Type? 
 }
 
 # ../../../spite_documentation/packages.md
-func check_a_class_member(path: List<String>) {
+func check_a_class_member(path: List<String>, named: AbstractSyntaxTree.Shapes.Types.NamedType?): String {
     var last_name = path.last()
     crash last_name
     var owners = List<String>()
@@ -708,7 +735,24 @@ func check_a_class_member(path: List<String>) {
     var rule = Validators.NameResolution.ClassMember.Validator()
     var here = current_place()
     var rule_answer = rule.check(written, owners, namings, namespace_name, here)
+    var unknown = Validators.NameResolution.UnknownType.Validator()
+    var naming = ""
+    if owners.count() == 1 {
+        var only = namings[0]
+        crash only
+        naming = only
+    }
+    var naming_answer = unknown.check_a_naming(naming, named, state)
+    if naming_answer.is_fixable() and named {
+        var fixing = Fixes.AfterBuilding.EveryFix()
+        var owner = owners[0]
+        crash owner
+        var said = "'{written}' is declared by the class '{owner}' and belongs to it"
+        fixing.fixed_a_suggested_type(state, named, naming, here, said)
+        return naming
+    }
     rule_answer.tell()
+    return ""
 }
 
 # ../../../spite_documentation/compiler.md#every-function-is-checked
@@ -820,6 +864,7 @@ func declares_a_type(model: Model.ClassModel, name: String): Boolean {
 func class_type_of(
     found: Mapping.ClassFile,
     arguments: List<AbstractSyntaxTree.Shapes.Types.GenericArgument>,
+    named: AbstractSyntaxTree.Shapes.Types.NamedType?,
 ): Model.Type {
     var file = state.symbols.file_for(found.path)
     crash file
@@ -837,6 +882,13 @@ func class_type_of(
         names,
         argument_count,
     )
+    var removal = generic_arguments.check_a_removal(generic_arguments_answer, named, state)
+    if removal.is_fixable() and parameter_count == 0 and named {
+        var fixing = Fixes.AfterBuilding.EveryFix()
+        var here = current_place()
+        fixing.fixed_the_generic_arguments(state, found.namespace, named, here, generic_arguments_answer)
+        return plain_type_of(found.namespace)
+    }
     generic_arguments_answer.tell()
     if parameter_count == 0 {
         return plain_type_of(found.namespace)
