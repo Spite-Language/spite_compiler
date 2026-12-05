@@ -1027,7 +1027,8 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   passes: the first such call reads every body once.
   A local whose value may hold a `Concurrent` waits when it is let go at the end of its scope, unless the function
   hands it on: passes it as an argument, stores it in an attribute, names it again or returns it (D1253).
-  The fixed point is reached from what changed (spite_compiler#737): after the newly asked bodies are read, a body
+  The fixed point is reached from what changed (spite_compiler#737): a question about functions with no body to read
+  (or left out) adds no fact and runs no pass; after the newly asked bodies are read, a body
   is read again only when the facts of a function it calls grew, and one last pass over every studied body confirms
   nothing grows (the old pass-until-nothing-changes loop stays as that check). Frame starts gather each body's writes
   and calls once. Before, one `program.sleep` loop in a function reaching the whole program (the compiler's own
