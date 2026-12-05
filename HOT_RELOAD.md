@@ -127,11 +127,9 @@ the place names them), since `<program>.functions` knows only the executable's c
 A `--repl` build carries the parts above without the watcher (`--repl --hot-reload` adds it): `Spite.ReloadPoint`
 then also holds the session `Spite.Session` and the console `Spite.ReadEvaluatePrintLoop`
 (`spite_standard_library/common/spite/read_evaluate_print_loop.spite`, and `windows/spite/` for reading the input
-without waiting). The start of the program hands the entry instance to the session and starts the console (the
-prompt, and the port of `--repl-port`). Check points ask the console whether a whole line waits only once the entry
-constructor has returned (`ReloadPoint.constructed`, set by `ReloadPoint.serve`), so a line sent earlier waits and
-never runs against a program still being built (spite_compiler#738, D3853); from then on the console reads and runs
-lines until the input ends.
+without waiting). The start of the program hands the entry instance to the session and starts the console, every
+check point asks the console whether a whole line waits, and once the constructor returns the console reads and
+runs lines until the input ends.
 
 Each line is a reload. The console writes `<program>.reload_session`: a `var\t<name>\t<type>` line for each
 `var` the session keeps, `func\t<count>` and that many lines for each typed function, `load\t<path>` for a file
@@ -263,7 +261,7 @@ later), then builds the program once as a reload would, leaving the typed line o
 built, lowers the whole program once for the facts its shared routines rest on, listens on the first free local port
 from 47300 and writes `<port> <id>` into `<program>.compile_server`. When the program ends, the run writes the stop
 file and sends `stop`; a run that starts the program stops the server an earlier run left. However the program
-ends, killed included, the server ends with it (spite_compiler#740, D3854): the run also starts
+ends, killed included, the server ends with it (spite_compiler#740, D3853): the run also starts
 `<program>.compile_server_watch.ps1` (PowerShell, hidden), which waits for the program's process and, once it is gone,
 writes the stop file and stops the server's process (`--compile-server=<id>` on its command line). Each answer is logged in
 `<program>.compile_server.log` (`answered <first line> in <ms> ms`, `translated <keys>` for the functions the server
@@ -308,9 +306,12 @@ the program. Anything else is answered `full`.
 A build that swaps code keeps, beside the manifest, `<program>.build_host` (the manifest as built) and
 `<program>.build_key` (a digest of the compiler that built it and the build's flags). A `spite --hot-reload` or REPL
 run first looks at them (`CommandLine.CompileServer.KeptBuild`): when the executable is there, the compiler and the
-flags are the same, and every program file the kept manifest lists has the digest it lists (typed code aside), the run
+flags are the same, and every program file the kept manifest lists has the digest it lists (the session's files and
+anything else the build wrote under `.spite/` aside), the run
 puts the kept manifest back as the running one and starts the executable at once, without mapping or building
-anything, and starts the compile server beside it as after a build. Any other run builds as before. The standard
+anything, and starts the compile server beside it as after a build. Any other run builds as before.
+`<program>.build_kept` says which it did: `started the kept build`, or `built again:` and why (the compiler or the
+flags differ, or the first file that changed). The standard
 library is installed with the compiler, so a new compiler is the only way it changes.
 
 ## The checks run after the swap
@@ -338,10 +339,10 @@ reload could change.
 
 ## Not built yet
 
-What the issues list: compiling only the changed classes instead of the whole program (the proof finds them, the
-compile does not skip the rest yet: building, the proofs, the high passes and the lowering each keep facts about the
-whole program, so keeping what one compile built for the next needs each of them to keep its facts per function), an
-object default reaching the objects already made, the compile on a helper thread, a reload
-held while a `Concurrent` waits inside a function it swaps, reflection that follows a reload, a REPL `var` of a
-`union`, a `type` or a function, `load` of a file outside the program's folders, and the scratchpad REPL of a
-folder with no program.
+What the issues list: a first build that is not the whole program (a run with changed files still builds everything
+before the port opens; the kept build only covers a run with nothing changed), the compile server answering a typed
+REPL line other than a quick call (it is compiled in full), an edit that removes or retypes an attribute, changes a
+signature or an enum taking the server's path (it goes `full`), the checks after the swap running beside the next
+answer instead of before it, an object default reaching the objects already made, a reload held while a
+`Concurrent` waits inside a function it swaps, reflection that follows a reload, a REPL `var` of a `union`, a `type`
+or a function, `load` of a file outside the program's folders, and the scratchpad REPL of a folder with no program.

@@ -21,19 +21,37 @@ func keep() {
 
 # ../../../HOT_RELOAD.md#a-run-starts-from-the-kept-build
 func run_if_kept() {
-    var inspection = CommandLine.Inspection()
-    fallback inspection.swaps(command_line.flags) and command_line.runs_the_program()
+    fallback command_line.may_start_the_kept_build()
+    if starts_the_kept_build() {
+        var outputs = Outputs(command_line)
+        outputs.run_the_program()
+        return
+    }
+    command_line.remove_the_last_build()
+}
+
+func starts_the_kept_build(): Boolean {
     var executable_path: Path? = command_line.executable_path()
     crash executable_path
     var executable = File(executable_path)
     fallback executable.exists()
     var kept_key = text_beside("build_key")
-    fallback not kept_key.is_empty() and kept_key == key()
+    fallback not kept_key.is_empty()
+    var now_key = key()
+    if kept_key != now_key {
+        write_beside("build_kept", "built again: the compiler or the flags differ from the kept build's")
+        return false
+    }
     var manifest = text_beside("build_host")
-    fallback not manifest.is_empty() and holds_the_files_on_disk(manifest)
+    fallback not manifest.is_empty()
+    var changed = changed_file(manifest)
+    if not changed.is_empty() {
+        write_beside("build_kept", "built again: {changed} changed since the kept build")
+        return false
+    }
+    write_beside("build_kept", "started the kept build")
     write_beside("reload_host", manifest)
-    var outputs = Outputs(command_line)
-    outputs.run_the_program()
+    return true
 }
 
 func key(): String {
@@ -43,27 +61,37 @@ func key(): String {
     var compiler_digest = facts.digest_of_file(compiler)
     var launch = Launch(command_line)
     var arguments = launch.arguments_text()
-    return "compiler {compiler_digest}\nflags {arguments}"
+    var words = arguments.split(" ")
+    var kept_words = words.filter(names_the_build)
+    var flags = kept_words.join(" ")
+    return "compiler {compiler_digest}\nflags {flags}"
 }
 
-func holds_the_files_on_disk(manifest: String): Boolean {
+func names_the_build(word: String): Boolean {
+    return word != "--development" and word != "--build"
+}
+
+func changed_file(manifest: String): String {
     var facts = Outputs.ReloadFacts()
-    var lines = manifest.split("\n")
-    var files = 0
+    var reader = CommandLine.ReloadHostReader()
+    var host = reader.read(manifest)
+    if host.file_paths.is_empty() {
+        return "the kept manifest lists no file, so everything"
+    }
     var index = 0
-    while index < lines.count() {
-        var line = lines[index].trim()
-        var parts = line.split("\t")
-        if parts.count() == 3 and parts[0] == "file" {
-            var path = parts[1]
-            var digest = parts[2]
-            var is_typed = library.is_typed_code(path)
-            fallback is_typed or digest == "missing" or facts.digest_of_file(path) == digest
-            files = files + 1
+    while index < host.file_paths.count() {
+        var path = host.file_paths[index]
+        var kept = host.file_digests[path]
+        var forward = path.replace("\\", "/")
+        var is_built = forward.contains("/.spite/") or library.is_typed_code(path)
+        var is_missing = kept == "missing"
+        var now = facts.digest_of_file(path)
+        if not is_built and not is_missing and kept != now {
+            return path
         }
         index = index + 1
     }
-    return files > 0
+    return ""
 }
 
 func write_beside(extension: String, text: String) {
