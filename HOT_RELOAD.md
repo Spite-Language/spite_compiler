@@ -33,7 +33,8 @@ Target: a changed function reloads in well under 0.1 s of swapping, after the co
    (`tests/hot_reload_library_is_built_without_the_flag`). It watches the program's folders with
    `FileSystemWatcher`, and a check point asks it whether a saved file waits, waiting for a file still being
    written to settle (`settled_changes`). A check point is one load of a flag a helper thread raises every 25 ms; it
-   ends every loop of the program's own code, sits just before and after each call from it into a library function
+   ends every loop of the program's own code but the live pieces the desugarer writes (`_live_*`, which a reload
+   runs again itself, so a reload never lands inside one), sits just before and after each call from it into a library function
    that waits, the same waits started work moves on at (`Waits.reaches_a_wait`: `Console.read_line`, `File` reads,
    writes and `lock`, sockets), and runs inside `Program.sleep`, which the
    helper wakes. Then it runs the compiler that built the program with the program's own flags and
