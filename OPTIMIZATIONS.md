@@ -4273,6 +4273,11 @@ When the deepest loop does not pay or has no register free, each shallower loop 
 from the deepest to the outermost, so a value read in an outer loop but not in its inner one still gets a register
 in the outer loop.
 
+**When it does not apply:** a build that swaps code (`--hot-reload`, `--repl`, `--repl-port`), which splits no
+value: a value with no register free over its whole life lives in its slot, and neither this nor [a value that leaves
+a scratch register around a call](#a-value-leaves-a-scratch-register-only-around-a-call) runs (D3746). Such a build
+also runs no low pass at all ([ARCHITECTURE.md](ARCHITECTURE.md#the-low-passes-in-order)).
+
 **What a program can observe:** only the time; a crash report reads each number from where it lives in the block
 the check was in.
 

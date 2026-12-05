@@ -150,6 +150,64 @@ which the console writes into the next session. A line that does not compile lea
 Without the watcher a line is compiled against the files as the program loaded them: a program file whose digest
 differs from the manifest's, and that the line does not `load`, refuses the line, naming the file.
 
+## A line that only calls a function
+
+A line such as `shot("intro", 2)` names a function of the entry class and hands it only literals. It needs no new
+code, so it compiles nothing (D3741). Every build with a session writes, in `Spite.Session`, `answer_a_line()` (what the
+console runs for each line), and for each function of the entry whose parameters are all `String`, `Integer`, `Long`,
+`Float`, `Double` or `Boolean` a `_quick_<name>(call)` that reads the arguments from text and calls it. The manifest
+lists those functions (`quick <name> <kinds> <answer>`). The line's compile (`CommandLine.QuickCall`) starts by
+reading the manifest and the session: when no program file differs from its digest, the session loads nothing, the
+line is one call of such a function with literals of the kinds its parameters take, and no typed name hides it, it
+writes `<program>.reload_call` (the name, then one argument a line) and answers `unchanged` with the line's
+`session value`, without mapping or building anything. `answer_a_line` finds the file, removes it and runs the call;
+without it, it runs `run_line` as before. Any other line, and a line compile that falls through, removes a file left
+behind, so a stale call never runs.
+
+## A reload writes only the functions whose lowered code changed
+
+A build that swaps code runs no low pass (D3746), so a function's machine code follows from its lowered code alone.
+Every such build digests each lowered function (`UnchangedFunctions`: the printed low representation, its flags and
+its place) and the manifest keeps the digest (`lowered <key> <digest>`). A reload still builds and lowers the whole
+program, then leaves out of the emission every function whose digest equals the running one: the program already
+runs that code, so only the rest is allocated, emitted and compared. A call into a function left out is resolved
+through the manifest like any call into the running program (`Fixups.fix_a_call` leaves it to the reload library),
+and a function written again whose `$alone` copy the program runs gets that copy written again too.
+
+## A fix in a build that swaps code goes on in the same run
+
+A plain build that fixes a file (D1833) runs itself again, so what it builds is the file as written. A build that
+swaps code writes the fix and goes on in the same run with what it already built (D3747): the fixes are checks that
+prove nothing and locals nothing reads, so the code is the same, and the manifest digests the files as they are once
+fixed. Starting `--hot-reload` from any shell therefore never depends on running itself again through `cmd`.
+
+## A changed default reaches the objects already made
+
+A `--hot-reload` or REPL build keeps every allocation in the live list (`memory.live`, as `--debug-memory` does), with
+its class number in the block header. The manifest lists every literal default of a scalar attribute of the
+program's own classes (`default <Class.attribute> <bits> <bytes>`: a whole number, a decimal's bits or a
+`Boolean`). A reload whose compile finds such a default changed writes `_reload_settle`: once per reload (it keeps
+the generation it settled in the state `reload.settled`), it walks the live list and, in every object of the class,
+writes the new default into the attribute when the attribute still holds the old one; a value the program wrote
+stays (D3742). `Spite.HotReload.reload_now` calls it right after it swaps the code in and before `Reload.rebuilt`
+hears of the reload, through the library's body-less `_settle_the_reload()`, which the lowering turns into a call of
+`_reload_settle` in a build that swaps code and into nothing in any other. A build or a reload that changes no default writes it empty.
+
+## A reload moves objects to new attributes
+
+In a build that swaps code every object of a program class is made with room to spare: its size is what its
+attributes take plus as much again (at least 64 bytes), and `^back@<offset>` in the manifest's layout keeps the
+place of its back word. A reload lays such a class out from the running layout (`Layout.lay_out_to_move`): an
+attribute of the same name and type keeps its place, a new or retyped one takes the place of one that went, or the
+next free place, and the size stays the running one, so every live object already has the room. Only when the new
+attributes do not fit is the reload refused, naming the class (D3743). For each class whose layout changed the
+reload compiles `<Class>._attribute_defaults$reload_fill`, the class's defaults for the new attributes alone, and
+`_reload_settle` walks the live list: in every object of the class it clears the new places and calls that function
+on it, so a new attribute holds its default and every kept one keeps its value. A removed attribute's value is not
+released. A change to the compiler's own generated attributes (the `_live_*` state of the tags of a live block) is
+still refused: the new state would start empty while the objects the old tags made stay placed, so the tags would be
+made a second time beside them (the Theseus login drew each field twice).
+
 ## Not built yet
 
 What the issues list: moving live objects to a new layout, compiling only the changed classes instead of the whole

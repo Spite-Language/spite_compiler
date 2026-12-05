@@ -28,6 +28,9 @@ var embedded = Dictionary<String, String>()
 var lent = List<String>()
 var wordless = Dictionary<String, Boolean>()
 var tags_classes = false
+var swaps = false
+var library = Mapping.LibraryFile()
+var _smallest_room = 64
 var protected_names = ["_buffer", "_length", "item_count", "handle", "address", "context", "_function", "_cell"]
 
 func Layout(starting_program: Model.ProgramModel) {
@@ -100,12 +103,19 @@ func described(model: Model.ClassModel): String {
         parts.append("{attribute.name}:{attribute.attribute_type.name}{nullable_mark}@{shown_offset}")
         index = index + 1
     }
+    var back = back_offsets[model.key]
+    if back {
+        parts.append("^back@{back}")
+    }
     var joined = parts.join("|")
     return "{shown_size};{joined}"
 }
 
 func lay_out_by_use(high: HighProgram) {
     packs = high.packs_layouts
+    crash high.context
+    var inspection = CommandLine.Inspection()
+    swaps = inspection.swaps(high.context.build_flags)
     absent = high.absent_attributes
     rebuilt = high.rebuilt_attributes
     folded = high.folded_attributes
@@ -131,6 +141,10 @@ func lay_out(model: Model.ClassModel) {
         pack(model)
         return
     }
+    if swaps and is_a_program_class(model) {
+        lay_out_to_move(model)
+        return
+    }
     var offset = header_size
     if model.key == "Buffer" {
         offset = offset + slot_size
@@ -154,6 +168,236 @@ func lay_out(model: Model.ClassModel) {
         offset = offset + slot_size
     }
     sizes[model.key] = offset
+}
+
+# ../../HOT_RELOAD.md#a-reload-moves-objects-to-new-attributes
+func is_a_program_class(model: Model.ClassModel): Boolean {
+    fallback not keeps_its_declared_layout(model)
+    fallback not model.file.path.is_empty()
+    return not library.holds(model.file.path)
+}
+
+# ../../HOT_RELOAD.md#a-reload-moves-objects-to-new-attributes
+func lay_out_to_move(model: Model.ClassModel) {
+    var running = running_places(model)
+    var taken = Dictionary<Integer, Boolean>()
+    var end = header_size
+    var placed = List<String>()
+    var index = 0
+    while index < model.declared_attributes.count() {
+        var attribute = model.declared_attributes[index]
+        var key = "{model.key}.{attribute.name}"
+        var shown = shown_attribute(attribute)
+        var was = running[attribute.name]
+        if not absent.contains(key) and was and was.starts_with("{shown}@") {
+            end = keep_a_place(key, was, taken, end)
+            placed.append(attribute.name)
+        }
+        index = index + 1
+    }
+    var holes = holes_of(running, taken)
+    var running_end = end_of(running)
+    if running_end > end {
+        end = running_end
+    }
+    index = 0
+    while index < model.declared_attributes.count() {
+        var attribute = model.declared_attributes[index]
+        var key = "{model.key}.{attribute.name}"
+        if not absent.contains(key) and not placed.contains(attribute.name) {
+            var needs_two = is_a_nullable_scalar(attribute.attribute_type)
+            if not needs_two and not holes.is_empty() {
+                var hole = holes.remove_first()
+                crash hole
+                offsets[key] = hole
+            } else {
+                offsets[key] = end
+                end = end + slot_size
+                if needs_two {
+                    presence_offsets[key] = end
+                    end = end + slot_size
+                }
+            }
+        }
+        index = index + 1
+    }
+    if back_held.contains(model.key) and not shared_back_held.contains(model.key) {
+        var running_back = running["^back"]
+        if running_back {
+            var back_text = running_back.replace("@", "")
+            var back_offset: Integer? = back_text
+            crash back_offset
+            back_offsets[model.key] = back_offset
+        } else {
+            back_offsets[model.key] = end
+            end = end + slot_size
+        }
+    }
+    sizes[model.key] = room_for(running, end)
+}
+
+func shown_attribute(attribute: Model.AttributeModel): String {
+    if attribute.attribute_type.is_nullable {
+        return "{attribute.attribute_type.name}?"
+    }
+    return attribute.attribute_type.name
+}
+
+func running_places(model: Model.ClassModel): Dictionary<String, String> {
+    var places = Dictionary<String, String>()
+    fallback program.reload_host
+    var described_text = program.reload_host.layouts[model.key]
+    fallback described_text
+    var parts = described_text.split(";")
+    var size_text = parts[0]
+    var attributes_text = parts[1]
+    crash size_text and attributes_text
+    places["^size"] = size_text
+    fallback not attributes_text.is_empty()
+    var entries = attributes_text.split("|")
+    var index = 0
+    while index < entries.count() {
+        var entry = entries[index]
+        if entry.starts_with("^back") {
+            var back_length = entry.length()
+            var back_place = entry.slice(5, back_length)
+            crash back_place
+            places["^back"] = back_place
+        } else {
+            note_a_running_place(places, entry)
+        }
+        index = index + 1
+    }
+    return places
+}
+
+func note_a_running_place(places: Dictionary<String, String>, entry: String) {
+    var colon = entry.index_of(":")
+    fallback colon
+    var length = entry.length()
+    var name = entry.slice(0, colon)
+    var rest = entry.slice(colon + 1, length)
+    crash name and rest
+    places[name] = rest
+}
+
+func keep_a_place(key: String, was: String, taken: Dictionary<Integer, Boolean>, end: Integer): Integer {
+    var at = was.index_of("@")
+    crash at
+    var length = was.length()
+    var place_text = was.slice(at + 1, length)
+    crash place_text
+    var pieces = place_text.split("+")
+    var offset_text = pieces[0]
+    crash offset_text
+    var offset: Integer? = offset_text
+    crash offset
+    offsets[key] = offset
+    taken[offset] = true
+    var reached = end
+    if offset + slot_size > reached {
+        reached = offset + slot_size
+    }
+    if pieces.count() == 2 {
+        var presence_text = pieces[1]
+        var presence: Integer? = presence_text
+        crash presence
+        presence_offsets[key] = presence
+        taken[presence] = true
+        if presence + slot_size > reached {
+            reached = presence + slot_size
+        }
+    }
+    return reached
+}
+
+func holes_of(running: Dictionary<String, String>, taken: Dictionary<Integer, Boolean>): List<Integer> {
+    var holes = List<Integer>()
+    var names = running.keys()
+    var index = 0
+    while index < names.count() {
+        var name = names[index]
+        var was = running[name]
+        crash was
+        if not name.starts_with("^") {
+            add_the_holes(was, taken, holes)
+        }
+        index = index + 1
+    }
+    return holes
+}
+
+func add_the_holes(was: String, taken: Dictionary<Integer, Boolean>, holes: List<Integer>) {
+    var at = was.index_of("@")
+    fallback at
+    var length = was.length()
+    var place_text = was.slice(at + 1, length)
+    fallback place_text
+    var pieces = place_text.split("+")
+    var index = 0
+    while index < pieces.count() {
+        var piece = pieces[index]
+        var offset: Integer? = piece
+        if offset and not taken.contains(offset) and not holes.contains(offset) {
+            holes.append(offset)
+        }
+        index = index + 1
+    }
+}
+
+func end_of(running: Dictionary<String, String>): Integer {
+    var end = header_size
+    var names = running.keys()
+    var index = 0
+    while index < names.count() {
+        var name = names[index]
+        var was = running[name]
+        crash was
+        if not name.starts_with("^size") {
+            end = reached_by(was, end)
+        }
+        index = index + 1
+    }
+    return end
+}
+
+func reached_by(was: String, end: Integer): Integer {
+    var at = was.index_of("@")
+    var place_text = was
+    if at {
+        var length = was.length()
+        var sliced = was.slice(at + 1, length)
+        crash sliced
+        place_text = sliced
+    }
+    var pieces = place_text.split("+")
+    var reached = end
+    var index = 0
+    while index < pieces.count() {
+        var piece = pieces[index]
+        var offset: Integer? = piece
+        if offset and offset + slot_size > reached {
+            reached = offset + slot_size
+        }
+        index = index + 1
+    }
+    return reached
+}
+
+# ../../HOT_RELOAD.md#a-reload-moves-objects-to-new-attributes
+func room_for(running: Dictionary<String, String>, end: Integer): Integer {
+    var size_text = running["^size"]
+    if size_text {
+        var size: Integer? = size_text
+        if size and end <= size {
+            return size
+        }
+    }
+    var room = end - header_size
+    if room < _smallest_room {
+        room = _smallest_room
+    }
+    return end + room
 }
 
 func keeps_its_declared_layout(model: Model.ClassModel): Boolean {
