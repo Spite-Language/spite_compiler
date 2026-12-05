@@ -3721,9 +3721,10 @@ reloaded.
 ## A function value is compared only with the functions that reach the comparison
 
 ```spite
-func Lobby(starting_title: String) {
-    title = starting_title
-    var field = Field(typed)
+func Room() {
+    var lobby = Lobby("hall")
+    var field = Field(lobby.typed)
+    var news = Observer<String>()
     news.subscribe(listener.heard)
 }
 ```
@@ -3735,7 +3736,11 @@ in the `Function<String, Nothing>` comparer an `Observer<String>` uses, and with
 of everything it reads, and a hold on `Lobby` objects. Now a branch is made only for the functions that the flow over
 the whole built program carries to the comparer's argument
 ([the proof](PROOFS.md#a-function-value-is-compared-only-with-the-functions-that-flow-to-the-comparison)): here only
-`Listener.heard`. NUMBERS (spite_compiler#723).
+`Listener.heard`. Slop's `network_check` went from 133,979,648 to 133,313,536 bytes, with its build time (267-279 s
+against 271 s) and peak memory (3.04 GB) unchanged: after
+[the placeholder defaults](#a-placeholder-default-is-no-comparer-candidate) its comparers had few candidates left, and
+the functions still named there (`Ui.TextField`, `Ui.Button`, the live pieces' `_live_heard_*`) do reach an
+`Observer`'s `subscribe` or `unsubscribe` (spite_compiler#723).
 
 **When it does not apply:** where the flow cannot follow the value (a cast from `Anything` or a union, a foreign call,
 a `Function.Fact`, a parameter of a function nobody calls or one handed to C), or the build can be inspected or
