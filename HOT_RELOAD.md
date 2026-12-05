@@ -184,12 +184,16 @@ fixed. Starting `--hot-reload` from any shell therefore never depends on running
 ## A changed default reaches the objects already made
 
 A `--hot-reload` or REPL build keeps every allocation in the live list (`memory.live`, as `--debug-memory` does), with
-its class number in the block header. The manifest lists every literal default of a scalar attribute of the
-program's own classes (`default <Class.attribute> <bits> <bytes>`: a whole number, a decimal's bits or a
-`Boolean`). A reload whose compile finds such a default changed writes `_reload_settle`: once per reload (it keeps
+its class number in the block header. The manifest lists every literal default of a scalar or enum attribute of the
+program's own classes (`default <Class.attribute> <bits> <bytes>`: a whole number, a decimal's bits, a `Boolean` or
+an enum value's number) and every text literal default of a `String` attribute (`default <Class.attribute> text
+<the literal as written>`). A reload whose compile finds such a default changed writes `_reload_settle`: once per reload (it keeps
 the generation it settled in the state `reload.settled`), it walks the live list and, in every object of the class,
 writes the new default into the attribute when the attribute still holds the old one; a value the program wrote
-stays (D3742). `Spite.HotReload.reload_now` calls it right after it swaps the code in and before `Reload.rebuilt`
+stays (D3742). A changed text default is compared by content: the reload lowers
+`<Class>._attribute_defaults$reload_texts`, which for each changed text writes the new default when the attribute
+equals the old text, and `_reload_settle` calls it on every live object of the class (D3750).
+`Spite.HotReload.reload_now` calls it right after it swaps the code in and before `Reload.rebuilt`
 hears of the reload, through the library's body-less `_settle_the_reload()`, which the lowering turns into a call of
 `_reload_settle` in a build that swaps code and into nothing in any other. A build or a reload that changes no default writes it empty.
 
@@ -199,19 +203,52 @@ In a build that swaps code every object of a program class is made with room to 
 attributes take plus as much again (at least 64 bytes), and `^back@<offset>` in the manifest's layout keeps the
 place of its back word. A reload lays such a class out from the running layout (`Layout.lay_out_to_move`): an
 attribute of the same name and type keeps its place, a new or retyped one takes the place of one that went, or the
-next free place, and the size stays the running one, so every live object already has the room. Only when the new
+next free place, and the size stays the running one, so every live object already has the room. A back word keeps
+its running place too, the one several classes share (a `parent` typed by a union) included
+(`Layout.running_shared_back_offset`). Only when the new
 attributes do not fit is the reload refused, naming the class (D3743). For each class whose layout changed the
 reload compiles `<Class>._attribute_defaults$reload_fill`, the class's defaults for the new attributes alone, and
 `_reload_settle` walks the live list: in every object of the class it clears the new places and calls that function
 on it, so a new attribute holds its default and every kept one keeps its value. A removed attribute's value is not
-released. A change to the compiler's own generated attributes (the `_live_*` state of the tags of a live block) is
-still refused: the new state would start empty while the objects the old tags made stay placed, so the tags would be
-made a second time beside them (the Theseus login drew each field twice).
+released. A change to the compiler's own generated attributes (the `_live_*` state of the tags of an assembly) moves
+the objects like any other change when the class assembles again
+([A reload that changes the tags](#a-reload-that-changes-the-tags)); for any other class it is still refused: the new
+state would start empty while the objects the old tags made stay placed, so the tags would be made a second time
+beside them (the Theseus login drew each field twice).
+
+## A reload that changes the tags
+
+In a build that swaps code, the desugarer (`abstract_syntax_tree/markup`) writes a constructor that assembles tags
+(its statements from the first tag on are tags, braces, blocks that write tags, `var`s and assignments to them, and
+none before it is a `var`) as two functions: the constructor keeps what comes before the first tag and calls
+`_live_assemble()`, which holds the rest and sets `_live_shape`, a number worked out from the constructor's text. Each
+tag outside a live block takes its object from `_live_again_<name>()`, which answers the object the tag's handle
+`_live_site_<name>` holds, or makes one. A tag is named by its path (`panel_tag_2_caption_1`), so a tag keeps its
+handle when tags are added elsewhere. `_live_reloaded`, which every reload calls, compares `_live_shape` with the
+number the new code carries: when they differ, `_live_reassemble()` takes the component's own children out, sets the
+counts of its live blocks to zero and runs `_live_assemble()` again, so every tag takes back its object (with its
+state), a new tag makes one, and an object no tag takes back stays out of the tree; when they match it runs the
+pieces as before. The reload's new or removed `_live_*` attributes move the objects in place
+([A reload moves objects to new attributes](#a-reload-moves-objects-to-new-attributes)), and the validator lets a class
+holding `_live_reassemble` take them (D3749).
+
+## The standard library is optimised once
+
+A build that swaps code runs no low pass over the program's code (D3746), but it runs the placement and the cleaning
+(`LowOptimizationPasses.clean_the_library`, the passes `register_the_placement` and `register_the_cleaning` list,
+which change one function at a time) over the functions of the standard library, after the digests are taken and the
+running functions are left out (D3751). The digest is of the lowered code before the passes, so a reload compares
+unoptimised code, leaves out every library function the program already runs, and cleans only the library
+functions it writes again. The passes that reach across functions (inlining, specialised calls, direct calls,
+identical functions, singletons made at the start) do not run, so no optimised function holds code of another that a
+reload could change.
 
 ## Not built yet
 
-What the issues list: moving live objects to a new layout, compiling only the changed classes instead of the whole
-program (the proof finds them, the compile does not skip the rest yet), the compile on a helper thread, a reload
+What the issues list: compiling only the changed classes instead of the whole program (the proof finds them, the
+compile does not skip the rest yet: building, the proofs, the high passes and the lowering each keep facts about the
+whole program, so keeping what one compile built for the next needs each of them to keep its facts per function), an
+object default reaching the objects already made, the compile on a helper thread, a reload
 held while a `Concurrent` waits inside a function it swaps, reflection that follows a reload, a REPL `var` of a
 `union`, a `type` or a function, `load` of a file outside the program's folders, and the scratchpad REPL of a
 folder with no program.
