@@ -2050,6 +2050,35 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   is.
 - **Checked by**: tests/a_placeholder_default_is_never_compared.
 
+### A function value is compared only with the functions that flow to the comparison
+
+- **Status**: built (spite_compiler#723, D3730 to confirm).
+- **Rule**: a function-value comparer, hash or holder (`same_function_and_owner_*`, `hash_of_function_and_owner_*`,
+  `held_form_*`, `own_held_form_*`) gets a branch only for the functions that can reach its first parameter, by
+  [the flow over the whole built program](#a-call-through-a-function-value-reaches-what-flows-into-it): where each
+  function is taken, the locals, parameters, attributes, answers and list items it is written to, until it is handed
+  to the comparer. Inside a comparer, the function it names in a branch is the value it was handed (the branch runs
+  only when the addresses match), so a comparer's own branches never feed it. A `Lobby.typed` handed only to a
+  `Field` that calls it is no candidate of the `Function<String, Nothing>` comparer an `Observer<String>` uses, so
+  `Lobby.equals` is not built for it and `Lobby` is not held back by observers.
+- **Buys**: the comparers name only the functions that reach them, not every function of their type taken as a value
+  anywhere in the program; their owners' `equals`, and what those read, are built only for the functions compared.
+- **Falls back**: where the flow cannot follow the value (a cast from `Anything` or a union, a foreign call's answer,
+  a `Function.Fact`, a parameter of a function nobody calls in the program or one handed to C) the comparer keeps
+  every function of its type, as before; so does a `--repl`, `--repl-port`, `--hot-reload` or `--development` build,
+  and a comparer first made after the builder's last quiet point (by a high pass that builds later, or while checking
+  the functions nobody calls).
+- **Lives in**: `high_intermediary_representation/building/compared_flows.spite` (`ComparedFlows`), embedded in the
+  builder: at each quiet point, after the placeholder defaults are judged, `follow` runs `FunctionValueReach` over
+  every function built so far, the synthetic functions and the fills, and records what reaches each comparer; the
+  comparers are recompared when that changes. A comparer made between quiet points gets no branch until the next one.
+  When the builder would stop, it follows once more and builds on while that grows anything
+  (`Builder.comparisons_flowed_further`). Each high pass that builds later follows again over the whole program and
+  crashes the compile (never a silent wrong comparer) if more would reach a comparer (`check_the_late_flows`).
+  `function_comparers.candidates_of` asks `may_reach`; `FunctionValueReach.visit_a_taken_function` reads a function
+  taken inside a comparer as the comparer's `left`.
+- **Checked by**: tests/a_function_value_is_compared_only_with_what_flows_to_it.
+
 ### A copy never shares or remakes a C registration
 
 - **Status**: built (#512, Mortaro 2026-11-15, reach D2537 to confirm).

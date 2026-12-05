@@ -3718,6 +3718,31 @@ reloaded.
 
 **What a program can observe:** a smaller executable and a shorter build, and nothing else.
 
+## A function value is compared only with the functions that reach the comparison
+
+```spite
+func Lobby(starting_title: String) {
+    title = starting_title
+    var field = Field(typed)
+    news.subscribe(listener.heard)
+}
+```
+
+Each function-value comparer, hash and holder (what `==`, `Observer.subscribe` and `list.contains(handler)` call) is
+built per function type, with a branch for each function that can be compared. That used to be every function of the
+type taken as a value anywhere in the program, so `Lobby.typed`, handed only to a `Field` that calls it, got a branch
+in the `Function<String, Nothing>` comparer an `Observer<String>` uses, and with it `Lobby.equals`, the given `equals`
+of everything it reads, and a hold on `Lobby` objects. Now a branch is made only for the functions that the flow over
+the whole built program carries to the comparer's argument
+([the proof](PROOFS.md#a-function-value-is-compared-only-with-the-functions-that-flow-to-the-comparison)): here only
+`Listener.heard`. NUMBERS (spite_compiler#723).
+
+**When it does not apply:** where the flow cannot follow the value (a cast from `Anything` or a union, a foreign call,
+a `Function.Fact`, a parameter of a function nobody calls or one handed to C), or the build can be inspected or
+reloaded, the comparer keeps every function of its type.
+
+**What a program can observe:** a smaller executable and a shorter build, and nothing else.
+
 ## An operand the evaluation knows is written as a constant
 
 When an arithmetic or a comparison is left with one operand the evaluation knows but the register holding it is
