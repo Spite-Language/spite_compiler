@@ -253,14 +253,17 @@ cycle, and what reflection and `Function` facts answer. A reload therefore still
 
 A `spite --hot-reload` (or REPL) run that starts the program also starts a compile server beside it
 (`CommandLine.CompileServer.Launch`): it writes `<program>.compile_server.cmd` beside the executable, which runs the
-compiler with the build's flags and `--compile-server=<id>` in the background, again each time it ends (at most 50
-times), with nothing on the console. The server (`CommandLine.CompileServer.Server`) builds the program once as a reload
-would, keeps everything it built, listens on the first free local port from 47300 and writes `<port> <id>` into
-`<program>.compile_server`. When the program ends, the run writes the id into `<program>.compile_server_stop` and
-sends `stop`; a server, or the next one the batch file would start, that finds its id there ends. Each answer is
-logged in `<program>.compile_server.log` (`answered <first line> in <ms> ms`, and `translated <keys>` for the
-functions the server built again), which is how the spec test sees that only the changed function was translated. A run that starts
-the program stops the server an earlier run left.
+compiler with the build's flags and `--compile-server=<id>` in the background with nothing on the console, and again
+three seconds after each time it ends (at most 1000 times), until `<program>.compile_server_stop_<id>` exists. The
+server (`CommandLine.CompileServer.Server`) first checks that every program file on disk is the one the running
+manifest digests (a save that is not swapped in yet, or that does not compile, makes it end at once and try again
+later), then builds the program once as a reload would, leaving the typed line of the session out, keeps what it
+built, lowers the whole program once for the facts its shared routines rest on, listens on the first free local port
+from 47300 and writes `<port> <id>` into `<program>.compile_server`. When the program ends, the run writes the stop
+file and sends `stop`; a run that starts the program stops the server an earlier run left. Each answer is logged in
+`<program>.compile_server.log` (`answered <first line> in <ms> ms`, `translated <keys>` for the functions the server
+built again and `spent` with the time of each step), which is how the spec test sees that only the changed function
+was translated.
 
 A reload compile (`--reload-at`) first asks the server (`CommandLine.CompileServer.Client`): it sends `reload <address>`
 and prints what the server answers up to `end`, the same lines a reload prints. When the server answers `full`, or no
