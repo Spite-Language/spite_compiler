@@ -711,7 +711,10 @@ emitter's other files and the small block allocator are the Windows ones with `f
 (`_start`, the entry) keeps the kernel's stack for the command line, gives the first thread its block (`fs`: its
 identity at `0x48`, the thread slots from `0x1480`, where Windows keeps them) and leaves with what the entry answers.
 A static build opens no foreign library but `libc.so.6`, of which it carries `write`, `isatty`, `strlen`, `exit` and
-`_exit`. What is not built (threads, signal handlers, hot reload) is a routine that writes why and ends the program.
+`_exit`, and every C library function the standard library's `linux` folder names that is one system call
+(`system_call_numbers`: `read`, `open`, `statx`, `getdents64`, `socket`, `poll`, `fork`, `execve`, `inotify_add_watch`,
+`getrandom` ...): `rcx` moved to `r10`, the call's number in `eax`, `syscall`, so it answers what the kernel answers,
+a negative error number where the C library answers -1, and the library tests for below zero, which both mean. What is not built (threads, signal handlers, hot reload) is a routine that writes why and ends the program.
 
 ## What the compiler writes itself
 
