@@ -1,0 +1,177 @@
+# ../../../HOT_RELOAD.md#a-compile-server-translates-a-changed-body-alone
+
+var command_line = CommandLine()
+var gathering = Diagnostics.Gathering()
+var clock = Clock()
+var _first_port = 47300
+var _ports_tried = 40
+
+func Server(starting_command_line: CommandLine) {
+    command_line = starting_command_line
+}
+
+func asks(): Boolean {
+    return command_line.flags.contains("compile_server")
+}
+
+# ../../../HOT_RELOAD.md#a-compile-server-translates-a-changed-body-alone
+func serve() {
+    var id = command_line.flags["compile_server"]
+    crash id
+    var launch = Launch(command_line)
+    fallback not launch.is_stopped(id)
+    command_line.flags["reload_at"] = "0"
+    command_line.reloads = true
+    var outputs = Outputs(command_line)
+    var quick = QuickReload(command_line, outputs)
+    fallback quick.runs_the_files_on_disk()
+    var kept = kept_program(outputs, quick)
+    fallback kept
+    var counts_memory = command_line.flags["debug_memory"] == "true"
+    var lowering = LowIntermediaryRepresentation(kept, counts_memory)
+    var whole = lowering.run()
+    quick.keep_the_routines(whole)
+    var server = Tcp.Server()
+    var port = listening_port(server)
+    fallback port > 0
+    launch.write_the_port(port, id)
+    var keeps_serving = true
+    while keeps_serving and not launch.is_stopped(id) {
+        var connection = server.accept()
+        if connection {
+            keeps_serving = answers(connection, quick)
+        }
+    }
+    server.close()
+    launch.forget_the_port(id)
+}
+
+func listening_port(server: Tcp.Server): Integer {
+    var index = 0
+    while index < _ports_tried {
+        var port = _first_port + index
+        if server.listen_locally(port) {
+            return port
+        }
+        index = index + 1
+    }
+    return 0
+}
+
+# ../../../HOT_RELOAD.md#a-compile-server-translates-a-changed-body-alone
+func kept_program(outputs: Outputs, quick: QuickReload): HighIntermediaryRepresentation.HighProgram? {
+    gathering.start(command_line.program_folder)
+    var mapping = Mapping(command_line.program_folder)
+    var map = mapping.run()
+    gathering.map = map
+    var symbol_stage = Symbols(map, command_line.program_folder, command_line.flags)
+    var symbols = symbol_stage.run()
+    quick.keep_the_trees(symbols)
+    var resolution = NameResolution(
+        symbols,
+        command_line.program_folder,
+        command_line.flags,
+        command_line.written_flags,
+        command_line.bare_flags,
+    )
+    var model = resolution.run()
+    quick.keep_the_skeletons(model)
+    command_line.take_the_build(model)
+    model.reload_host = command_line.reload_host
+    outputs.take_the_sources(symbols, model)
+    var building = HighIntermediaryRepresentation(model, resolution.resolver, command_line.flags)
+    var proofs = Proofs()
+    building.judge_the_sites_with(proofs.recorded_sites)
+    var built = building.run()
+    quick.keep(built)
+    gathering.goes_on = true
+    var proven = proofs.run(built)
+    gathering.goes_on = false
+    fallback not gathering.has_found_something()
+    var high_passes = HighOptimizationPasses()
+    return high_passes.run(proven)
+}
+
+# ../../../HOT_RELOAD.md#a-compile-server-translates-a-changed-body-alone
+func answers(connection: Tcp.Connection, quick: QuickReload): Boolean {
+    var asked = connection.read_line()
+    var launch = Launch(command_line)
+    var asked_path = command_line.beside_the_executable("compile_server_asks")
+    launch.remove_a_file(asked_path)
+    if not asked or asked == "stop" {
+        connection.close()
+        return false
+    }
+    var words = asked.split(" ")
+    var address = words[1]
+    crash address
+    quick.takes_the_line = words.count() > 2 and words[2] == "typed"
+    var started = clock.now()
+    var told = quick.answered(address)
+    var finished = clock.now()
+    var spent = finished - started
+    var took = spent.total('milliseconds')
+    var first = "nothing"
+    if not told.is_empty() {
+        first = told[0]
+    }
+    var said = told.join(" | ")
+    var log_path = command_line.beside_the_executable("compile_server.log")
+    launch.append_a_line(log_path, "answered {first} in {took} ms at {address}: {said}")
+    if not quick.answers_in_full(told) {
+        var translated = quick.rebuilt_keys.join(", ")
+        launch.append_a_line(log_path, "translated {translated}")
+        var lowered = quick.lowered_keys.join(", ")
+        launch.append_a_line(log_path, "lowered {lowered}")
+        if not quick.first_lowered_change.is_empty() {
+            launch.append_a_line(log_path, "first change {quick.first_lowered_change}")
+        }
+        launch.append_a_line(log_path, "spent {quick.spent}")
+        if quick.studied_again and not quick.studied_again.is_empty() {
+            launch.append_a_line(log_path, "studied the program again for {quick.studied_again}")
+        }
+    }
+    var goes_on = not quick.answers_in_full(told)
+    told.append("end")
+    var sends = true
+    var index = 0
+    while sends and index < told.count() {
+        var line = told[index]
+        sends = connection.write_line(line)
+        index = index + 1
+    }
+    connection.close()
+    if goes_on {
+        tell_the_checks_after_the_swap(quick, launch, log_path)
+    }
+    return goes_on
+}
+
+# ../../../HOT_RELOAD.md#the-checks-run-after-the-swap
+func tell_the_checks_after_the_swap(quick: QuickReload, launch: Launch, log_path: String) {
+    var started = clock.now()
+    var refusals = quick.checked_after_the_swap()
+    var finished = clock.now()
+    var spent = finished - started
+    var took = spent.total('milliseconds')
+    if quick.checks_were_stopped {
+        launch.append_a_line(
+            log_path,
+            "checks after the swap stopped after {took} ms for a newer answer; they run again after it",
+        )
+        return
+    }
+    if refusals.is_empty() {
+        launch.append_a_line(log_path, "checked after the swap in {took} ms ({quick.checks_spent}): nothing refused")
+        if not quick.refusals_after_the_swap.is_empty() {
+            quick.refusals_after_the_swap = ""
+            launch.tell_the_console("spite: the checks after the swap pass again")
+        }
+        return
+    }
+    launch.append_a_line(log_path, "checked after the swap in {took} ms: refused\n{refusals}")
+    quick.refusals_after_the_swap = refusals
+    launch.tell_the_console(
+        "spite: the checks after the swap refuse the code now running (a reload that fixes it clears this):\n{refusals}",
+    )
+}

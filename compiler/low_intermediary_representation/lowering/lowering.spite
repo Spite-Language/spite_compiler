@@ -96,7 +96,7 @@ func lowered(): LowIntermediaryRepresentation.LoweredProgram {
         program.fills_fresh_memory = true
         program.checks_the_singleton_counts = true
     }
-    if counts_memory or high.prompt or reads_the_live_memory() {
+    if counts_memory or high.prompt or program.hot_reload or reads_the_live_memory() {
         program.counts_memory = true
         program.allocation_count_label = zeroed_count()
         program.name_state(program.allocation_count_label, "memory.allocations")
@@ -162,6 +162,15 @@ func lowered(): LowIntermediaryRepresentation.LoweredProgram {
     if program.reports_faults {
         lower_the_fault_handler()
         lower_the_site_texts()
+    }
+    if program.hot_reload and high.reload_start {
+        var settling_state = FunctionLoweringState()
+        settling_state.start_from(layout, program, singleton_slots)
+        var settling_writer = FunctionLowering(settling_state)
+        var settling = ReloadSettling(settling_writer)
+        settling.fills = lower_the_reload_fills()
+        settling.texts = lower_the_reload_texts()
+        settling.write_the_settling()
     }
     note_the_steady_singletons()
     program.locked_singletons = waits.locked
@@ -401,6 +410,160 @@ func lower_the_trimmed_defaults() {
         program.lowered_functions.append(made)
         index = index + 1
     }
+}
+
+# ../../../HOT_RELOAD.md#a-reload-moves-objects-to-new-attributes
+func lower_the_reload_fills(): Dictionary<String, String> {
+    var fills = Dictionary<String, String>()
+    fallback layout.program.reload_host
+    var index = 0
+    while index < high.built_functions.count() {
+        var function = high.built_functions[index]
+        if function.function.name == "_attribute_defaults" {
+            lower_a_reload_fill(function, layout.program.reload_host, fills)
+        }
+        index = index + 1
+    }
+    return fills
+}
+
+func lower_a_reload_fill(
+    function: HighIntermediaryRepresentation.HighFunction,
+    host: Model.ReloadHost,
+    fills: Dictionary<String, String>,
+) {
+    var owner = high.model.class_named(function.function.owner)
+    fallback owner
+    var running = host.layouts[owner.key]
+    fallback running
+    var now = layout.described(owner)
+    fallback running != now
+    var places = layout.running_places(owner)
+    var uses = HighIntermediaryRepresentation.AttributeUses()
+    var spans = uses.spans_of(owner, function.body)
+    fallback spans.count() == owner.declared_attributes.count()
+    var body = HighIntermediaryRepresentation.Statements.Block(0)
+    var index = 0
+    while index < owner.declared_attributes.count() {
+        var attribute = owner.declared_attributes[index]
+        var shown = layout.shown_attribute(attribute)
+        var was = places[attribute.name]
+        var is_kept = was and was.starts_with("{shown}@")
+        var span = spans[index]
+        crash span
+        if not is_kept {
+            span.each(body.statements.append)
+        }
+        index = index + 1
+    }
+    var variant = HighIntermediaryRepresentation.HighFunction(function.function, body)
+    var lowering_state = FunctionLoweringState()
+    lowering_state.start_from(layout, program, singleton_slots)
+    var lowering = FunctionLowering(lowering_state)
+    lowering.state.assignments = assignments
+    lowering.state.taken = taken
+    lowering.state.trimmed_keys = trimmed_keys
+    lowering.state.fresh_by_constructor = fresh_by_constructor
+    var made = lowering.lowered(variant, owner.file.path)
+    var key = "{owner.key}._attribute_defaults$reload_fill"
+    made.key = key
+    program.lowered_functions.append(made)
+    fills[owner.key] = key
+}
+
+# ../../../HOT_RELOAD.md#a-changed-default-reaches-the-objects-already-made
+func lower_the_reload_texts(): Dictionary<String, String> {
+    var texts = Dictionary<String, String>()
+    fallback layout.program.reload_host
+    var reading = Model.LiteralDefaults()
+    var now = reading.of(layout.program)
+    var index = 0
+    while index < high.built_functions.count() {
+        var function = high.built_functions[index]
+        if function.function.name == "_attribute_defaults" {
+            lower_a_text_settle(function, layout.program.reload_host, now, texts)
+        }
+        index = index + 1
+    }
+    return texts
+}
+
+func lower_a_text_settle(
+    function: HighIntermediaryRepresentation.HighFunction,
+    host: Model.ReloadHost,
+    now: Dictionary<String, String>,
+    texts: Dictionary<String, String>,
+) {
+    var owner = high.model.class_named(function.function.owner)
+    fallback owner and layout.class_ids.contains(owner.key)
+    var text_class = high.model.class_named("String")
+    fallback text_class
+    var equals = text_class.function_named("equals")
+    fallback equals
+    var equals_key = equals.key()
+    fallback is_built(equals_key)
+    var uses = HighIntermediaryRepresentation.AttributeUses()
+    var spans = uses.spans_of(owner, function.body)
+    fallback spans.count() == owner.declared_attributes.count()
+    var body = HighIntermediaryRepresentation.Statements.Block(0)
+    var index = 0
+    while index < owner.declared_attributes.count() {
+        var attribute = owner.declared_attributes[index]
+        var span = spans[index]
+        crash span
+        var key = "{owner.key}.{attribute.name}"
+        var running = host.defaults[key]
+        var written = now[key]
+        if running and written and running != written {
+            settle_a_text(owner, attribute, running, span, equals, body)
+        }
+        index = index + 1
+    }
+    fallback not body.statements.is_empty()
+    var variant = HighIntermediaryRepresentation.HighFunction(function.function, body)
+    var lowering_state = FunctionLoweringState()
+    lowering_state.start_from(layout, program, singleton_slots)
+    var lowering = FunctionLowering(lowering_state)
+    lowering.state.assignments = assignments
+    lowering.state.taken = taken
+    lowering.state.trimmed_keys = trimmed_keys
+    lowering.state.fresh_by_constructor = fresh_by_constructor
+    var made = lowering.lowered(variant, owner.file.path)
+    var settle_key = "{owner.key}._attribute_defaults$reload_texts"
+    made.key = settle_key
+    program.lowered_functions.append(made)
+    texts[owner.key] = settle_key
+}
+
+func settle_a_text(
+    owner: Model.ClassModel,
+    attribute: Model.AttributeModel,
+    running: String,
+    span: List<Compiler.Statement>,
+    equals: Model.FunctionModel,
+    body: HighIntermediaryRepresentation.Statements.Block,
+) {
+    var prefix = "text\t"
+    fallback running.starts_with(prefix)
+    var prefix_length = prefix.length()
+    var length = running.length()
+    var raw = running.slice(prefix_length, length)
+    fallback raw
+    var no_hole: Compiler.Expression? = null
+    var piece = AbstractSyntaxTree.Shapes.Expressions.TextPiece(raw, no_hole)
+    var old_text = piece.value()
+    var instance = owner.type_of_an_instance()
+    var this_value = HighIntermediaryRepresentation.Values.ThisRead(instance)
+    var held = HighIntermediaryRepresentation.Values.AttributeRead(this_value, attribute)
+    var old_constant = HighIntermediaryRepresentation.Values.TextConstant(old_text, attribute.attribute_type, false)
+    var arguments = List<Compiler.Value>()
+    arguments.append(old_constant)
+    var same = HighIntermediaryRepresentation.Values.Call(equals, held, arguments, "", "")
+    var then_branch = HighIntermediaryRepresentation.Statements.Block(0)
+    span.each(then_branch.statements.append)
+    var no_else: HighIntermediaryRepresentation.Statements.Block? = null
+    var test = HighIntermediaryRepresentation.Statements.If(same, then_branch, no_else, 0, "")
+    body.statements.append(test)
 }
 
 func lower_a_step(function: HighIntermediaryRepresentation.HighFunction, source_path: String, key: String) {

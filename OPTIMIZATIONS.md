@@ -1818,6 +1818,17 @@ itself, so it does not stop that, and it is [no comparer candidate](#a-placehold
 A program that reads no reflection makes none of these classes, so it is unchanged. Builds that keep everything
 (`CommandLine.Inspection`) keep the slots too.
 
+## The call declarations nothing asks are left out
+
+`Spite.Class` holds a `List<Spite.CallDeclaration>` (the constructions its source writes,
+[reflection.md](../spite_documentation/reflection.md#the-calls-written-in-the-source)), so every program that makes a
+class object names `Spite.CallDeclaration`, its `Argument` and their lists, even when nothing reads them and
+[the field has no slot](#a-reflection-field-nothing-reads-has-no-slot). `high_optimization_passes/unasked_call_declarations`
+runs just before the layout is made (`layouts_by_use`), once the unread fields and untouched attributes have gone: when no built function of any other class makes, calls, holds or is handed one of them, and
+no attribute still laid out holds one (a write of an absent field in `_attribute_defaults`, which goes later anyway, does not count, and the empty list it would write goes now), those classes and their functions leave the program, so they take no class
+number and the program is byte for byte what it was before the classes existed. A program that reads
+`.call_declarations` keeps them. Builds that keep everything (`CommandLine.Inspection`) keep them too.
+
 ## Untouched attributes have no slot
 
 An attribute that no built function reads or writes, whose default is pure, takes no slot in its object, its
@@ -3578,6 +3589,17 @@ programs' frame tests build to the same bytes. Its own `--check` takes a median 
 compiler's 107.2 s (five runs each, alternating, on a loaded machine); its build takes as long (1 328 s against
 1 312 s side by side, with 1% fewer CPU samples).
 
+## A frame loop with nothing to start studies nothing
+
+Deciding whether a call in a frame loop is started needs what every function of the program writes and returns
+(`FrameStarts.study_every_function`, a whole-program study). A call can be started only when it is a statement of
+its own on an object of the program's own class held by the frame, takes nothing and answers nothing, so the
+compiler first gathers those calls of every sleeping loop without asking whether they wait (`may_start_a_call`), and
+studies the program only when there is one. A sleep loop that only waits for a file or polls, the compile server's
+loop of spite_compiler#737 at e56aab12, starts nothing and so costs nothing: `--check` of that source went from
+112 s to 53 s with the batch hr5 compiler (54 s without the loop). The decisions are the same, since a loop with no such call decides
+nothing.
+
 ## A read from a known object cannot fault, and goes when nothing reads it
 
 A read of a word the evaluation proves lies inside a live known object is marked as one that cannot fault, and the
@@ -3704,6 +3726,36 @@ compares a function value and runs `Test`: Slop's `network_check` went from 995 
 **When it does not apply:** the function is taken anywhere else, or the class is made without such a constructor (a
 copy, a making with no constructor, a singleton, the entry, a class object), or the build can be inspected or
 reloaded.
+
+**What a program can observe:** a smaller executable and a shorter build, and nothing else.
+
+## A function value is compared only with the functions that reach the comparison
+
+```spite
+func Room() {
+    var lobby = Lobby("hall")
+    var field = Field(lobby.typed)
+    var news = Observer<String>()
+    news.subscribe(listener.heard)
+}
+```
+
+Each function-value comparer, hash and holder (what `==`, `Observer.subscribe` and `list.contains(handler)` call) is
+built per function type, with a branch for each function that can be compared. That used to be every function of the
+type taken as a value anywhere in the program, so `Lobby.typed`, handed only to a `Field` that calls it, got a branch
+in the `Function<String, Nothing>` comparer an `Observer<String>` uses, and with it `Lobby.equals`, the given `equals`
+of everything it reads, and a hold on `Lobby` objects. Now a branch is made only for the functions that the flow over
+the whole built program carries to the comparer's argument
+([the proof](PROOFS.md#a-function-value-is-compared-only-with-the-functions-that-flow-to-the-comparison)): here only
+`Listener.heard`. Slop's `network_check` went from 133,979,648 to 133,313,536 bytes, with its build time (267-279 s
+against 271 s) and peak memory (3.04 GB) unchanged: after
+[the placeholder defaults](#a-placeholder-default-is-no-comparer-candidate) its comparers had few candidates left, and
+the functions still named there (`Ui.TextField`, `Ui.Button`, the live pieces' `_live_heard_*`) do reach an
+`Observer`'s `subscribe` or `unsubscribe` (spite_compiler#723).
+
+**When it does not apply:** where the flow cannot follow the value (a cast from `Anything` or a union, a foreign call,
+a `Function.Fact`, a parameter of a function nobody calls or one handed to C), or the build can be inspected or
+reloaded, the comparer keeps every function of its type.
 
 **What a program can observe:** a smaller executable and a shorter build, and nothing else.
 
@@ -4272,6 +4324,11 @@ loop full of other values then costs one load at the inner loop's entry instead 
 When the deepest loop does not pay or has no register free, each shallower loop that holds a use is tried in turn,
 from the deepest to the outermost, so a value read in an outer loop but not in its inner one still gets a register
 in the outer loop.
+
+**When it does not apply:** a build that swaps code (`--hot-reload`, `--repl`, `--repl-port`), which splits no
+value: a value with no register free over its whole life lives in its slot, and neither this nor [a value that leaves
+a scratch register around a call](#a-value-leaves-a-scratch-register-only-around-a-call) runs (D3746). Such a build
+also runs no low pass at all ([ARCHITECTURE.md](ARCHITECTURE.md#the-low-passes-in-order)).
 
 **What a program can observe:** only the time; a crash report reads each number from where it lives in the block
 the check was in.

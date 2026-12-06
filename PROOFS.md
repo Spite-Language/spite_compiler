@@ -1027,6 +1027,13 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   passes: the first such call reads every body once.
   A local whose value may hold a `Concurrent` waits when it is let go at the end of its scope, unless the function
   hands it on: passes it as an argument, stores it in an attribute, names it again or returns it (D1253).
+  The fixed point is reached from what changed (spite_compiler#737): a question about functions with no body to read
+  (or left out) adds no fact and runs no pass; after the newly asked bodies are read, a body
+  is read again only when the facts of a function it calls grew, and one last pass over every studied body confirms
+  nothing grows (the old pass-until-nothing-changes loop stays as that check). Frame starts gather each body's writes
+  and calls once. Before, one `program.sleep` loop in a function reaching the whole program (the compiler's own
+  compile server) made every pass read every body again as waiting spread one call level a pass: `--check` of the
+  compiler took 628 s instead of about 60 s.
 - **Falls back**: refused when the answer would decide itself, "whether '...' can wait was answered ... before the
   functions that ask 'function_waits' were compiled ...".
 - **Lives in**: the proof `proofs/compile_time_facts`, which answers every question asked while building and
@@ -2049,6 +2056,35 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   `never_exists`. Between quiet points a default not judged yet is left out, and the comparers are recompared once it
   is.
 - **Checked by**: tests/a_placeholder_default_is_never_compared.
+
+### A function value is compared only with the functions that flow to the comparison
+
+- **Status**: built (spite_compiler#723, D3730 to confirm).
+- **Rule**: a function-value comparer, hash or holder (`same_function_and_owner_*`, `hash_of_function_and_owner_*`,
+  `held_form_*`, `own_held_form_*`) gets a branch only for the functions that can reach its first parameter, by
+  [the flow over the whole built program](#a-call-through-a-function-value-reaches-what-flows-into-it): where each
+  function is taken, the locals, parameters, attributes, answers and list items it is written to, until it is handed
+  to the comparer. Inside a comparer, the function it names in a branch is the value it was handed (the branch runs
+  only when the addresses match), so a comparer's own branches never feed it. A `Lobby.typed` handed only to a
+  `Field` that calls it is no candidate of the `Function<String, Nothing>` comparer an `Observer<String>` uses, so
+  `Lobby.equals` is not built for it and `Lobby` is not held back by observers.
+- **Buys**: the comparers name only the functions that reach them, not every function of their type taken as a value
+  anywhere in the program; their owners' `equals`, and what those read, are built only for the functions compared.
+- **Falls back**: where the flow cannot follow the value (a cast from `Anything` or a union, a foreign call's answer,
+  a `Function.Fact`, a parameter of a function nobody calls in the program or one handed to C) the comparer keeps
+  every function of its type, as before; so does a `--repl`, `--repl-port`, `--hot-reload` or `--development` build,
+  and a comparer first made after the builder's last quiet point (by a high pass that builds later, or while checking
+  the functions nobody calls).
+- **Lives in**: `high_intermediary_representation/building/compared_flows.spite` (`ComparedFlows`), embedded in the
+  builder: when the builder would stop, `follow` runs `FunctionValueReach` over every function built so far, the
+  synthetic functions and the fills, and records what reaches each comparer; when that changed, the comparers are
+  recompared and the builder builds on what they need, then follows again (`Builder.comparisons_flowed_further`).
+  Until a comparer is first followed it has no branch, so the flow runs a few times per build, not at every quiet
+  point. Each high pass that builds later follows again over the whole program and
+  crashes the compile (never a silent wrong comparer) if more would reach a comparer (`check_the_late_flows`).
+  `function_comparers.candidates_of` asks `may_reach`; `FunctionValueReach.visit_a_taken_function` reads a function
+  taken inside a comparer as the comparer's `left`.
+- **Checked by**: tests/a_function_value_is_compared_only_with_what_flows_to_it.
 
 ### A copy never shares or remakes a C registration
 
@@ -3175,19 +3211,22 @@ texts in at most 3, so the other limits never stopped a loop.
 
 ### A reload reaches every object whose attributes it changes
 
-- **Status**: built as a refusal: objects are not moved yet.
+- **Status**: built (D3743): objects of a program class move in place; other changes are refused.
 - **Rule**: after the last high pass, every class the running program's manifest describes is compared with the
-  layout the reload compiled (its size, and each attribute's name, type and place). A class whose layout differs
-  refuses the reload, naming the class and the attributes that are new or gone, since the objects the program holds
-  would be read through attributes they do not have; an enum whose values change other than by new ones added last
-  refuses it too, since a value the program holds keeps its number. Class ids are seeded from the manifest, so a
-  class keeps the id its objects carry. Object literals of one layout in one function are told apart only by their
-  place among each other (`Object_<layout>_<n>`), so a reload that changes how many a function writes is refused:
-  the running objects of one would take the other's class.
-- **What it buys**: no reloaded function ever reads a live object through a layout it was not made with: the reload
-  is refused instead, and the program keeps all of its code.
-- **When it does not apply**: a build without `--hot-reload` has no reload. Moving the objects to the new layout
-  is to build.
+  layout the reload compiled (its size, and each attribute's name, type and place). A program class is laid out from
+  the running layout (a kept attribute keeps its place, a new one takes a free place within the room every object was
+  made with), so a class whose size stayed the same takes the reload and `_reload_settle` moves its live objects
+  ([HOT_RELOAD.md](HOT_RELOAD.md#a-reload-moves-objects-to-new-attributes)). A class that outgrew its room, a class of
+  the standard library whose layout changed, and a class whose generated `_live_*` tag state changed refuse the
+  reload, naming the class and the attributes that are new or gone; an enum whose values change other than by new ones
+  added last refuses it too, since a value the program holds keeps its number. Class ids are seeded from the manifest,
+  so a class keeps the id its objects carry. Object literals of one layout in one function are told apart only by
+  their place among each other (`Object_<layout>_<n>`), so a reload that changes how many a function writes is
+  refused: the running objects of one would take the other's class.
+- **What it buys**: no reloaded function ever reads a live object through a layout it was not made with: the objects
+  move first, or the reload is refused and the program keeps all of its code.
+- **When it does not apply**: a build without `--hot-reload` has no reload.
 - **Lives in**: `proofs/reload_reaches_moved_objects`, registered after `lent_attributes` through
   `HighOptimizationPasses.Proving`.
-- **Checked by**: tests/hot_reload_refuses_new_attributes.
+- **Checked by**: tests/hot_reload_takes_new_attributes, tests/hot_reload_moves_objects_to_new_attributes,
+  tests/hot_reload_refuses_attributes_past_the_room.

@@ -33,7 +33,8 @@ Target: a changed function reloads in well under 0.1 s of swapping, after the co
    (`tests/hot_reload_library_is_built_without_the_flag`). It watches the program's folders with
    `FileSystemWatcher`, and a check point asks it whether a saved file waits, waiting for a file still being
    written to settle (`settled_changes`). A check point is one load of a flag a helper thread raises every 25 ms; it
-   ends every loop of the program's own code, sits just before and after each call from it into a library function
+   ends every loop of the program's own code but the live pieces the desugarer writes (`_live_*`, which a reload
+   runs again itself, so a reload never lands inside one), sits just before and after each call from it into a library function
    that waits, the same waits started work moves on at (`Waits.reaches_a_wait`: `Console.read_line`, `File` reads,
    writes and `lock`, sockets), and runs inside `Program.sleep`, which the
    helper wakes. Then it runs the compiler that built the program with the program's own flags and
@@ -146,14 +147,246 @@ which is the line, `var line_value = <line>` and `return "{line_value}"` for an 
 each `var` declared at its top for anything else. An expression that answers nothing is run as a statement there.
 The compile's answer tells the type of each such `var` (`session var\t<name>\t<type>`, `outputs/session_facts.spite`),
 which the console writes into the next session. A line that does not compile leaves the session file as it was.
+What each call may write counts `run_line` as writing anything (`Assignments.is_the_typed_line`): a later line may
+write any attribute at a check point, so no code is built on the line written now writing less, and the compile
+server can answer the next line without the program's facts growing.
 
 Without the watcher a line is compiled against the files as the program loaded them: a program file whose digest
 differs from the manifest's, and that the line does not `load`, refuses the line, naming the file.
 
+## A line that only calls a function
+
+A line such as `shot("intro", 2)` names a function of the entry class and hands it only literals. It needs no new
+code, so it compiles nothing (D3741). Every build with a session writes, in `Spite.Session`, `answer_a_line()` (what the
+console runs for each line), and for each function of the entry whose parameters are all `String`, `Integer`, `Long`,
+`Float`, `Double` or `Boolean` a `_quick_<name>(call)` that reads the arguments from text and calls it. The manifest
+lists those functions (`quick <name> <kinds> <answer>`). The line's compile (`CommandLine.QuickCall`) starts by
+reading the manifest and the session: when no program file differs from its digest, the session loads nothing, the
+line is one call of such a function with literals of the kinds its parameters take, and no typed name hides it, it
+writes `<program>.reload_call` (the name, then one argument a line) and answers `unchanged` with the line's
+`session value`, without mapping or building anything. `answer_a_line` finds the file, removes it and runs the call;
+without it, it runs `run_line` as before. Any other line, and a line compile that falls through, removes a file left
+behind, so a stale call never runs.
+
+## A reload writes only the functions whose lowered code changed
+
+A build that swaps code runs no low pass (D3746), so a function's machine code follows from its lowered code alone.
+Every such build digests each lowered function (`UnchangedFunctions`: the printed low representation, its flags and
+its place) and the manifest keeps the digest (`lowered <key> <digest>`). A reload still builds and lowers the whole
+program, then leaves out of the emission every function whose digest equals the running one: the program already
+runs that code, so only the rest is allocated, emitted and compared. A call into a function left out is resolved
+through the manifest like any call into the running program (`Fixups.fix_a_call` leaves it to the reload library),
+and a function written again whose `$alone` copy the program runs gets that copy written again too.
+
+## A fix in a build that swaps code goes on in the same run
+
+A plain build that fixes a file (D1833) runs itself again, so what it builds is the file as written. A build that
+swaps code writes the fix and goes on in the same run with what it already built (D3747): the fixes are checks that
+prove nothing and locals nothing reads, so the code is the same, and the manifest digests the files as they are once
+fixed. Starting `--hot-reload` from any shell therefore never depends on running itself again through `cmd`.
+
+## A changed default reaches the objects already made
+
+A `--hot-reload` or REPL build keeps every allocation in the live list (`memory.live`, as `--debug-memory` does), with
+its class number in the block header. The manifest lists every literal default of a scalar or enum attribute of the
+program's own classes (`default <Class.attribute> <bits> <bytes>`: a whole number, a decimal's bits, a `Boolean` or
+an enum value's number) and every text literal default of a `String` attribute (`default <Class.attribute> text
+<the literal as written>`). A reload whose compile finds such a default changed writes `_reload_settle`: once per reload (it keeps
+the generation it settled in the state `reload.settled`), it walks the live list and, in every object of the class,
+writes the new default into the attribute when the attribute still holds the old one; a value the program wrote
+stays (D3742). A changed text default is compared by content: the reload lowers
+`<Class>._attribute_defaults$reload_texts`, which for each changed text writes the new default when the attribute
+equals the old text, and `_reload_settle` calls it on every live object of the class (D3750).
+`Spite.HotReload.reload_now` calls it right after it swaps the code in and before `Reload.rebuilt`
+hears of the reload, through the library's body-less `_settle_the_reload()`, which the lowering turns into a call of
+`_reload_settle` in a build that swaps code and into nothing in any other. A build or a reload that changes no default writes it empty.
+
+## A reload moves objects to new attributes
+
+In a build that swaps code every object of a program class is made with room to spare: its size is what its
+attributes take plus as much again (at least 64 bytes), and `^back@<offset>` in the manifest's layout keeps the
+place of its back word. A reload lays such a class out from the running layout (`Layout.lay_out_to_move`): an
+attribute of the same name and type keeps its place, a new or retyped one takes the place of one that went, or the
+next free place, and the size stays the running one, so every live object already has the room. A back word keeps
+its running place too, the one several classes share (a `parent` typed by a union) included
+(`Layout.running_shared_back_offset`). Only when the new
+attributes do not fit is the reload refused, naming the class (D3743). For each class whose layout changed the
+reload compiles `<Class>._attribute_defaults$reload_fill`, the class's defaults for the new attributes alone, and
+`_reload_settle` walks the live list: in every object of the class it clears the new places and calls that function
+on it, so a new attribute holds its default and every kept one keeps its value. A removed attribute's value is not
+released. A change to the compiler's own generated attributes (the `_live_*` state of the tags of an assembly) moves
+the objects like any other change when the class assembles again
+([A reload that changes the tags](#a-reload-that-changes-the-tags)); for any other class it is still refused: the new
+state would start empty while the objects the old tags made stay placed, so the tags would be made a second time
+beside them (the Theseus login drew each field twice).
+
+## A reload that changes the tags
+
+In a build that swaps code, the desugarer (`abstract_syntax_tree/markup`) writes a constructor that assembles tags
+(its statements from the first tag on are tags, braces, blocks that write tags, `var`s and assignments to them, and
+none before it is a `var`) as two functions: the constructor keeps what comes before the first tag and calls
+`_live_assemble()`, which holds the rest and sets `_live_shape`, a number worked out from the constructor's text. Each
+tag outside a live block takes its object from `_live_again_<name>()`, which answers the object the tag's handle
+`_live_site_<name>` holds, or makes one. A tag is named by its path (`panel_tag_2_caption_1`), so a tag keeps its
+handle when tags are added elsewhere. `_live_reloaded`, which every reload calls, compares `_live_shape` with the
+number the new code carries: when they differ, `_live_reassemble()` takes the component's own children out, sets the
+counts of its live blocks to zero and runs `_live_assemble()` again, so every tag takes back its object (with its
+state), a new tag makes one, and an object no tag takes back stays out of the tree; when they match it runs the
+pieces as before. The reload's new or removed `_live_*` attributes move the objects in place
+([A reload moves objects to new attributes](#a-reload-moves-objects-to-new-attributes)), and the validator lets a class
+holding `_live_reassemble` take them (D3749).
+
+## A build that swaps code translates each function on its own
+
+A build that swaps code is a plain translation (spite_compiler#727): what the code of one function is must follow
+from its own text and the declarations it reads, never from what another function's body does, so that a reload
+can translate a changed function alone. Every study whose answer would carry a fact from one body into another's
+code gives its general answer instead (`HighProgram.translates_alone`): no parameter is taken without a count
+(`taken_parameters`), no object is embedded in or lent to its holder (`embedded_attributes`, `lent_attributes`),
+no list stores its items inline (`inline_items`), no chain is fused and no loop banded (`fused_chains`,
+`banded_loops`), every default is made (`replaced_defaults`), and no attribute counts as one nothing writes
+(`numbers_nothing_writes` of the range proof stays: it decides which conversions a program may write). The passes that were already off in such a build stay off. The
+program behaves as the plain build; it only runs slower.
+
+Some facts are the language's meaning and still read every body: which functions wait (`Waits`, so which become
+resumable and which singletons are locked), what each call may write (`Assignments`), which classes can close a
+cycle, and what reflection and `Function` facts answer. A reload therefore still builds the whole program.
+
+## A compile server translates a changed body alone
+
+A `spite --hot-reload` (or REPL) run that starts the program also starts a compile server beside it
+(`CommandLine.CompileServer.Launch`): it writes `<program>.compile_server.cmd` beside the executable, which runs the
+compiler with the build's flags and `--compile-server=<id>` in the background with nothing on the console, and again
+three seconds after each time it ends (at most 1000 times), until `<program>.compile_server_stop_<id>` exists. The
+server (`CommandLine.CompileServer.Server`) first checks that every program file on disk is the one the running
+manifest digests (a save that is not swapped in yet, or that does not compile, makes it end at once and try again
+later), then builds the program once as a reload would, leaving the typed line of the session out, keeps what it
+built, lowers the whole program once for the facts its shared routines rest on, listens on the first free local port
+from 47300 and writes `<port> <id>` into `<program>.compile_server`. When the program ends, the run writes the stop
+file and sends `stop`; a run that starts the program stops the server an earlier run left. However the program
+ends, killed included, the server ends with it (spite_compiler#740, D3853): the run also starts
+`<program>.compile_server_watch.ps1` (PowerShell, hidden), which waits for the program's process and, once it is gone,
+writes the stop file and stops the server's process (`--compile-server=<id>` on its command line). Each answer is logged in
+`<program>.compile_server.log` (`answered <first line> in <ms> ms`, `translated <keys>` for the functions the server
+built again and `spent` with the time of each step), which is how the spec test sees that only the changed function
+was translated.
+
+A reload compile (`--reload-at`) first asks the server (`CommandLine.CompileServer.Client`): it sends `reload <address>`
+and prints what the server answers up to `end`, the same lines a reload prints. When the server answers `full`, or no
+server listens, the compile goes on as before, and the server ends so the batch file starts a fresh one, which builds
+what the program then runs.
+
+The server answers a reload itself (`CommandLine.CompileServer.QuickReload`) when
+- every file of the program it built has the digest the running manifest holds (it built what the program runs),
+- the session holds no typed line, or only a line that calls a function of the entry with literals
+  ([A line that only calls a function](#a-line-that-only-calls-a-function): the client writes `<program>.reload_call`
+  once the server answered), and the typed code is left out of the comparison,
+- a fresh parse and resolution of the program finds each class of the changed files with the attributes, function
+  signatures and enums it had when the server built it, or with private attributes added (each function is paired
+  with the one of the same signature). A changed default takes the new declaration into the kept class, builds the
+  class's defaults again (the reload settles the objects already made, as a full reload does) and builds again every
+  function of the program that names a changed public attribute, without the range proof (the checks after the swap
+  prove them; the manifest keeps the number the running program was proven with, so a reload that puts the default
+  back is proven as before). An added private attribute joins the kept class and is laid out from the
+  running layout (`Layout.lay_out_to_move`); one that does not fit in the running objects goes `full`,
+- every function built from a changed file, built again in the kept program from its new declaration, either prints
+  the same as before once its numbers, texts and lines are left out
+  (`Printers.HighIntermediaryRepresentation.Printer.masks_constants`), or, when it calls, reads, writes or makes other
+  things, the whole-program studies run again on the kept program with the new functions and keep their answers
+  (`QuickReload.keeps_the_program_facts`): the same functions wait, the same singletons are locked, shared, atomic or
+  steady, the same work is started, no function becomes a function value, and no rebuilt function may write an
+  attribute it could not write before (new attributes aside). The new answers then replace the kept ones. New code that
+  asks what a function does, or makes a class the program never made, goes `full`.
+
+It then lowers only those functions (and what the lowering writes for the whole program), leaves out of the reload
+every function whose lowered digest the program already runs and keeps every function it did not lower as running
+(`UnchangedFunctions.keep_what_was_not_lowered`), and writes the reload library and the manifest as a reload compile
+does (`Outputs.written_reload`). A changed body therefore reloads without building, proving or lowering the rest of
+the program. Anything else is answered `full`.
+
+## A compile server answers a typed line
+
+A typed REPL line that is not a quick call is answered by the server too. The client asks `reload <address>
+typed`; the server reads the session, writes `Spite.Session` from it again (`Building.Reload.Session`), and when its
+`session.spite` is the one the server built (the same kept `var`s and typed functions), the line keeps no `var`, and
+it loads no file, it parses the new `typed_lines.spite` alone, pairs `run_line` with the kept one and translates it
+as a changed body (`QuickReload.took_the_typed_line`). The answer carries the line's `session value` as a full compile's
+does; an answer to a save or a quick call carries none, though the kept `run_line` is the last typed line's. Any other line (a `var` kept for later lines, a new typed function, a `load`) is answered `full` and compiled as
+before. A typed line follows the rules of a save: it runs right after the swap, and the checks after the swap prove
+it beside the rest of the program.
+
+## The studies read only the rebuilt functions again
+
+When a rebuilt function calls, reads, writes or makes other things, the server checks that the program's
+whole-program answers stay. What each call may write is kept between answers: the server reads only the rebuilt
+functions again into the kept study (`Assignments.read_again`: each one's calls and writes take the place of the
+old ones, and every reach is worked out afresh when asked), instead of reading every body of the program. Which
+functions wait is kept the same way (`Waits.keeps_its_answers_with`): a rebuilt function that no started work
+reaches (through `start`, `Parallel` or a function value a started function calls), that takes no function as a
+value, starts and hands on nothing new, writes no singleton's
+attribute itself and waits exactly when it waited before cannot change which functions wait or which singletons are
+locked, shared, atomic or steady, so the kept study takes its new calls and nothing else is studied. Any other
+rebuilt function has the whole program studied again, as before.
+
+## A function built the same is not lowered again
+
+The server builds again every function of a changed file, but lowers only those whose built code changed: the
+printed high representation with its constants, and the line of every statement, compared with what the server
+kept (`QuickReload.changed_once_built`). The log's `lowered` line names them. An answer that changes a default or
+adds an attribute lowers every function it built again, since what a function's code holds then rests on more than
+its own text (the range a default gives an attribute nothing writes, the new layout). A save that changes one function of a
+file therefore lowers that function alone; a function whose lines moved is lowered again, so its place table stays
+right.
+
+## A run starts from the kept build
+
+A build that swaps code keeps, beside the manifest, `<program>.build_host` (the manifest as built) and
+`<program>.build_key` (a digest of the compiler that built it and the build's flags). A `spite --hot-reload` or REPL
+run first looks at them (`CommandLine.CompileServer.KeptBuild`): when the executable is there, the compiler and the
+flags are the same, and every program file the kept manifest lists has the digest it lists (the session's files and
+anything else the build wrote under `.spite/` aside), the run
+puts the kept manifest back as the running one and starts the executable at once, without mapping or building
+anything, and starts the compile server beside it as after a build. Any other run builds as before.
+`<program>.build_kept` says which it did, on every such run: `started the kept build`, or `built again:` and why
+(there is no kept build, the kept build has no key or no manifest, the compiler changed, the flags differ, or the
+first file that changed; `tests/hot_reload_says_why_it_built_again`). The standard
+library is installed with the compiler, so a new compiler is the only way it changes.
+
+## The checks run after the swap
+
+The server's quick answer swaps code in without proving it (decision 3 of spite_compiler#727, D3850). Right after it
+has sent the answer, the server runs every proof over the program it keeps, the rebuilt functions in place
+(`QuickReload.checked_after_the_swap`), and logs `checked after the swap in <ms> ms` with what it found. A refusal
+(a check the proofs find, a local nothing reads, a lost write) is printed at once on the program's console (the server
+writes `CONOUT$`, the console the run shares with it): `spite: the checks after the swap refuse the code now running`
+and the compiler's own listing. The code stays swapped in; the next quick answer runs the checks again, and when they
+pass the server prints `spite: the checks after the swap pass again`. The checks never hold the next answer: a
+reload compile writes `<program>.compile_server_asks` before it connects, the server looks for it after each proof,
+and when it is there it stops the checks (`checks after the swap stopped ... for a newer answer` in the log),
+answers, and runs every check again after that answer, so the newer code is proven with the older. A reload that goes `full` compiles and proves the
+whole program as before, so it refuses or clears the code itself. A refusal that makes the translation impossible
+(parse, resolution, building) still refuses the swap at once: the server answers `full`.
+
+## The standard library is optimised once
+
+A build that swaps code runs no low pass over the program's code (D3746), but it runs the placement and the cleaning
+(`LowOptimizationPasses.clean_the_library`, the passes `register_the_placement` and `register_the_cleaning` list,
+which change one function at a time) over the functions of the standard library, after the digests are taken and the
+running functions are left out (D3751). The digest is of the lowered code before the passes, so a reload compares
+unoptimised code, leaves out every library function the program already runs, and cleans only the library
+functions it writes again. The passes that reach across functions (inlining, specialised calls, direct calls,
+identical functions, singletons made at the start) do not run, so no optimised function holds code of another that a
+reload could change.
+
 ## Not built yet
 
-What the issues list: moving live objects to a new layout, compiling only the changed classes instead of the whole
-program (the proof finds them, the compile does not skip the rest yet), the compile on a helper thread, a reload
-held while a `Concurrent` waits inside a function it swaps, reflection that follows a reload, a REPL `var` of a
-`union`, a `type` or a function, `load` of a file outside the program's folders, and the scratchpad REPL of a
-folder with no program.
+What the issues list: a first build that is not the whole program (a run with changed files still builds everything
+before the port opens; the kept build only covers a run with nothing changed), the compile server answering a typed
+REPL line that keeps a `var` or adds a typed function (it is compiled in full), an edit that removes or retypes an attribute, changes a
+signature or an enum taking the server's path (it goes `full`), an object default reaching the objects already made, a reload held while a
+`Concurrent` waits inside a function it swaps, reflection that follows a reload, a REPL `var` of a `union`, a `type`
+or a function, `load` of a file outside the program's folders, the scratchpad REPL of a folder with no program, a
+REPL line held until what it reads is set (#738), a crashing line or swap that leaves the program running (#742),
+the studies kept for a rebuilt function that takes a function as a value (it studies which functions wait again,
+about 2.4 s on Theseus), and the lowering of an answer (about 0.9 s on Theseus, mostly the routines the lowering
+writes for the whole program).
