@@ -310,8 +310,9 @@ flags are the same, and every program file the kept manifest lists has the diges
 anything else the build wrote under `.spite/` aside), the run
 puts the kept manifest back as the running one and starts the executable at once, without mapping or building
 anything, and starts the compile server beside it as after a build. Any other run builds as before.
-`<program>.build_kept` says which it did: `started the kept build`, or `built again:` and why (the compiler or the
-flags differ, or the first file that changed). The standard
+`<program>.build_kept` says which it did, on every such run: `started the kept build`, or `built again:` and why
+(there is no kept build, the kept build has no key or no manifest, the compiler changed, the flags differ, or the
+first file that changed; `tests/hot_reload_says_why_it_built_again`). The standard
 library is installed with the compiler, so a new compiler is the only way it changes.
 
 ## The checks run after the swap
