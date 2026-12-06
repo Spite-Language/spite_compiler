@@ -1,0 +1,176 @@
+var rule = Validators.AbstractSyntaxTree.CallArgument.Validator()
+var empty_file = AbstractSyntaxTree.Shapes.SourceFile("", "")
+var walked = AbstractSyntaxTree.Walk(empty_file)
+var found = List<Diagnostics.Problem>()
+var taken = List<String>()
+var no_folders = Mapping.FolderMap()
+var table = Symbols.SymbolTable(no_folders)
+var hoisted = List<Compiler.WrittenStatement>()
+var class_name = ""
+var function_name = ""
+var line = 0
+
+# ../../../../../spite_documentation/functions_and_operators.md
+func fixed(
+    walk: AbstractSyntaxTree.Walk,
+    starting_class_name: String,
+    symbols: Symbols.SymbolTable,
+): List<Diagnostics.Problem> {
+    found = List<Diagnostics.Problem>()
+    table = symbols
+    walked = walk
+    class_name = starting_class_name
+    function_name = ""
+    walk.statements.each(fix_found)
+    return found
+}
+
+func fix_found(statement_found: AbstractSyntaxTree.Walk.Found.Statement) {
+    if statement_found.function_name != function_name {
+        taken = List<String>()
+        function_name = statement_found.function_name
+    }
+    crash statement_found.statement
+    line = statement_found.statement.line
+    hoisted = List<Compiler.WrittenStatement>()
+    switch statement_found.statement {
+        AbstractSyntaxTree.Shapes.Statements.VariableStatement: read_expression(statement_found.statement.value)
+        AbstractSyntaxTree.Shapes.Statements.AssignmentStatement: read_an_assignment(statement_found.statement)
+        AbstractSyntaxTree.Shapes.Statements.ExpressionStatement: read_expression(statement_found.statement.value)
+        AbstractSyntaxTree.Shapes.Statements.ReturnStatement: read_expression(statement_found.statement.value)
+        AbstractSyntaxTree.Shapes.Statements.FallbackStatement: read_expression(statement_found.statement.condition)
+        AbstractSyntaxTree.Shapes.Statements.CrashStatement: read_expression(statement_found.statement.condition)
+        AbstractSyntaxTree.Shapes.Statements.IfStatement: return
+        AbstractSyntaxTree.Shapes.Statements.WhileStatement: return
+        AbstractSyntaxTree.Shapes.Statements.SwitchStatement: return
+        AbstractSyntaxTree.Shapes.Statements.LoadStatement: return
+        AbstractSyntaxTree.Shapes.Statements.Block: return
+    }
+    fallback not hoisted.is_empty()
+    crash statement_found.holder
+    insert_above(statement_found.holder.statements, statement_found.statement)
+}
+
+func read_an_assignment(statement: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement) {
+    read_expression(statement.target)
+    read_expression(statement.value)
+}
+
+func read_expression(expression: Compiler.Expression?) {
+    fallback expression
+    switch expression {
+        AbstractSyntaxTree.Shapes.Expressions.CallExpression: read_call(expression)
+        AbstractSyntaxTree.Shapes.Expressions.IndexExpression: read_index(expression)
+        AbstractSyntaxTree.Shapes.Expressions.BinaryExpression: read_binary(expression)
+        AbstractSyntaxTree.Shapes.Expressions.UnaryExpression: read_expression(expression.operand)
+        AbstractSyntaxTree.Shapes.Expressions.MemberExpression: read_expression(expression.target)
+        AbstractSyntaxTree.Shapes.Expressions.TextLiteral: expression.pieces.each(read_piece)
+        AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression: return
+        AbstractSyntaxTree.Shapes.Expressions.LiteralExpression: return
+        AbstractSyntaxTree.Shapes.Expressions.ListLiteral: return
+        AbstractSyntaxTree.Shapes.Expressions.DictionaryLiteral: return
+        AbstractSyntaxTree.Shapes.Expressions.EntryLiteral: return
+    }
+}
+
+func read_piece(piece: AbstractSyntaxTree.Shapes.Expressions.TextPiece) {
+    read_expression(piece.hole)
+}
+
+func read_index(indexed: AbstractSyntaxTree.Shapes.Expressions.IndexExpression) {
+    read_expression(indexed.target)
+    read_expression(indexed.index)
+}
+
+# ../../../../ARCHITECTURE.md#an-operator-chain-is-walked-in-a-loop
+func read_binary(binary: AbstractSyntaxTree.Shapes.Expressions.BinaryExpression) {
+    var links = List<AbstractSyntaxTree.Shapes.Expressions.BinaryExpression>()
+    var link: AbstractSyntaxTree.Shapes.Expressions.BinaryExpression? = binary
+    var lowest = binary
+    while link {
+        links.append(link)
+        lowest = link
+        link = binary_left_of(link)
+    }
+    read_expression(lowest.left)
+    var index = links.count() - 1
+    while index >= 0 {
+        var current = links[index]
+        crash current
+        read_expression(current.right)
+        index = index - 1
+    }
+}
+
+func binary_left_of(
+    binary: AbstractSyntaxTree.Shapes.Expressions.BinaryExpression,
+): AbstractSyntaxTree.Shapes.Expressions.BinaryExpression? {
+    var left = binary.left
+    fallback left.class == AbstractSyntaxTree.Shapes.Expressions.BinaryExpression
+    return left
+}
+
+func read_call(call: AbstractSyntaxTree.Shapes.Expressions.CallExpression) {
+    read_expression(call.callee)
+    var index = 0
+    while index < call.arguments.count() {
+        var argument = call.arguments[index]
+        read_expression(argument)
+        hoist_when_fixable(call, index, argument)
+        index = index + 1
+    }
+}
+
+func hoist_when_fixable(
+    call: AbstractSyntaxTree.Shapes.Expressions.CallExpression,
+    index: Integer,
+    argument: Compiler.Expression?,
+) {
+    var answer = rule.check_a_hoist(walked, function_name, argument, taken, table)
+    fallback answer.is_fixable()
+    crash argument and argument.class == AbstractSyntaxTree.Shapes.Expressions.CallExpression
+    crash call.callee
+    var named = rule.hoisted_name(argument)
+    var printer = Printers.Spite.ExpressionPrinter(argument)
+    var written = printer.text()
+    var outer_printer = Printers.Spite.ExpressionPrinter(call.callee)
+    var outer = outer_printer.text()
+    var local = AbstractSyntaxTree.Shapes.Statements.VariableStatement(named, null, argument)
+    local.line = line
+    hoisted.append(local)
+    taken.append(named)
+    var passed = AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression(named)
+    passed.line = line
+    call.arguments[index] = passed
+    var problem = Diagnostics.Problem(
+        walked.file.path,
+        line,
+        "'{written}' was constructed inside an argument of '{outer}', and a constructor call is never an argument; made it first on a line of its own, 'var {named} = {written}', and passed '{named}'",
+    )
+    problem.class_name = class_name
+    problem.function_name = function_name
+    problem.is_fix = true
+    found.append(problem)
+}
+
+func insert_above(statements: List<Compiler.WrittenStatement>, statement: Compiler.WrittenStatement) {
+    var index = 0
+    while index < statements.count() {
+        var held = statements[index]
+        if held === statement {
+            insert_the_hoisted(statements, index)
+            return
+        }
+        index = index + 1
+    }
+}
+
+func insert_the_hoisted(statements: List<Compiler.WrittenStatement>, at: Integer) {
+    var index = hoisted.count() - 1
+    while index >= 0 {
+        var local = hoisted[index]
+        crash local
+        statements.insert(at, local)
+        index = index - 1
+    }
+}
