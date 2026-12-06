@@ -168,6 +168,16 @@ writes `<program>.reload_call` (the name, then one argument a line) and answers 
 without it, it runs `run_line` as before. Any other line, and a line compile that falls through, removes a file left
 behind, so a stale call never runs.
 
+A line also waits for what it reads (spite_compiler#738, D3940). `HighIntermediaryRepresentation.LineReads` walks
+`run_line`, or the entry function a quick call names, and the entry's own functions they call, and lists the entry
+attributes read there that may be `null` and are declared `null` or without a value. A compiled line carries them as
+`session reads <names>`, and the manifest's quick line as a fifth field the quick call prints the same way.
+`answer_a_line()` first asks `_unset_read()`, which tests each name through `_is_set(name)` (an `if` on the program's
+attribute, written for every such attribute); one still `null` makes it call `_loop.hold(name)` and answer nothing,
+before it reads a `reload_call`. `Spite.ReadEvaluatePrintLoop` then keeps the line, runs it again at each check point
+(reading no other line meanwhile), and once the program serves (its constructor returned) answers
+`'<name>' is not set yet at this point` instead.
+
 ## A reload writes only the functions whose lowered code changed
 
 A build that swaps code runs no low pass (D3746), so a function's machine code follows from its lowered code alone.
@@ -235,6 +245,15 @@ state), a new tag makes one, and an object no tag takes back stays out of the tr
 pieces as before. The reload's new or removed `_live_*` attributes move the objects in place
 ([A reload moves objects to new attributes](#a-reload-moves-objects-to-new-attributes)), and the validator lets a class
 holding `_live_reassemble` take them (D3749).
+
+A wrapper's brace runs the writer's `_children_of_<tag>` maker again whenever a reload hands the children again or
+runs the wrapper's pieces, so in a build that swaps code each tag the maker makes takes back its object
+(spite_compiler#751, D3941): a tag at the top of the passed children calls `_passed_again_<name>(placed_under)`, which
+answers the object it made last time for the same place (`_passed_unders_<name>`) while that object is out of the tree
+(the brace took its set out just before), and a tag inside another calls `_passed_again_<name>(<holder>)`, which
+answers the object it made inside the holder taken back; otherwise it makes one. `_live_reassemble()` first takes out
+the children each region placed in an owner a tag takes back, last region first, so a wrapper assembled again holds
+its passed children once.
 
 ## A build that swaps code translates each function on its own
 
@@ -366,6 +385,12 @@ and when it is there it stops the checks (`checks after the swap stopped ... for
 answers, and runs every check again after that answer, so the newer code is proven with the older. A reload that goes `full` compiles and proves the
 whole program as before, so it refuses or clears the code itself. A refusal that makes the translation impossible
 (parse, resolution, building) still refuses the swap at once: the server answers `full`.
+
+A rebuilt function's literal conversions (`var _hint_color: Color = "#ebe4cd59"`) are proven before lowering
+(`LiteralConversions.prove_the_new`, spite_compiler#750, D3942): a site whose conversion and literal an earlier site
+already holds takes that site's answer, since the kept program's bodies have been optimised and lowered since and the
+evaluator would give up on them; a new pair is evaluated, and the log's `spent` line counts the new ones it could not
+evaluate. So the checks after the swap accept what the plain build accepts.
 
 ## The standard library is optimised once
 
