@@ -301,6 +301,37 @@ every function whose lowered digest the program already runs and keeps every fun
 does (`Outputs.written_reload`). A changed body therefore reloads without building, proving or lowering the rest of
 the program. Anything else is answered `full`.
 
+## A compile server answers a typed line
+
+A typed REPL line that is not a quick call is answered by the server too. The client asks `reload <address>
+typed`; the server reads the session, writes `Spite.Session` from it again (`Building.Reload.Session`), and when its
+`session.spite` is the one the server built (the same kept `var`s and typed functions), the line keeps no `var`, and
+it loads no file, it parses the new `typed_lines.spite` alone, pairs `run_line` with the kept one and translates it
+as a changed body (`QuickReload.took_the_typed_line`). The answer carries the line's `session value` as a full compile's
+does. Any other line (a `var` kept for later lines, a new typed function, a `load`) is answered `full` and compiled as
+before. A typed line follows the rules of a save: it runs right after the swap, and the checks after the swap prove
+it beside the rest of the program.
+
+## The studies read only the rebuilt functions again
+
+When a rebuilt function calls, reads, writes or makes other things, the server checks that the program's
+whole-program answers stay. What each call may write is kept between answers: the server reads only the rebuilt
+functions again into the kept study (`Assignments.read_again`: each one's calls and writes take the place of the
+old ones, and every reach is worked out afresh when asked), instead of reading every body of the program. Which
+functions wait is kept the same way (`Waits.keeps_its_answers_with`): a rebuilt function that no started work
+reaches (no `start`, no `Parallel`, no function value), that starts and hands on nothing new, writes no singleton's
+attribute itself and waits exactly when it waited before cannot change which functions wait or which singletons are
+locked, shared, atomic or steady, so the kept study takes its new calls and nothing else is studied. Any other
+rebuilt function has the whole program studied again, as before.
+
+## A function built the same is not lowered again
+
+The server builds again every function of a changed file, but lowers only those whose built code changed: the
+printed high representation with its constants, and the line of every statement, compared with what the server
+kept (`QuickReload.changed_once_built`). The log's `lowered` line names them. A save that changes one function of a
+file therefore lowers that function alone; a function whose lines moved is lowered again, so its place table stays
+right.
+
 ## A run starts from the kept build
 
 A build that swaps code keeps, beside the manifest, `<program>.build_host` (the manifest as built) and
@@ -323,7 +354,10 @@ has sent the answer, the server runs every proof over the program it keeps, the 
 (a check the proofs find, a local nothing reads, a lost write) is printed at once on the program's console (the server
 writes `CONOUT$`, the console the run shares with it): `spite: the checks after the swap refuse the code now running`
 and the compiler's own listing. The code stays swapped in; the next quick answer runs the checks again, and when they
-pass the server prints `spite: the checks after the swap pass again`. A reload that goes `full` compiles and proves the
+pass the server prints `spite: the checks after the swap pass again`. The checks never hold the next answer: a
+reload compile writes `<program>.compile_server_asks` before it connects, the server looks for it after each proof,
+and when it is there it stops the checks (`checks after the swap stopped ... for a newer answer` in the log),
+answers, and runs every check again after that answer, so the newer code is proven with the older. A reload that goes `full` compiles and proves the
 whole program as before, so it refuses or clears the code itself. A refusal that makes the translation impossible
 (parse, resolution, building) still refuses the swap at once: the server answers `full`.
 
@@ -342,8 +376,7 @@ reload could change.
 
 What the issues list: a first build that is not the whole program (a run with changed files still builds everything
 before the port opens; the kept build only covers a run with nothing changed), the compile server answering a typed
-REPL line other than a quick call (it is compiled in full), an edit that removes or retypes an attribute, changes a
-signature or an enum taking the server's path (it goes `full`), the checks after the swap running beside the next
-answer instead of before it, an object default reaching the objects already made, a reload held while a
+REPL line that keeps a `var` or adds a typed function (it is compiled in full), an edit that removes or retypes an attribute, changes a
+signature or an enum taking the server's path (it goes `full`), an object default reaching the objects already made, a reload held while a
 `Concurrent` waits inside a function it swaps, reflection that follows a reload, a REPL `var` of a `union`, a `type`
 or a function, `load` of a file outside the program's folders, and the scratchpad REPL of a folder with no program.

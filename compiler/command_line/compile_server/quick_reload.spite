@@ -5,6 +5,9 @@ var outputs = Outputs(command_line)
 var no_model = Model.ProgramModel()
 var high = HighIntermediaryRepresentation.HighProgram(no_model)
 var raw_texts = Dictionary<String, String>()
+var plain_texts = Dictionary<String, String>()
+var written_lines = List<String>()
+var lowered_keys = List<String>()
 var file_digests = Dictionary<String, String>()
 var answer = List<String>()
 var changed_paths = List<String>()
@@ -92,7 +95,70 @@ func keep_the_session() {
 
 func keep_a_raw_text(built: HighIntermediaryRepresentation.HighFunction) {
     fallback is_the_programs(built)
-    raw_texts[built.function.key()] = masked_text(built)
+    var key = built.function.key()
+    raw_texts[key] = masked_text(built)
+    plain_texts[key] = plain_text(built)
+}
+
+# ../../../HOT_RELOAD.md#a-function-built-the-same-is-not-lowered-again
+func plain_text(built: HighIntermediaryRepresentation.HighFunction): String {
+    var printer = Printers.HighIntermediaryRepresentation.Printer(built)
+    var text = printer.text()
+    written_lines = List<String>()
+    note_the_lines_of(built.body)
+    var lines = written_lines.join(",")
+    return "{text}\nlines {lines}"
+}
+
+func note_the_lines_of(block: HighIntermediaryRepresentation.Statements.Block?) {
+    fallback block
+    written_lines.append("\{{block.line}")
+    block.statements.each(note_the_lines_of_a_statement)
+    written_lines.append("}")
+}
+
+func note_the_lines_of_a_statement(statement: Compiler.Statement) {
+    var line = statement.line.to_string()
+    written_lines.append(line)
+    switch statement {
+        HighIntermediaryRepresentation.Statements.If: note_the_lines_of_an_if(statement)
+        HighIntermediaryRepresentation.Statements.While: note_the_lines_of(statement.body)
+        HighIntermediaryRepresentation.Statements.Block: note_the_lines_of(statement)
+        HighIntermediaryRepresentation.Statements.Declare: return
+        HighIntermediaryRepresentation.Statements.Assign: return
+        HighIntermediaryRepresentation.Statements.Assign.Attribute: return
+        HighIntermediaryRepresentation.Statements.Assign.ThroughShape: return
+        HighIntermediaryRepresentation.Statements.Evaluate: return
+        HighIntermediaryRepresentation.Statements.Return: return
+        HighIntermediaryRepresentation.Statements.Stop: return
+    }
+}
+
+func note_the_lines_of_an_if(branch: HighIntermediaryRepresentation.Statements.If) {
+    note_the_lines_of(branch.then_branch)
+    note_the_lines_of(branch.else_branch)
+}
+
+# ../../../HOT_RELOAD.md#a-function-built-the-same-is-not-lowered-again
+func changed_once_built(
+    rebuilt: List<HighIntermediaryRepresentation.HighFunction>,
+): List<HighIntermediaryRepresentation.HighFunction> {
+    var changed = List<HighIntermediaryRepresentation.HighFunction>()
+    lowered_keys = List<String>()
+    var index = 0
+    while index < rebuilt.count() {
+        var built = rebuilt[index]
+        var key = built.function.key()
+        var before = plain_texts[key]
+        var is_changed_defaults = built.function.name == "_attribute_defaults" and changed_default_classes.contains(built.function.owner)
+        var is_same = before and not is_changed_defaults and before == plain_text(built)
+        if not is_same {
+            changed.append(built)
+            lowered_keys.append(key)
+        }
+        index = index + 1
+    }
+    return changed
 }
 
 func keep_a_digest(written: String) {
@@ -193,7 +259,8 @@ func answered(address: String): List<String> {
     if not lays_out_the_new_attributes() {
         return full(mismatch)
     }
-    write_the_reload(command_line.reload_host, rebuilt)
+    var changed = changed_once_built(rebuilt)
+    write_the_reload(command_line.reload_host, changed)
     var written = clock.now()
     var parsing = parsed - started
     var building = built - parsed
@@ -780,7 +847,7 @@ func checked_after_the_swap(): String {
     var proofs = Proofs()
     proofs.running = true
     checks_were_stopped = false
-    var slowest = 0
+    var slowest: Long = 0
     var slowest_name = ""
     var asked_path = command_line.beside_the_executable("compile_server_asks")
     var index = 0
@@ -848,17 +915,27 @@ func keeps_the_program_facts(
     fallback high.context.facts_asked.count() == facts_count
     mismatch = "{reached} calls, reads, writes or makes other things than before, and the new code makes a class the program never made"
     fallback high.context.made_classes.count() == made_count
-    var old_assignments = high.assignments
     var old_waits = high.waits
-    crash old_assignments
+    crash high.assignments
     crash old_waits
     var studies_started = clock.now()
-    var assignments = HighIntermediaryRepresentation.Assignments(high)
-    high.assignments = assignments
+    var written_before = writes_of(high.assignments, rebuilt)
+    var taken_before = high.assignments.taken_as_values.count()
+    var assignments = high.assignments
+    assignments.read_again(rebuilt)
     var assigned = clock.now()
-    var waits = HighIntermediaryRepresentation.Waits(high)
-    if waits.locks_any() {
-        waits.find_the_shared_loops(high, assignments)
+    var started_before = List<String>()
+    old_waits.started.each(started_before.append)
+    var touching_before = List<String>()
+    old_waits.touching.each(touching_before.append)
+    var waits = old_waits
+    if not keeps_what_waits(old_waits, assignments, rebuilt) {
+        old_waits.started = started_before
+        old_waits.touching = touching_before
+        waits = HighIntermediaryRepresentation.Waits(high)
+        if waits.locks_any() {
+            waits.find_the_shared_loops(high, assignments)
+        }
     }
     var waited = clock.now()
     var assigning = assigned - studies_started
@@ -868,15 +945,49 @@ func keeps_the_program_facts(
     studies_spent = "what calls write {assigning_milliseconds} ms, which functions wait {waiting_milliseconds} ms"
     var differing = waits_differ(old_waits, waits)
     if differing.is_empty() {
-        differing = writes_grow(old_assignments, assignments, rebuilt)
+        differing = writes_grow(written_before, taken_before, assignments, rebuilt)
     }
     if not differing.is_empty() {
-        high.assignments = old_assignments
         mismatch = "{reached} calls, reads, writes or makes other things than before, and {differing}"
         return false
     }
     high.waits = waits
     return true
+}
+
+# ../../../HOT_RELOAD.md#the-studies-read-only-the-rebuilt-functions-again
+func keeps_what_waits(
+    waits: HighIntermediaryRepresentation.Waits,
+    assignments: HighIntermediaryRepresentation.Assignments,
+    rebuilt: List<HighIntermediaryRepresentation.HighFunction>,
+): Boolean {
+    fallback waits.deferred_keys.count() == high.deferred_functions.count()
+    var index = 0
+    while index < rebuilt.count() {
+        var built = rebuilt[index]
+        var key = built.function.key()
+        var written = assignments.written_directly_by(key)
+        fallback not written.any(names_a_singleton)
+        fallback waits.keeps_its_answers_with(built)
+        index = index + 1
+    }
+    return true
+}
+
+func names_a_singleton(attribute_key: String): Boolean {
+    fallback not attribute_key.starts_with("[")
+    var parts = attribute_key.split(".")
+    if parts.count() < 2 {
+        return true
+    }
+    var last = parts.count() - 1
+    parts.remove_at(last)
+    var owner_key = parts.join(".")
+    var owner = high.model.class_named(owner_key)
+    if not owner {
+        return true
+    }
+    return owner.is_singleton
 }
 
 func waits_differ(before: HighIntermediaryRepresentation.Waits, after: HighIntermediaryRepresentation.Waits): String {
@@ -898,26 +1009,40 @@ func waits_differ(before: HighIntermediaryRepresentation.Waits, after: HighInter
     return ""
 }
 
+# ../../../HOT_RELOAD.md#the-studies-read-only-the-rebuilt-functions-again
+func writes_of(
+    assignments: HighIntermediaryRepresentation.Assignments,
+    rebuilt: List<HighIntermediaryRepresentation.HighFunction>,
+): Dictionary<String, List<String>> {
+    var found = Dictionary<String, List<String>>()
+    var index = 0
+    while index < rebuilt.count() {
+        var built = rebuilt[index]
+        var key = built.function.key()
+        if assignments.indices.contains(key) {
+            found[key] = written_by(assignments, key)
+        }
+        index = index + 1
+    }
+    return found
+}
+
 func writes_grow(
-    before: HighIntermediaryRepresentation.Assignments,
+    before: Dictionary<String, List<String>>,
+    taken_before: Integer,
     after: HighIntermediaryRepresentation.Assignments,
     rebuilt: List<HighIntermediaryRepresentation.HighFunction>,
 ): String {
-    var taken_before = before.taken_as_values
-    var taken_index = 0
-    while taken_index < after.taken_as_values.count() {
-        var taken = after.taken_as_values[taken_index]
-        if not taken_before.contains(taken) {
-            return "{taken} is now taken as a function value"
-        }
-        taken_index = taken_index + 1
+    if after.taken_as_values.count() > taken_before {
+        var taken = after.taken_as_values[taken_before]
+        return "{taken} is now taken as a function value"
     }
     var index = 0
     while index < rebuilt.count() {
         var built = rebuilt[index]
         var key = built.function.key()
-        if before.indices.contains(key) {
-            var written_before = written_by(before, key)
+        var written_before = before[key]
+        if written_before {
             var written_after = written_by(after, key)
             var written_index = 0
             while written_index < written_after.count() {
@@ -996,7 +1121,10 @@ func pairs_the_changed_trees(): Boolean {
         var owner = class_of_the_file(path)
         fallback owner
         var tree = parsed_again(path, kept_tree, owner)
-        fallback tree and shape_of(kept_tree) == shape_of(tree)
+        fallback tree
+        var kept_shape = shape_of(kept_tree)
+        var now_shape = shape_of(tree)
+        fallback kept_shape == now_shape or only_adds_private_attributes(kept_shape, now_shape)
         fresh_trees[path] = tree
         index = index + 1
     }
@@ -1017,6 +1145,8 @@ func pairs_the_changed_trees(): Boolean {
         crash tree
         var owner = class_of_the_file(path)
         crash owner
+        read_the_new_attributes(owner, tree)
+        skeletons[owner.key] = skeleton_of(owner)
         take_the_new_defaults(owner, tree)
         owner.file = tree
         index = index + 1
@@ -1175,6 +1305,42 @@ func kept_function_for(
         index = index + 1
     }
     return -1
+}
+
+# ../../../HOT_RELOAD.md#a-compile-server-translates-a-changed-body-alone
+func read_the_new_attributes(owner: Model.ClassModel, tree: AbstractSyntaxTree.Shapes.SourceFile) {
+    var index = 0
+    while index < tree.declarations.count() {
+        var declaration = tree.declarations[index]
+        if declaration.class == AbstractSyntaxTree.Shapes.Declarations.AttributeDeclaration {
+            read_a_new_attribute(owner, declaration)
+        }
+        index = index + 1
+    }
+}
+
+func read_a_new_attribute(
+    owner: Model.ClassModel,
+    declaration: AbstractSyntaxTree.Shapes.Declarations.AttributeDeclaration,
+) {
+    fallback not owner.attribute_named(declaration.name)
+    crash high.context
+    var reading = NameResolution.Reading(high.context.resolver.state)
+    var outer = reading.state.context
+    reading.state.context = owner
+    reading.read_attribute(declaration)
+    reading.state.context = outer
+    var key = "{owner.key}.{declaration.name}"
+    var added = owner.attribute_named(declaration.name)
+    crash added
+    kept_defaults[key] = default_text(added)
+    added_attribute_names.append(key)
+    if not added_attribute_classes.contains(owner.key) {
+        added_attribute_classes.append(owner.key)
+    }
+    if not changed_default_classes.contains(owner.key) {
+        changed_default_classes.append(owner.key)
+    }
 }
 
 func take_the_new_defaults(owner: Model.ClassModel, tree: AbstractSyntaxTree.Shapes.SourceFile) {
