@@ -57,7 +57,8 @@ and `List_of_Integer` in the instance `List_of_Integer`.
   template after the classes are filled, so a union is checked even in a template nothing mints.
 - A type that names nothing, `Symbol`, a removed form or a value known only at run time:
   `validators/name_resolution/unknown_type`.
-- An attribute whose type is not written and not read from its value: `validators/name_resolution/attribute_type`.
+- An attribute whose type is not written and not read from its value, naming the circle when it reads its own type:
+  `validators/name_resolution/attribute_type`.
 - What a template ranges over and which class it walks: `validators/name_resolution/template_range`.
 
 Each rule is handed what the resolver found (the class file, the owners, the member, `null` when nothing was found)
@@ -122,4 +123,7 @@ member is answered when the class is compiled.
   their parameters), a template's functions specialised for the `Model.TemplateBinding` their caller builds, and the
   ranges a template's parameters write.
 - `inference.spite`: the type of an expression written in a default or a constructor call, read without building it.
+- `default_types.spite`: the type of an attribute whose type is not written, read from the signatures its default calls
+  (constructors, functions' declared answers, other attributes, member and `[ ]` reads), and the circle when a default
+  reads its own type; a markup setter whose parameter `names_an_attributes_type` takes the type read here.
 - `place.spite`: where a message names a function, found only when a message is told.
