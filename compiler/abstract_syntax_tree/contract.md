@@ -17,7 +17,7 @@ The step from a file's text to its tree, once per class file.
   (`is_markup`). `StandingBraces` marks, right after parsing, a one-line `{value}` at the top of a constructor that
   writes tags (`is_a_brace`), which the printer keeps and the desugar attaches; `SourceLines` tells
   `Diagnostics.GeneratedLines` the source line of each generated line of a live piece, where an error is shown.
-- `default_guard`, `names`, `unused_names`, `switch_chain`: what a rule of `validators/abstract_syntax_tree` and its fix, or that rule alone, read in a tree; a rule's folder holds only the rule.
+- `default_guard`, `names`, `unused_names`: what a rule of `validators/abstract_syntax_tree` and its fix, or that rule alone, read in a tree; a rule's folder holds only the rule.
 
 The tree holds what was written and where; it decides no error (the rules of `validators/abstract_syntax_tree` do,
 `spelling` and `syntax` from the tokens and the kept pieces as soon as a file is lexed and parsed, and

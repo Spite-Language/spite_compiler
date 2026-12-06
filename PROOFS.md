@@ -3135,10 +3135,11 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
 
 - **Status**: built.
 - **Rule**: a `while` a member template already says, a chain of `if`s that is a `switch`, the same call opening
-  every branch, a switch that is a class test and a text that is one hole are refused, naming the short form
-  ([control_flow.md](../spite_documentation/control_flow.md)).
+  every branch, a switch that is a class test and a text that is one hole are rewritten to the short form where it
+  has one, and refused naming it otherwise ([control_flow.md](../spite_documentation/control_flow.md)).
 - **Lives in**: `validators/high_intermediary_representation/template_walk` (called from `loops.spite`),
-  `validators/abstract_syntax_tree/switch_chain`, `repeated_branch_call`, `switch_cases`, `lone_hole` (run by
+  `validators/high_intermediary_representation/switch_chain` (called from `ifs.spite`, where the compared value's
+  enum is known), `validators/abstract_syntax_tree/repeated_branch_call`, `switch_cases`, `lone_hole` (run by
   `proofs/rules_after_building`, reading whether the builder built each declared hole as text:
   `statements.spite`, `note_a_lone_hole`, so `'var shown = label'` is named for any text, an attribute or a call
   included).
