@@ -714,7 +714,19 @@ A static build opens no foreign library but `libc.so.6`, of which it carries `wr
 `_exit`, and every C library function the standard library's `linux` folder names that is one system call
 (`system_call_numbers`: `read`, `open`, `statx`, `getdents64`, `socket`, `poll`, `fork`, `execve`, `inotify_add_watch`,
 `getrandom` ...): `rcx` moved to `r10`, the call's number in `eax`, `syscall`, so it answers what the kernel answers,
-a negative error number where the C library answers -1, and the library tests for below zero, which both mean. What is not built (threads, signal handlers, hot reload) is a routine that writes why and ends the program.
+a negative error number where the C library answers -1, and the library tests for below zero, which both mean.
+
+What a Linux build cannot do is refused while compiling, never left to the run. Before emitting, `refusals.spite`
+walks the low program and hands each finding to `validators/command_line/linux_build`: a foreign function that is not
+one of those carried from `libc.so.6` (any other library, a callback into one), a thread started on its own (the
+alarm of a wait with a time limit), and a system routine the target has no answer for (`SystemRoutines.answers`).
+`validators/command_line/known_flag`'s `check_the_target` refuses `--hot-reload`, `--repl` and a run when the target
+is not the system the compiler itself was built for. The work the compiler spreads over threads runs on the thread that
+hands it over: the emitter writes `_pool_submit` as a call of the work's entry and the mark that it is done
+(`emit_the_submit_on_this_thread`), so `_pool_join` and `_scheduler_wait_for_a_helper` find it done and no worker
+starts. What the standard library leaves to each system and a Linux build lacks (files, sockets, processes, time
+zones ...) is refused by the library's `linux` folder itself, with a `crash` on a private `Build` field that is false.
+Signal handlers (a native fault's report) are not built: the kernel ends the program with its signal.
 
 ## What the compiler writes itself
 
