@@ -323,6 +323,18 @@ every function whose lowered digest the program already runs and keeps every fun
 does (`Outputs.written_reload`). A changed body therefore reloads without building, proving or lowering the rest of
 the program. Anything else is answered `full`.
 
+## The program asks the compile server itself
+
+A running `--hot-reload` program asks the resident compile server directly (spite_compiler#753, D3943): on a save or a
+typed line, `Spite.HotReload.asked_the_server` reads the server's port from `<program>.compile_server`, writes
+`<program>.compile_server_asks` (so running checks stop) and sends `program <address>` over a `Tcp.Client`. The server
+does what the relay compiler did before it: a line that only calls a function is answered `unchanged` with its call
+file and its `session value`/`session reads` (`QuickCall.asks`), a session that loads a file answers `full`, a typed
+line is taken by the server, and every answer line comes back on the connection up to `end`; the program swaps as
+before. No `cmd.exe` and no second compiler start per save, so a save no longer depends on the console the program
+was started from (spite_compiler#739). An answer of `full`, or no server listening yet (the first start, a server
+starting again after a `full`), compiles in a compiler the program starts as before.
+
 ## A compile server answers a typed line
 
 A typed REPL line that is not a quick call is answered by the server too. The client asks `reload <address>
