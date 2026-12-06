@@ -147,6 +147,9 @@ which is the line, `var line_value = <line>` and `return "{line_value}"` for an 
 each `var` declared at its top for anything else. An expression that answers nothing is run as a statement there.
 The compile's answer tells the type of each such `var` (`session var\t<name>\t<type>`, `outputs/session_facts.spite`),
 which the console writes into the next session. A line that does not compile leaves the session file as it was.
+What each call may write counts `run_line` as writing anything (`Assignments.is_the_typed_line`): a later line may
+write any attribute at a check point, so no code is built on the line written now writing less, and the compile
+server can answer the next line without the program's facts growing.
 
 Without the watcher a line is compiled against the files as the program loaded them: a program file whose digest
 differs from the manifest's, and that the line does not `load`, refuses the line, naming the file.
@@ -308,7 +311,7 @@ typed`; the server reads the session, writes `Spite.Session` from it again (`Bui
 `session.spite` is the one the server built (the same kept `var`s and typed functions), the line keeps no `var`, and
 it loads no file, it parses the new `typed_lines.spite` alone, pairs `run_line` with the kept one and translates it
 as a changed body (`QuickReload.took_the_typed_line`). The answer carries the line's `session value` as a full compile's
-does. Any other line (a `var` kept for later lines, a new typed function, a `load`) is answered `full` and compiled as
+does; an answer to a save or a quick call carries none, though the kept `run_line` is the last typed line's. Any other line (a `var` kept for later lines, a new typed function, a `load`) is answered `full` and compiled as
 before. A typed line follows the rules of a save: it runs right after the swap, and the checks after the swap prove
 it beside the rest of the program.
 
@@ -319,7 +322,8 @@ whole-program answers stay. What each call may write is kept between answers: th
 functions again into the kept study (`Assignments.read_again`: each one's calls and writes take the place of the
 old ones, and every reach is worked out afresh when asked), instead of reading every body of the program. Which
 functions wait is kept the same way (`Waits.keeps_its_answers_with`): a rebuilt function that no started work
-reaches (no `start`, no `Parallel`, no function value), that starts and hands on nothing new, writes no singleton's
+reaches (through `start`, `Parallel` or a function value a started function calls), that takes no function as a
+value, starts and hands on nothing new, writes no singleton's
 attribute itself and waits exactly when it waited before cannot change which functions wait or which singletons are
 locked, shared, atomic or steady, so the kept study takes its new calls and nothing else is studied. Any other
 rebuilt function has the whole program studied again, as before.
@@ -328,7 +332,9 @@ rebuilt function has the whole program studied again, as before.
 
 The server builds again every function of a changed file, but lowers only those whose built code changed: the
 printed high representation with its constants, and the line of every statement, compared with what the server
-kept (`QuickReload.changed_once_built`). The log's `lowered` line names them. A save that changes one function of a
+kept (`QuickReload.changed_once_built`). The log's `lowered` line names them. An answer that changes a default or
+adds an attribute lowers every function it built again, since what a function's code holds then rests on more than
+its own text (the range a default gives an attribute nothing writes, the new layout). A save that changes one function of a
 file therefore lowers that function alone; a function whose lines moved is lowered again, so its place table stays
 right.
 
@@ -379,4 +385,8 @@ before the port opens; the kept build only covers a run with nothing changed), t
 REPL line that keeps a `var` or adds a typed function (it is compiled in full), an edit that removes or retypes an attribute, changes a
 signature or an enum taking the server's path (it goes `full`), an object default reaching the objects already made, a reload held while a
 `Concurrent` waits inside a function it swaps, reflection that follows a reload, a REPL `var` of a `union`, a `type`
-or a function, `load` of a file outside the program's folders, and the scratchpad REPL of a folder with no program.
+or a function, `load` of a file outside the program's folders, the scratchpad REPL of a folder with no program, a
+REPL line held until what it reads is set (#738), a crashing line or swap that leaves the program running (#742),
+the studies kept for a rebuilt function that takes a function as a value (it studies which functions wait again,
+about 2.4 s on Theseus), and the lowering of an answer (about 0.9 s on Theseus, mostly the routines the lowering
+writes for the whole program).

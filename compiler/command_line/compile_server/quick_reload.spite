@@ -8,6 +8,7 @@ var raw_texts = Dictionary<String, String>()
 var plain_texts = Dictionary<String, String>()
 var written_lines = List<String>()
 var lowered_keys = List<String>()
+var first_lowered_change = ""
 var file_digests = Dictionary<String, String>()
 var answer = List<String>()
 var changed_paths = List<String>()
@@ -103,6 +104,7 @@ func keep_a_raw_text(built: HighIntermediaryRepresentation.HighFunction) {
 # ../../../HOT_RELOAD.md#a-function-built-the-same-is-not-lowered-again
 func plain_text(built: HighIntermediaryRepresentation.HighFunction): String {
     var printer = Printers.HighIntermediaryRepresentation.Printer(built)
+    printer.renames_locals = true
     var text = printer.text()
     written_lines = List<String>()
     note_the_lines_of(built.body)
@@ -139,19 +141,40 @@ func note_the_lines_of_an_if(branch: HighIntermediaryRepresentation.Statements.I
     note_the_lines_of(branch.else_branch)
 }
 
+func first_changed_line(key: String, before: String, now: String): String {
+    var before_lines = before.split("\n")
+    var now_lines = now.split("\n")
+    var index = 0
+    while index < before_lines.count() and index < now_lines.count() {
+        var was = before_lines[index]
+        var became = now_lines[index]
+        if was != became {
+            return "{key}: {was} -> {became}"
+        }
+        index = index + 1
+    }
+    return "{key}: the length changed"
+}
+
 # ../../../HOT_RELOAD.md#a-function-built-the-same-is-not-lowered-again
 func changed_once_built(
     rebuilt: List<HighIntermediaryRepresentation.HighFunction>,
 ): List<HighIntermediaryRepresentation.HighFunction> {
     var changed = List<HighIntermediaryRepresentation.HighFunction>()
     lowered_keys = List<String>()
+    first_lowered_change = ""
+    var keeps_the_facts = changed_default_classes.is_empty()
     var index = 0
     while index < rebuilt.count() {
         var built = rebuilt[index]
         var key = built.function.key()
         var before = plain_texts[key]
         var is_changed_defaults = built.function.name == "_attribute_defaults" and changed_default_classes.contains(built.function.owner)
-        var is_same = before and not is_changed_defaults and before == plain_text(built)
+        var now = plain_text(built)
+        var is_same = keeps_the_facts and before and not is_changed_defaults and before == now
+        if not is_same and before and first_lowered_change.is_empty() {
+            first_lowered_change = first_changed_line(key, before, now)
+        }
         if not is_same {
             changed.append(built)
             lowered_keys.append(key)
@@ -234,8 +257,11 @@ func answered(address: String): List<String> {
     crash high.context
     var facts_count = high.context.facts_asked.count()
     var made_count = high.context.made_classes.count()
+    var literal_count = high.context.literal_sites.count()
     gathering.goes_on = true
     var rebuilt = rebuilt_functions()
+    var literals = Proofs.LiteralConversions.Proof()
+    literals.prove_the_new(high.context, literal_count)
     gathering.goes_on = false
     var built = clock.now()
     if gathering.has_found_something() {
@@ -261,6 +287,9 @@ func answered(address: String): List<String> {
     }
     var changed = changed_once_built(rebuilt)
     write_the_reload(command_line.reload_host, changed)
+    if not takes_the_line {
+        answer = answer.filter(is_not_of_the_session)
+    }
     var written = clock.now()
     var parsing = parsed - started
     var building = built - parsed
@@ -317,6 +346,11 @@ func took_the_typed_line(): Boolean {
     symbols.typed_texts[typed_path] = typed_text
     fresh_typed_tree = tree
     return true
+}
+
+# ../../../HOT_RELOAD.md#a-compile-server-answers-a-typed-line
+func is_not_of_the_session(line: String): Boolean {
+    return not line.starts_with("session ")
 }
 
 func answers_in_full(told: List<String>): Boolean {
@@ -942,7 +976,11 @@ func keeps_the_program_facts(
     var waiting = waited - assigned
     var assigning_milliseconds = assigning.total('milliseconds')
     var waiting_milliseconds = waiting.total('milliseconds')
-    studies_spent = "what calls write {assigning_milliseconds} ms, which functions wait {waiting_milliseconds} ms"
+    var waits_study = "kept"
+    if waits !== old_waits {
+        waits_study = "studied again because {studies_spent}"
+    }
+    studies_spent = "what calls write {assigning_milliseconds} ms, which functions wait {waiting_milliseconds} ms, {waits_study}"
     var differing = waits_differ(old_waits, waits)
     if differing.is_empty() {
         differing = writes_grow(written_before, taken_before, assignments, rebuilt)
@@ -961,21 +999,25 @@ func keeps_what_waits(
     assignments: HighIntermediaryRepresentation.Assignments,
     rebuilt: List<HighIntermediaryRepresentation.HighFunction>,
 ): Boolean {
+    studies_spent = "a call is deferred"
     fallback waits.deferred_keys.count() == high.deferred_functions.count()
     var index = 0
     while index < rebuilt.count() {
         var built = rebuilt[index]
         var key = built.function.key()
         var written = assignments.written_directly_by(key)
+        studies_spent = "{key} writes a singleton's attribute itself"
         fallback not written.any(names_a_singleton)
-        fallback waits.keeps_its_answers_with(built)
+        var keeps = waits.keeps_its_answers_with(built)
+        studies_spent = waits.kept_answers_because
+        fallback keeps
         index = index + 1
     }
     return true
 }
 
 func names_a_singleton(attribute_key: String): Boolean {
-    fallback not attribute_key.starts_with("[")
+    fallback not attribute_key.starts_with("[") and attribute_key != "*"
     var parts = attribute_key.split(".")
     if parts.count() < 2 {
         return true
@@ -991,25 +1033,44 @@ func names_a_singleton(attribute_key: String): Boolean {
 }
 
 func waits_differ(before: HighIntermediaryRepresentation.Waits, after: HighIntermediaryRepresentation.Waits): String {
-    if differ(before.resumable, after.resumable) {
-        return "which functions wait changed"
+    var found = difference("which functions wait", before.resumable, after.resumable)
+    found = found_or(found, "which singletons are locked", before.locked, after.locked)
+    found = found_or(found, "what touches a locked singleton", before.touching, after.touching)
+    found = found_or(found, "which singletons are shared", before.shared_singletons, after.shared_singletons)
+    found = found_or(found, "which classes are shared", before.shared_classes, after.shared_classes)
+    found = found_or(found, "which singletons are atomic", before.atomic_singletons, after.atomic_singletons)
+    found = found_or(found, "which singletons are steady", before.steady_singletons, after.steady_singletons)
+    found = found_or(found, "which calls are deferred", before.deferred_keys, after.deferred_keys)
+    found = found_or(found, "what runs in parallel", before.reached_in_parallel, after.reached_in_parallel)
+    found = found_or(found, "the work the program starts", before.started, after.started)
+    return found
+}
+
+func found_or(found: String, what: String, before: List<String>, after: List<String>): String {
+    fallback found.is_empty()
+    return difference(what, before, after)
+}
+
+func difference(what: String, before: List<String>, after: List<String>): String {
+    var index = 0
+    while index < after.count() {
+        var item = after[index]
+        if not before.contains(item) {
+            return "{what} changed ({item} now)"
+        }
+        index = index + 1
     }
-    var locks_differ = differ(before.locked, after.locked) or differ(before.touching, after.touching)
-    var shared_differ = differ(before.shared_singletons, after.shared_singletons) or differ(before.shared_classes, after.shared_classes)
-    var atomic_differ = differ(before.atomic_singletons, after.atomic_singletons)
-    var steady_differ = differ(before.steady_singletons, after.steady_singletons)
-    if locks_differ or shared_differ or atomic_differ or steady_differ {
-        return "which singletons are locked or shared changed"
-    }
-    var deferred_differ = differ(before.deferred_keys, after.deferred_keys)
-    var parallel_differ = differ(before.reached_in_parallel, after.reached_in_parallel)
-    if deferred_differ or parallel_differ or differ(before.started, after.started) {
-        return "the work the program starts changed"
+    index = 0
+    while index < before.count() {
+        var item = before[index]
+        if not after.contains(item) {
+            return "{what} changed ({item} no longer)"
+        }
+        index = index + 1
     }
     return ""
 }
 
-# ../../../HOT_RELOAD.md#the-studies-read-only-the-rebuilt-functions-again
 func writes_of(
     assignments: HighIntermediaryRepresentation.Assignments,
     rebuilt: List<HighIntermediaryRepresentation.HighFunction>,
@@ -1042,7 +1103,7 @@ func writes_grow(
         var built = rebuilt[index]
         var key = built.function.key()
         var written_before = before[key]
-        if written_before {
+        if written_before and not written_before.contains("*") {
             var written_after = written_by(after, key)
             var written_index = 0
             while written_index < written_after.count() {
@@ -1072,21 +1133,6 @@ func written_by(assignments: HighIntermediaryRepresentation.Assignments, key: St
         index = index + 1
     }
     return written
-}
-
-func differ(before: List<String>, after: List<String>): Boolean {
-    if before.count() != after.count() {
-        return true
-    }
-    var index = 0
-    while index < after.count() {
-        var item = after[index]
-        if not before.contains(item) {
-            return true
-        }
-        index = index + 1
-    }
-    return false
 }
 
 # ../../../HOT_RELOAD.md#a-compile-server-translates-a-changed-body-alone
