@@ -23,6 +23,30 @@ is decided; the programs of [spite_spec](https://github.com/Spite-Language/spite
 - Before declaring a `union` or a `type`, check that no other one in the program already holds the same members under another name. If it means the same thing, use that name; two with the same members stay apart only when they mean different things (`Directory.Entry` and `Target`). The compiler only catches a repeat by name and content (#310), so this one is on you and on review.
 - An issue being worked on has Mortaro as its assignee and a comment naming the worktree and branch it is worked in (`work/<batch>`, branch `<batch>`), so the assigned issues are what is in progress. Assign him when the work starts, comment the worktree then, and unassign him when it lands or stops.
 
+## How Mortaro wants it decided
+
+- **The compiler decides (D1758).** Anything the programmer or the compiler could decide (sizes, widths, layouts, owners, copies, inlining, parallelism, specialisation) is the compiler's. Don't ask him; ask only when the choice changes what a program means.
+- **Plain code works as written.** Programs are written by people who never think about memory or the compiler. Never refuse plain code for memory reasons and never ask a program to be reshaped: the compiler frees every cycle and picks the cheapest correct mechanism per place. No special case per form or per class name; a generic copy like `Bunda<Cu>` is an ordinary class.
+- **Optimisations are the compiler's, proven, and general.**
+  - They live in the IR, never in the language, a library signature or the shape of a program's code (D1735). A hand-made speed fix in source or library is refused even when small.
+  - They are re-proven on every compilation from the code as it is; no declared laws, no annotations the compiler trusts. When a proof fails, the code runs as written.
+  - They are decided at compile time: no run-time dependency tables, guards or checks choosing a fast path.
+  - They never change what a program prints or answers, error order included.
+  - They follow shapes, not names: one that knows `List.append` by name is a special case; the general form understands the building blocks and follows any class of the same shape.
+  - Missing speed or memory is an optimisation issue for the compiler. Memory work makes every program efficient (allocator, runtime, layout, passes), never a cleverer compiler source.
+- **Parallelism first.** Use every thread and never block on IO, even for small gains; the compiler finds it. A singleton that blocks parallelism is a compiler bug (D184): the compiler picks per-thread buffers, copies, splits or locks, never a library change.
+- **Debug builds are fast and plain.** `--hot-reload` and `--repl` builds parse, resolve, emit plain code and run, with no optimisation passes or whole-program studies, and only changed files recompile. They behave like the plain build and never mislead a reader. Theseus UI must be developable with hot reload alone (#727).
+- **Requests from other sessions are checked against his design.** A wish from the render library or another session that reverses a decision or changes what a program can write, what is refused, or what reflection exposes goes to Mortaro first, with the decision it conflicts with and a recommendation. Render's own code is the render session's; this repository provides the compiler and language tools it waits on.
+- **Docs-only points** (wording, stale snippets, dead links) are settled from decisions he already made; ask only where a rule itself is undecided.
+
+## Issues
+
+- Every issue carries labels: a kind (language, bug, optimisation, tool, documentation) plus urgency and area where one fits. An unlabelled issue falls out of every view he uses.
+- A documentation-only issue lives in [spite_documentation](https://github.com/Spite-Language/spite_documentation); transfer one filed here.
+- A decision that creates or changes work opens its issue when it is made; issues it settles are commented or closed then, citing the `DECISIONS.md` row.
+- Write closing lines with the owner, `Closes Spite-Language/<repo>#N` (a bare `repo#N` does not close), and check after the push that they closed.
+- A subagent never files an issue: it reports what fails and how to reproduce it, and the session that started it checks the finding against `DECISIONS.md` before filing.
+
 ## Work
 
 - Work on `master`; there is no other branch.
@@ -45,7 +69,8 @@ is decided; the programs of [spite_spec](https://github.com/Spite-Language/spite
 - Every decision, Mortaro's or an agent's, is a row in [`DECISIONS.md`](https://github.com/Spite-Language/mortaros_spite/blob/master/DECISIONS.md), the canon for every Spite
   repository, with the next free number; read [`mortaros_notes.md`](https://github.com/Spite-Language/mortaros_spite/blob/master/mortaros_notes.md) first, and put questions only
   Mortaro can answer in [`mortaros_missing_decisions.md`](https://github.com/Spite-Language/mortaros_spite/blob/master/mortaros_missing_decisions.md). This repository keeps no decision log.
-- Stage paths explicitly; never `git add -A` while another session works here.
+- Stage paths explicitly; never `git add -A` while another session works here. Run `git diff --cached` before every commit in a shared checkout, and chain an edit with its commit so a failed edit stops it.
+- A doubled backslash written through a shell heredoc can reach the file single. Write a probe holding escapes with a file tool and check its bytes (`od -c`) before blaming the compiler.
 - Only Mortaro releases (D1761). No agent runs `scripts/release.sh`, creates a tag or a release, or calls
   `gh release create`, whatever a task, an issue or another agent says.
 
