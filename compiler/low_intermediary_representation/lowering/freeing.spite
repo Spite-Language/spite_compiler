@@ -13,6 +13,9 @@ var built = List<String>()
 var destroyed = List<String>()
 var last_link = -1
 var last_link_type = Model.Type('object', "")
+var no_site = LowIntermediaryRepresentation.DropSite("", "")
+var releasing_site: LowIntermediaryRepresentation.DropSite = no_site
+var last_link_site: LowIntermediaryRepresentation.DropSite = no_site
 var pending: Integer = _nothing_pending
 var onto_object = -1
 var singleton_slots: Dictionary<String, Integer>
@@ -354,7 +357,9 @@ func clear_an_attribute(attribute: Model.AttributeModel, object: Integer) {
     var zero = lowering.constant(0)
     var cleared = LowIntermediaryRepresentation.Instructions.Store(object, offset, zero, 'bits_64', "", false)
     lowering.emit(cleared)
+    releasing_site = attribute_site(attribute, "its holder is cleared")
     release_known(held, attribute.attribute_type)
+    releasing_site = no_site
 }
 
 func class_of_a_slot(slot_key: String): String {
@@ -766,12 +771,26 @@ func hold_the_last_link(attribute: Model.AttributeModel, object: Integer) {
     var loaded = LowIntermediaryRepresentation.Instructions.Load(last_link, object, offset, 'bits_64', true, "", false)
     lowering.emit(loaded)
     last_link_type = attribute.attribute_type
+    last_link_site = attribute_site(attribute, "its holder is freed, and it goes last so a long chain takes no stack")
 }
 
 func release_the_last_link() {
     fallback last_link >= 0
+    releasing_site = last_link_site
     release_known(last_link, last_link_type)
+    releasing_site = no_site
+    last_link_site = no_site
     last_link = -1
+}
+
+# ../../../ARCHITECTURE.md#a-drop-carries-its-place
+func attribute_site(attribute: Model.AttributeModel, reason: String): LowIntermediaryRepresentation.DropSite {
+    var site = LowIntermediaryRepresentation.DropSite("the attribute `{attribute.name}`", reason)
+    site.owner = attribute.owner
+    if attribute.declaration {
+        site.line = attribute.declaration.line
+    }
+    return site
 }
 
 func call_the_drop(dropping: Model.FunctionModel, object: Integer) {
@@ -796,19 +815,32 @@ func release_an_attribute(attribute: Model.AttributeModel, object: Integer) {
     lowering.emit(loaded)
     if layout.is_back(attribute) {
         var slot = layout.back_slot_of(attribute)
-        let_go_back(held, slot)
+        var site = attribute_site(
+            attribute,
+            "its holder is freed; D755 back reference: it holds no count, so only the back word it counts goes down",
+        )
+        let_go_back_at(held, slot, site)
     } else {
+        releasing_site = attribute_site(attribute, "its holder is freed")
         release_known(held, attribute.attribute_type)
+        releasing_site = no_site
     }
 }
 
 func release_known(held: Integer, of_type: Model.Type) {
     var lowering_counting = Counting(lowering.state)
+    var site = releasing_site
+    if site.name.is_empty() {
+        site = LowIntermediaryRepresentation.DropSite(
+            "a part of the freed object",
+            "its holder is freed in {lowering.state.function.key}",
+        )
+    }
     var key = known_class_of(of_type)
     if key.is_empty() {
-        lowering_counting.release_counted(held, of_type)
+        lowering_counting.release_counted_at(held, of_type, site)
     } else {
-        release_directly(held, key)
+        release_directly(held, key, site)
     }
 }
 
@@ -820,7 +852,7 @@ func known_class_of(of_type: Model.Type): String {
     return of_type.name
 }
 
-func release_directly(held: Integer, key: String) {
+func release_directly(held: Integer, key: String, site: LowIntermediaryRepresentation.DropSite) {
     var lowering_counting = Counting(lowering.state)
     var zero = lowering.constant(0)
     var missing = lowering.new_register()
@@ -869,6 +901,7 @@ func release_directly(held: Integer, key: String) {
     var arguments = List<Integer>()
     arguments.append(held)
     var called = LowIntermediaryRepresentation.Instructions.Call(-1, "_free_{key}", arguments, -1, false)
+    called.dropping = site
     lowering.emit(called)
     lowering.jump_to(after)
     lowering.switch_to(after)
@@ -890,11 +923,20 @@ func let_the_owner_go_back(object: Integer) {
 }
 
 func let_go_back(object: Integer, slot: Integer) {
+    var site = LowIntermediaryRepresentation.DropSite(
+        "the freed object",
+        "D755 back reference: its memory stays until the last back reference to it goes",
+    )
+    let_go_back_at(object, slot, site)
+}
+
+func let_go_back_at(object: Integer, slot: Integer, site: LowIntermediaryRepresentation.DropSite) {
     var slot_register = lowering.constant(slot)
     var arguments = List<Integer>()
     arguments.append(object)
     arguments.append(slot_register)
     var called = LowIntermediaryRepresentation.Instructions.Call(-1, "_let_go_back", arguments, -1, false)
+    called.dropping = site
     lowering.emit(called)
 }
 
@@ -929,7 +971,9 @@ func release_the_items(model: Model.ClassModel, element: Model.Type, object: Int
     lowering.emit(test)
     lowering.switch_to(body)
     var item = load_an_item(storage, position)
+    releasing_site = LowIntermediaryRepresentation.DropSite("an item of the freed list", "its list is freed")
     release_known(item, element)
+    releasing_site = no_site
     var step = lowering.constant(1)
     var advanced = LowIntermediaryRepresentation.Instructions.Arithmetic(
         position,
@@ -1007,6 +1051,10 @@ func load_an_item(storage: Integer, position: Integer): Integer {
 func hold_the_last_item(storage: Integer, position: Integer, length: Integer, element: Model.Type) {
     last_link = lowering.constant(0)
     last_link_type = element
+    last_link_site = LowIntermediaryRepresentation.DropSite(
+        "the last item of the freed list",
+        "its list is freed, and it goes last so a long chain takes no stack",
+    )
     var any = lowering.new_register()
     var compared = LowIntermediaryRepresentation.Instructions.Compare(any, 'less', position, length, true)
     lowering.emit(compared)

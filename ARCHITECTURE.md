@@ -1095,6 +1095,23 @@ answer walk followed one template, never a second.
 - A class whose only memory is a room of at most 8 bytes, and nothing else, is a number: its value travels in a
   register (`Integer`, `Boolean`, ...), and its room is materialised in the frame when its bytes are read.
 
+### A drop carries its place
+
+Every `_release`, retain and `free` the lowering writes carries a `LowIntermediaryRepresentation.DropSite`
+(spite_compiler#692): the line of the statement it is written for, the name it drops (a local, a parameter, an
+attribute, or `a made <class>` for a temporary) and why it happens there: the end of its scope, the function
+returning, an overwrite, a hidden name, the last use, or a proof (D2595's cleared closing slot, D755's back reference,
+D2690's held-back owner, a cycle suspect or drop point). `Counting` makes them (`drop_site`) and `emit` gives any left
+without one a plain one; `Freeing` names the attribute its holder lets go, at the attribute's line. A pass that turns a
+drop into others hands the site on (`released_in_place` to `_free_by_class` and `_cycle_let_go`), and one that proves a
+drop away records it on the function's `proven_drops` (`object_placement` for the frame and registers, the lowering for
+an unreached holder and a value handed uncounted to its keeper). A function `identical_functions` folds into another
+keeps its own sites on the program's `folded_functions`, so a class whose free function another class's replaced still
+lists its attributes' drops at their lines. `--low-ir` prints each as `| site: ...` and each proven
+one as `proven, no drop written: ...`; `--optimization-report` lists those of the program's own files under "Drop
+places". The sites are read only by those printers: no pass decides anything from them, so the program built is the
+same with or without them.
+
 ### The list let go at exit
 
 A singleton and a reflection object each have a slot of state (`singleton.<class>`, `singleton.<kind>:<name>`): the

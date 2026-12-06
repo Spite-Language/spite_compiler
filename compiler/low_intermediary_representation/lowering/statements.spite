@@ -88,6 +88,7 @@ func lower_declare(declare: HighIntermediaryRepresentation.Statements.Declare) {
     var value = lower_a_declared_value(declare)
     var register = lowering.new_register()
     state.locals[declare.name] = register
+    state.register_names[register] = declare.name
     var borrowed = is_a_borrowed_local(declare, value)
     if not borrowed {
         counting.kept(value, declare.declared_type)
@@ -148,7 +149,7 @@ func let_go_of_the_hidden(hidden: String) {
     var at = innermost.index_of(register)
     fallback at
     innermost.remove_at(at)
-    counting.release_held(register)
+    counting.release_held_because(register, "a new declaration of its name hides it")
 }
 
 # ../../../OPTIMIZATIONS.md#a-name-holding-an-item-or-an-attribute-is-not-counted
@@ -517,7 +518,7 @@ func lower_assign(assign: HighIntermediaryRepresentation.Statements.Assign) {
     lowering.emit(copied)
     if lowering.is_a_pointer(assigned_type) {
         counting.settle_before_letting_go(old, assigned_type)
-        counting.release_counted(old, assigned_type)
+        counting.release_overwritten(old, assigned_type, "`{assign.name}`")
     }
     var presence = state.local_presences[assign.name]
     fallback presence
@@ -581,6 +582,9 @@ func lower_an_attribute_store(assign: HighIntermediaryRepresentation.Statements.
     }
     if not fresh and closes_a_cycle(assign) {
         suspect_the_holder(object.value)
+    }
+    if not fresh and assign.closes_no_cycle and state.program.collects_cycles {
+        note_an_unreached_holder(object.value)
     }
     var value = kept_value
     bind_the_foreign_names(assign.attribute, value.value)
@@ -727,7 +731,7 @@ func store_an_attribute(object: Integer, attribute: Model.AttributeModel, value:
     lowering.emit(stored)
     if lowering.is_a_pointer(attribute_type) {
         counting.settle_before_letting_go(old, attribute_type)
-        counting.release_counted(old, attribute_type)
+        counting.release_overwritten(old, attribute_type, "the attribute `{attribute.name}`")
     }
     fallback lowering.is_a_nullable_scalar(attribute_type)
     var presence_offset = state.layout.presence_offset_of(attribute)
@@ -756,20 +760,26 @@ func store_a_back_reference(object: Integer, attribute: Model.AttributeModel, va
     var stored = LowIntermediaryRepresentation.Instructions.Store(object, offset, value.value, 'bits_64', "", false)
     lowering.emit(stored)
     var slot = state.layout.back_slot_of(attribute)
-    count_back(value.value, slot, "_point_back")
+    var pointing = "D755 back reference: it points back without a count, so only its back word goes up"
+    count_back(value.value, slot, "_point_back", attribute.name, pointing)
     if value.owned {
         counting.release(value.value)
     }
-    count_back(old, slot, "_let_go_back")
+    var letting_go = "overwritten; D755 back reference: it held no count, so only its back word goes down"
+    count_back(old, slot, "_let_go_back", attribute.name, letting_go)
 }
 
-func count_back(object: Integer, slot: Integer, helper: String) {
+func count_back(object: Integer, slot: Integer, helper: String, attribute_name: String, reason: String) {
     var lowering = FunctionLowering(state)
     var slot_register = lowering.constant(slot)
     var arguments = List<Integer>()
     arguments.append(object)
     arguments.append(slot_register)
     var called = LowIntermediaryRepresentation.Instructions.Call(-1, helper, arguments, -1, false)
+    var counting = Counting(state)
+    var site = counting.drop_site(object, null, reason)
+    site.name = "the back reference `{attribute_name}`"
+    called.dropping = site
     lowering.emit(called)
 }
 
@@ -886,7 +896,7 @@ func store_in_place(object: Integer, attribute: Model.AttributeModel, value: Low
     var stored = LowIntermediaryRepresentation.Instructions.Store(object, offset, value.value, width, "", false)
     lowering.emit(stored)
     fallback lowering.is_a_pointer(value_type)
-    counting.release_counted(old, value_type)
+    counting.release_overwritten(old, value_type, "the attribute `{attribute.name}`")
 }
 
 func lower_evaluate(evaluate: HighIntermediaryRepresentation.Statements.Evaluate) {
@@ -1166,5 +1176,22 @@ func suspect_the_holder(holder: Integer) {
     var arguments = List<Integer>()
     arguments.append(holder)
     var suspected = LowIntermediaryRepresentation.Instructions.Call(-1, "_cycle_suspect", arguments, -1, false)
+    var counting = Counting(state)
+    suspected.dropping = counting.drop_site(
+        holder,
+        null,
+        "a store into it may close a cycle: it is handed to the cycle collector as a suspect",
+    )
     lowering.emit(suspected)
+}
+
+# ../../../OPTIMIZATIONS.md#a-store-into-an-object-no-object-holds-closes-no-cycle
+func note_an_unreached_holder(holder: Integer) {
+    var counting = Counting(state)
+    var proven = counting.drop_site(
+        holder,
+        null,
+        "unreached holder: no object holds it, so a store into it closes no cycle and it is no suspect",
+    )
+    state.function.proven_drops.append(proven)
 }

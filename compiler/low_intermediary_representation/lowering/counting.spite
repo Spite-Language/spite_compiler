@@ -1,6 +1,11 @@
 var _free_of_suspects = 1
 var _frames_only = 2
 var _both_marks = 3
+var _kept = "kept: a second place holds it"
+var _last_use = "its last use: nothing keeps it"
+var _read_through = "its last use: the statement that read it is done"
+var _scope_end = "the end of its scope"
+var _returns = "the function returns"
 var state = FunctionLoweringState()
 
 func Counting(starting_state: FunctionLoweringState) {
@@ -18,6 +23,7 @@ func retain(register: Integer) {
     var lowering = FunctionLowering(state)
     var is_atomic = not state.counts_alone
     var retained = LowIntermediaryRepresentation.Instructions.Retain(register, is_atomic)
+    retained.dropping = drop_site(register, null, _kept)
     lowering.emit(retained)
 }
 
@@ -26,16 +32,33 @@ func retain_counted(register: Integer, of_type: Model.Type) {
     var lowering = FunctionLowering(state)
     var is_atomic = not counts_plainly(of_type)
     var retained = LowIntermediaryRepresentation.Instructions.Retain(register, is_atomic)
+    retained.dropping = drop_site(register, of_type, _kept)
     lowering.emit(retained)
 }
 
 func release_counted(register: Integer, of_type: Model.Type) {
+    var site = drop_site(register, of_type, _last_use)
+    release_counted_at(register, of_type, site)
+}
+
+func release_overwritten(register: Integer, of_type: Model.Type, name: String) {
+    var site = drop_site(register, of_type, "overwritten: its holder takes a new value")
+    if not name.is_empty() {
+        site.name = name
+    }
+    release_counted_at(register, of_type, site)
+}
+
+func release_counted_at(register: Integer, of_type: Model.Type, site: LowIntermediaryRepresentation.DropSite) {
     var lowering = FunctionLowering(state)
     var arguments = List<Integer>()
     arguments.append(register)
     var plainly = counts_plainly(of_type)
     var released = LowIntermediaryRepresentation.Instructions.Call(-1, "_release", arguments, -1, plainly)
     released.frees_no_suspect = holds_no_suspect(of_type)
+    var counted = count_clause(released.frees_no_suspect)
+    site.reason = "{site.reason}{counted}"
+    released.dropping = site
     lowering.emit(released)
 }
 
@@ -163,15 +186,24 @@ func counts_plainly(of_type: Model.Type): Boolean {
 }
 
 func release_held(register: Integer) {
+    release_held_because(register, _scope_end)
+}
+
+func release_held_because(register: Integer, reason: String) {
     var statements = Statements(state)
+    var paired = state.closing_slots.contains(register)
     statements.clear_the_closing_slot(register)
     var held_type = state.held_types[register]
     if held_type {
         settle_before_letting_go(register, held_type)
     }
-    release(register)
+    var shown = reason
+    if paired {
+        shown = "{reason}; D2595 pair: the slot that closes its cycle was cleared first"
+    }
+    release_because(register, shown)
     fallback held_type and not is_marked(register, _frames_only)
-    note_a_drop_point(held_type)
+    note_a_drop_point(held_type, register)
 }
 
 func settle_before_letting_go(register: Integer, of_type: Model.Type) {
@@ -189,6 +221,14 @@ func settle_before_clearing(call: HighIntermediaryRepresentation.Values.Call, re
 }
 
 func release(register: Integer) {
+    release_because(register, _last_use)
+}
+
+func release_read_through(register: Integer) {
+    release_because(register, _read_through)
+}
+
+func release_because(register: Integer, reason: String) {
     var lowering = FunctionLowering(state)
     var arguments = List<Integer>()
     arguments.append(register)
@@ -198,6 +238,8 @@ func release(register: Integer) {
     }
     var released = LowIntermediaryRepresentation.Instructions.Call(-1, "_release", arguments, -1, plainly)
     released.frees_no_suspect = is_marked(register, _free_of_suspects)
+    var counted = count_clause(released.frees_no_suspect)
+    released.dropping = drop_site(register, null, "{reason}{counted}")
     lowering.emit(released)
 }
 
@@ -242,6 +284,8 @@ func moved_register(read: HighIntermediaryRepresentation.Values.LocalRead): Inte
     var at = scope.index_of(register)
     crash at
     scope.remove_at(at)
+    var handed = drop_site(register, of_type, "its last use hands it, uncounted, to the place that keeps it")
+    state.function.proven_drops.append(handed)
     return register
 }
 
@@ -305,7 +349,7 @@ func release_later(value: Lowered, of_type: Model.Type) {
 }
 
 func release_the_pending() {
-    state.pending_releases.each(release)
+    state.pending_releases.each(release_read_through)
     state.pending_releases = List<Integer>()
 }
 
@@ -328,7 +372,13 @@ func release_every_scope() {
     while index >= 0 {
         var scope = state.scopes[index]
         crash scope
-        scope.each(release_held)
+        var place = 0
+        while place < scope.count() {
+            var register = scope[place]
+            crash register
+            release_held_because(register, _returns)
+            place = place + 1
+        }
         index = index - 1
     }
     if state.locks_its_singleton {
@@ -337,10 +387,69 @@ func release_every_scope() {
 }
 
 # ../../../OPTIMIZATIONS.md#a-cycle-is-freed-by-a-count-that-knows-it
-func note_a_drop_point(of_type: Model.Type) {
+func note_a_drop_point(of_type: Model.Type, register: Integer) {
     fallback state.program.collects_cycles and reaches_a_cycle(of_type)
     var lowering = FunctionLowering(state)
     var no_arguments = List<Integer>()
     var dropped = LowIntermediaryRepresentation.Instructions.Call(-1, "_cycle_drop_point", no_arguments, -1, false)
+    dropped.dropping = drop_site(
+        register,
+        of_type,
+        "a drop point: the cycle collector looks at the suspects it was handed",
+    )
     lowering.emit(dropped)
+}
+
+# ../../../ARCHITECTURE.md#a-drop-carries-its-place
+func note_the_drop(instruction: Compiler.Instruction) {
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Retain and not instruction.dropping {
+        instruction.dropping = drop_site(instruction.object, null, _kept)
+    }
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Free and not instruction.dropping {
+        var freed = drop_site(instruction.pointer, null, "its memory is returned in {state.function.key}")
+        if not state.register_names.contains(instruction.pointer) {
+            freed.name = "the memory it frees"
+        }
+        instruction.dropping = freed
+    }
+    fallback instruction.class == LowIntermediaryRepresentation.Instructions.Call and not instruction.dropping
+    fallback instruction.function == "_release" and instruction.arguments.count() == 1
+    var released = instruction.arguments[0]
+    crash released
+    instruction.dropping = drop_site(released, null, _last_use)
+}
+
+# ../../../ARCHITECTURE.md#a-drop-carries-its-place
+func drop_site(register: Integer, of_type: Model.Type?, reason: String): LowIntermediaryRepresentation.DropSite {
+    var name = name_of(register, of_type)
+    var site = LowIntermediaryRepresentation.DropSite(name, reason)
+    if not state.drop_owner.is_empty() {
+        site.owner = state.drop_owner
+        site.line = state.line
+    }
+    return site
+}
+
+func name_of(register: Integer, of_type: Model.Type?): String {
+    var named = state.register_names[register]
+    if named {
+        return "`{named}`"
+    }
+    var held: Model.Type? = of_type
+    if not held {
+        held = state.held_types[register]
+    }
+    if held {
+        return "a made `{held.name}`"
+    }
+    return "a made value"
+}
+
+# ../../../OPTIMIZATIONS.md#a-cycle-is-freed-by-a-count-that-knows-it
+func count_clause(frees_no_suspect: Boolean): String {
+    fallback state.program.collects_cycles
+    if frees_no_suspect {
+        return "; nothing it reaches can close a cycle, so its count alone frees it"
+    }
+    return "; a count left above zero hands it to the cycle collector as a suspect"
 }
