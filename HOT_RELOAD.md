@@ -260,8 +260,9 @@ when no brace reads it now; a plain build writes one only for an attribute a bra
 reading a public attribute, or starts reading it again (`shown_status` returning a text instead of `status`), changes
 no class's functions and the compile server translates the body alone instead of answering full (D3944). Each
 generated or written setter of such a class calls `_live_written("<name>")`, which runs the pieces that read that
-attribute now, so what a setter may write stays the same across such an edit (the server answers full when a rebuilt
-function may write more than before) and only `_live_written`'s body changes. A private attribute keeps its setter
+attribute now (every class with pieces has it, empty when no piece reads one), so what a setter may write stays the
+same across such an edit (the server answers full when a rebuilt function may write more than before) and only
+`_live_written`'s body changes. A private attribute keeps its setter
 only while a brace reads it, so adding one stays a quick reload (a new function is not); an edit that makes a brace
 stop or start reading a private attribute adds or removes `_set_<name>` and answers full.
 
