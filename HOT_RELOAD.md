@@ -259,10 +259,10 @@ In a build that swaps code, every public attribute a brace could read gets its g
 when no brace reads it now; a plain build writes one only for an attribute a brace reads. So a body edit that stops
 reading a public attribute, or starts reading it again (`shown_status` returning a text instead of `status`), changes
 no class's functions and the compile server translates the body alone instead of answering full (D3944). Each
-generated or written setter of such a class calls `_live_written("<name>")`, which runs the pieces that read that
-attribute now (every class with pieces has it, empty when no piece reads one), so what a setter may write stays the
-same across such an edit (the server answers full when a rebuilt function may write more than before) and only
-`_live_written`'s body changes. A private attribute keeps its setter
+generated or written setter of such a class calls `_live_written("<name>")`, which runs through `_live_run(index)`
+every piece `_live_reads(index, name)` says reads that attribute now. `_live_run` can call every piece whatever is
+read, so what a setter may write stays the same across such an edit (the server answers full when a rebuilt function
+may write more than before) and only `_live_reads`'s body changes. A private attribute keeps its setter
 only while a brace reads it, so adding one stays a quick reload (a new function is not); an edit that makes a brace
 stop or start reading a private attribute adds or removes `_set_<name>` and answers full.
 
