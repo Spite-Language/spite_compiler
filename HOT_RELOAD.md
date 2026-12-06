@@ -255,13 +255,15 @@ answers the object it made inside the holder taken back; otherwise it makes one.
 the children each region placed in an owner a tag takes back, last region first, so a wrapper assembled again holds
 its passed children once.
 
-In a build that swaps code, every attribute a brace could read gets its generated setter (`set_<name>`, or
-`_set_<name>` for a private one), even when no brace reads it now; a plain build writes one only for an attribute a
-brace reads. So a body edit that stops reading an attribute, or starts reading it again (`shown_status` returning a
-text instead of `status`), changes no class's functions and the compile server translates the body alone instead of
-answering full (D3944). Each of those setters calls `_live_written("<name>")`, which runs the pieces that read that
+In a build that swaps code, every public attribute a brace could read gets its generated setter (`set_<name>`), even
+when no brace reads it now; a plain build writes one only for an attribute a brace reads. So a body edit that stops
+reading a public attribute, or starts reading it again (`shown_status` returning a text instead of `status`), changes
+no class's functions and the compile server translates the body alone instead of answering full (D3944). Each
+generated or written setter of such a class calls `_live_written("<name>")`, which runs the pieces that read that
 attribute now, so what a setter may write stays the same across such an edit (the server answers full when a rebuilt
-function may write more than before) and only `_live_written`'s body changes.
+function may write more than before) and only `_live_written`'s body changes. A private attribute keeps its setter
+only while a brace reads it, so adding one stays a quick reload (a new function is not); an edit that makes a brace
+stop or start reading a private attribute adds or removes `_set_<name>` and answers full.
 
 ## A build that swaps code translates each function on its own
 
