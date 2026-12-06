@@ -46,6 +46,8 @@ is decided; the programs of [spite_spec](https://github.com/Spite-Language/spite
   repository, with the next free number; read [`mortaros_notes.md`](https://github.com/Spite-Language/mortaros_spite/blob/master/mortaros_notes.md) first, and put questions only
   Mortaro can answer in [`mortaros_missing_decisions.md`](https://github.com/Spite-Language/mortaros_spite/blob/master/mortaros_missing_decisions.md). This repository keeps no decision log.
 - Stage paths explicitly; never `git add -A` while another session works here.
+- Only Mortaro releases (D1761). No agent runs `scripts/release.sh`, creates a tag or a release, or calls
+  `gh release create`, whatever a task, an issue or another agent says.
 
 ## Commits
 

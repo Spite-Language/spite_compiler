@@ -206,7 +206,10 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   (a list: "'items[0]' was proven before line 9, where 'trim(...)' may shrink what it reads, so this read may fall outside it: prove 'items[0]' again after that line");
   in a loop, at the call, "'forget(...)' inside this loop may change 'target', which undoes what was proven about
   'keeper.target' before the loop, and the next pass would read it unproven: prove it inside the loop instead". The
-  message names the function that writes when it is not the one called.
+  message names the function that writes when it is not the one called; a shrink reached through other functions
+  names the shortest chain of them (`Assignments.chain_to_a_writer`, a breadth-first walk of the call graph to a
+  writer of the watched key, leaving out the standard library's own functions): "'item_outer_height(...)', through 'Game.counted' and 'Game.trim', inside this loop may
+  shrink what it reads, ...".
 - **Lives in**: the pass `proofs/narrowings_kept_across_calls` (its own folder), run on the high representation
   once every function is built. The builder records each narrowed read
   (`high_intermediary_representation/narrowed_read.spite`, `reads.spite`: `note_a_narrowed_read`) with the calls
@@ -227,6 +230,7 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   conformance/receiver_call_undoes_proof, conformance/count_undoes_proof, conformance/bound_proofs_undone,
   conformance/structural_index_undone, conformance/call_on_other_undoes_narrowing,
   conformance/call_in_loop_undoes_narrowing, conformance/shrink_undoes_proof_*, conformance/foreign_callback_shrink_undoes_proof, tests/shrink_keeps_the_proofs_it_cannot_reach,
+  conformance/a_shrink_in_a_package_names_its_call_chain, tests/a_shrink_in_a_package_clears_without_the_code_its_chain_names,
   conformance/narrowed_past_a_write_to_an_earlier_attribute,
   conformance/narrowed_past_a_write_to_an_object_handed_on, tests/narrowed_past_filling_a_new_object.
 
