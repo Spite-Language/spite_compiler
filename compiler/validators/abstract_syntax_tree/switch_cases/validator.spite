@@ -7,6 +7,7 @@ var case_bodies = List<String>()
 var rest_body = ""
 var rest_seen = false
 var gathered = Validators.Answer()
+var reads_plainly = true
 
 func check(walk: AbstractSyntaxTree.Walk, starting_class_name: String): Validators.Answer {
     gathered = Validators.Answer()
@@ -47,10 +48,19 @@ func check_the_rest_case(statement: AbstractSyntaxTree.Shapes.Statements.SwitchS
     var library = Mapping.LibraryFile()
     var is_generated = library.is_written_by_the_compiler(path)
     fallback rest_seen and not is_generated
+    fallback not leaves_the_rest_to_the_types(statement)
     refuse(
         statement.line,
         "'_:' answers for what the switch does not name, so a value added later slips past it: name every value with a case of its own (cases may share a one-line body), or choose among values with no closed set with an 'if'",
     )
+}
+
+# ../../../../../spite_documentation/control_flow.md#switch-over-a-union
+func leaves_the_rest_to_the_types(statement: AbstractSyntaxTree.Shapes.Statements.SwitchStatement): Boolean {
+    var last = statement.cases.last()
+    crash last
+    var name = printed_expression(last.value)
+    return name == "_" and case_names.count() >= 2
 }
 
 func check_one_exception(statement: AbstractSyntaxTree.Shapes.Statements.SwitchStatement) {
@@ -139,9 +149,18 @@ func read_case(
         rest_body = body
         return
     }
-    if case_names.contains(name) {
+    var earlier = case_names.index_of(name)
+    if earlier {
         var shown = quoted(name)
-        refuse(statement.line, "this switch has two cases for {shown}: keep one")
+        var earlier_body = case_bodies[earlier]
+        if earlier_body == body {
+            refuse(statement.line, "this switch has two cases for {shown}: keep one")
+        } else {
+            refuse(
+                statement.line,
+                "this switch has two cases for {shown} that do different things: keep the one you mean",
+            )
+        }
     }
     case_names.append(name)
     case_bodies.append(body)
@@ -243,4 +262,188 @@ func refuse(line: Integer, text: String) {
     problem.function_name = function_name
     problem.is_among_the_attributes = function_name.is_empty()
     gathered.mistakes.append(problem)
+}
+
+func read_the_cases(statement: AbstractSyntaxTree.Shapes.Statements.SwitchStatement, file_path: String) {
+    path = file_path
+    subject = printed_expression(statement.value)
+    case_names = List<String>()
+    case_bodies = List<String>()
+    rest_body = ""
+    rest_seen = false
+    var library = Mapping.LibraryFile()
+    reads_plainly = not library.is_written_by_the_compiler(file_path)
+    statement.cases.each(read_a_case_plainly)
+}
+
+func read_a_case_plainly(switch_case: AbstractSyntaxTree.Shapes.Statements.SwitchCase) {
+    var name = printed_expression(switch_case.value)
+    var body = printed_body(switch_case)
+    crash switch_case.body
+    var count = switch_case.body.statements.count()
+    if switch_case.written_count >= 0 {
+        count = switch_case.written_count
+    }
+    if count != 1 or rest_seen {
+        reads_plainly = false
+    }
+    var only = switch_case.body.statements[0]
+    if only {
+        var opened = several_lines_opened_by(only)
+        if not opened.is_empty() {
+            reads_plainly = false
+        }
+    }
+    if name == "_" {
+        rest_seen = true
+        rest_body = body
+        return
+    }
+    if case_names.contains(name) {
+        reads_plainly = false
+    }
+    case_names.append(name)
+    case_bodies.append(body)
+}
+
+# ../../../../../spite_documentation/control_flow.md#switch-over-a-union
+func check_a_question(
+    statement: AbstractSyntaxTree.Shapes.Statements.SwitchStatement,
+    file_path: String,
+): Validators.Answer {
+    read_the_cases(statement, file_path)
+    fallback reads_plainly and rest_seen and case_names.count() == 1
+    var body = case_bodies[0]
+    fallback body == "return true" and rest_body == "return false"
+    var fixable = Validators.Answer()
+    fixable.fix = "return whether '{subject}' is the one case"
+    return fixable
+}
+
+# ../../../../../spite_documentation/control_flow.md#switch-over-a-union
+func check_an_early_if(
+    statement: AbstractSyntaxTree.Shapes.Statements.SwitchStatement,
+    file_path: String,
+): Validators.Answer {
+    read_the_cases(statement, file_path)
+    fallback reads_plainly and rest_seen and case_names.count() == 1
+    var body = case_bodies[0]
+    crash body
+    fallback body.starts_with("return") and rest_body.starts_with("return")
+    fallback body != "return true" or rest_body != "return false"
+    var fixable = Validators.Answer()
+    fixable.fix = "an 'if' on the one case returning early, and then what '_:' does"
+    return fixable
+}
+
+# ../../../../../spite_documentation/control_flow.md#switch-over-a-union
+func check_an_exception(
+    statement: AbstractSyntaxTree.Shapes.Statements.SwitchStatement,
+    file_path: String,
+): Validators.Answer {
+    read_the_cases(statement, file_path)
+    fallback reads_plainly and not rest_seen
+    var exception_index = exception_of_the_cases()
+    fallback exception_index >= 0
+    var fixable = Validators.Answer()
+    fixable.fix = "an 'if' on the one exception, and every other case in its 'else'"
+    return fixable
+}
+
+# ../../../../../spite_documentation/control_flow.md#switch-over-a-union
+func exception_case_index(statement: AbstractSyntaxTree.Shapes.Statements.SwitchStatement, file_path: String): Integer {
+    read_the_cases(statement, file_path)
+    return exception_of_the_cases()
+}
+
+# ../../../../../spite_documentation/control_flow.md#switch-over-a-union
+func shared_index(statement: AbstractSyntaxTree.Shapes.Statements.SwitchStatement, file_path: String): Integer {
+    read_the_cases(statement, file_path)
+    var exception = exception_of_the_cases()
+    var index = 0
+    while index < case_bodies.count() {
+        if index != exception {
+            return index
+        }
+        index = index + 1
+    }
+    return -1
+}
+
+func exception_of_the_cases(): Integer {
+    if case_bodies.count() < 3 {
+        return -1
+    }
+    var exception_index = -1
+    var shared = ""
+    var index = 0
+    while index < case_bodies.count() {
+        var body = case_bodies[index]
+        var times = times_of(body)
+        if times == 1 and exception_index < 0 {
+            exception_index = index
+        } else if times == 1 {
+            return -1
+        } else if not shared.is_empty() and body != shared {
+            return -1
+        } else {
+            shared = body
+        }
+        index = index + 1
+    }
+    if shared.is_empty() or reads_the_subject(shared) {
+        return -1
+    }
+    return exception_index
+}
+
+# ../../../../../spite_documentation/control_flow.md#switch-over-a-union
+func rest_index(statement: AbstractSyntaxTree.Shapes.Statements.SwitchStatement): Integer {
+    var index = 0
+    while index < statement.cases.count() {
+        var switch_case = statement.cases[index]
+        var name = printed_expression(switch_case.value)
+        if name == "_" {
+            return index
+        }
+        index = index + 1
+    }
+    return -1
+}
+
+# ../../../../../spite_documentation/control_flow.md#switch-over-a-union
+func check_a_repeated_case(
+    statement: AbstractSyntaxTree.Shapes.Statements.SwitchStatement,
+    file_path: String,
+): Validators.Answer {
+    var library = Mapping.LibraryFile()
+    fallback not library.is_written_by_the_compiler(file_path)
+    var repeated = repeated_case_index(statement)
+    fallback repeated >= 0
+    var fixable = Validators.Answer()
+    fixable.fix = "keep the first of two cases for one value that do the same"
+    return fixable
+}
+
+# ../../../../../spite_documentation/control_flow.md#switch-over-a-union
+func repeated_case_index(statement: AbstractSyntaxTree.Shapes.Statements.SwitchStatement): Integer {
+    var names = List<String>()
+    var bodies = List<String>()
+    var index = 0
+    while index < statement.cases.count() {
+        var switch_case = statement.cases[index]
+        var name = printed_expression(switch_case.value)
+        var body = printed_body(switch_case)
+        var earlier = names.index_of(name)
+        if earlier {
+            var earlier_body = bodies[earlier]
+            if earlier_body == body {
+                return index
+            }
+        }
+        names.append(name)
+        bodies.append(body)
+        index = index + 1
+    }
+    return -1
 }

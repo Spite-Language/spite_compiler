@@ -1,0 +1,147 @@
+var rule = Validators.AbstractSyntaxTree.Singletons.Validator()
+var replacements = Printers.Spite.Replacements()
+var no_folders = Mapping.FolderMap()
+var table = Symbols.SymbolTable(no_folders)
+var empty_file = AbstractSyntaxTree.Shapes.SourceFile("", "")
+var walked = AbstractSyntaxTree.Walk(empty_file)
+var found = List<Diagnostics.Problem>()
+var class_name = ""
+
+# ../../../../../spite_documentation/classes_and_files.md#singletons
+func fixed(
+    walk: AbstractSyntaxTree.Walk,
+    starting_class_name: String,
+    symbols: Symbols.SymbolTable,
+): List<Diagnostics.Problem> {
+    found = List<Diagnostics.Problem>()
+    walked = walk
+    class_name = starting_class_name
+    table = symbols
+    walk.statements.each(fix_a_local)
+    walk.expressions.each(fix_an_inline_call)
+    return found
+}
+
+func fix_a_local(statement_found: AbstractSyntaxTree.Walk.Found.Statement) {
+    var statement = statement_found.statement
+    if statement.class == AbstractSyntaxTree.Shapes.Statements.VariableStatement {
+        fix_a_binding(statement_found, statement)
+    }
+}
+
+func fix_a_binding(
+    statement_found: AbstractSyntaxTree.Walk.Found.Statement,
+    local: AbstractSyntaxTree.Shapes.Statements.VariableStatement,
+) {
+    fallback local.value
+    var answer = rule.check_a_local_binding(walked, class_name, table, local)
+    fallback answer.is_fixable()
+    crash statement_found.holder
+    var made = local.value
+    var printer = Printers.Spite.ExpressionPrinter(made)
+    var written = printer.text()
+    remove_the_local(statement_found.holder.statements, local)
+    bind_at_the_top(local.name, made, local.line)
+    var problem = Diagnostics.Problem(
+        walked.file.path,
+        local.line,
+        "'{written}' is a singleton, and was bound here as a local; bound it once beside the attributes, 'var {local.name} = {written}'",
+    )
+    problem.class_name = class_name
+    problem.function_name = statement_found.function_name
+    problem.is_fix = true
+    found.append(problem)
+}
+
+func remove_the_local(
+    statements: List<Compiler.WrittenStatement>,
+    local: AbstractSyntaxTree.Shapes.Statements.VariableStatement,
+) {
+    var index = 0
+    while index < statements.count() {
+        var statement = statements[index]
+        var is_the_local = statement.class == AbstractSyntaxTree.Shapes.Statements.VariableStatement and statement.line == local.line and statement.name == local.name
+        if is_the_local {
+            statements.remove_at(index)
+            return
+        }
+        index = index + 1
+    }
+}
+
+func fix_an_inline_call(expression_found: AbstractSyntaxTree.Walk.Found.Expression) {
+    var expression = expression_found.expression
+    if expression.class == AbstractSyntaxTree.Shapes.Expressions.CallExpression {
+        fix_a_call(expression_found, expression)
+    }
+}
+
+func fix_a_call(
+    expression_found: AbstractSyntaxTree.Walk.Found.Expression,
+    made: AbstractSyntaxTree.Shapes.Expressions.CallExpression,
+) {
+    var answer = rule.check_an_inline_binding(walked, class_name, table, made)
+    fallback answer.is_fixable()
+    var bound = rule.binding_name_of(made)
+    var printer = Printers.Spite.ExpressionPrinter(made)
+    var written = printer.text()
+    var named = AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression(bound)
+    named.line = made.line
+    named.column = made.column
+    replacements.add(made, named)
+    bind_at_the_top(bound, made, expression_found.line)
+    var problem = Diagnostics.Problem(
+        walked.file.path,
+        expression_found.line,
+        "'{written}' is a singleton, and was made here; bound it once beside the attributes, 'var {bound} = {written}', and used '{bound}'",
+    )
+    problem.class_name = class_name
+    problem.function_name = expression_found.function_name
+    problem.is_fix = true
+    found.append(problem)
+}
+
+func bind_at_the_top(name: String, made: Compiler.Expression, line: Integer) {
+    var index = 0
+    while index < walked.attribute_declarations.count() {
+        var attribute = walked.attribute_declarations[index]
+        fallback attribute.name != name
+        index = index + 1
+    }
+    var copy = copied_call(made)
+    var binding = AbstractSyntaxTree.Shapes.Declarations.AttributeDeclaration(name, null, copy)
+    binding.line = line
+    binding.path = walked.file.path
+    walked.attribute_declarations.append(binding)
+    var place = walked.file.declarations.count()
+    var position = walked.file.declarations.count() - 1
+    while position >= 0 {
+        var declaration = walked.file.declarations[position]
+        var is_a_member = declaration.class == AbstractSyntaxTree.Shapes.Declarations.AttributeDeclaration or declaration.class == AbstractSyntaxTree.Shapes.Declarations.FunctionDeclaration
+        if is_a_member {
+            place = position
+        }
+        position = position - 1
+    }
+    var neighbour = walked.file.declarations[place]
+    if neighbour.class == AbstractSyntaxTree.Shapes.Declarations.AttributeDeclaration {
+        binding.line = neighbour.line
+    }
+    if neighbour.class == AbstractSyntaxTree.Shapes.Declarations.FunctionDeclaration {
+        binding.line = neighbour.line
+    }
+    walked.file.declarations.insert(place, binding)
+}
+
+func copied_call(made: Compiler.Expression): Compiler.Expression {
+    crash made.class == AbstractSyntaxTree.Shapes.Expressions.CallExpression
+    crash made.callee
+    var arguments = List<Compiler.Expression>()
+    made.arguments.each(arguments.append)
+    var generics = List<AbstractSyntaxTree.Shapes.Types.GenericArgument>()
+    made.generic_arguments.each(generics.append)
+    var copy = AbstractSyntaxTree.Shapes.Expressions.CallExpression(made.callee, generics, arguments)
+    copy.line = made.line
+    copy.column = made.column
+    return copy
+}
