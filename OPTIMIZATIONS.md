@@ -3589,6 +3589,17 @@ programs' frame tests build to the same bytes. Its own `--check` takes a median 
 compiler's 107.2 s (five runs each, alternating, on a loaded machine); its build takes as long (1 328 s against
 1 312 s side by side, with 1% fewer CPU samples).
 
+## A frame loop with nothing to start studies nothing
+
+Deciding whether a call in a frame loop is started needs what every function of the program writes and returns
+(`FrameStarts.study_every_function`, a whole-program study). A call can be started only when it is a statement of
+its own on an object of the program's own class held by the frame, takes nothing and answers nothing, so the
+compiler first gathers those calls of every sleeping loop without asking whether they wait (`may_start_a_call`), and
+studies the program only when there is one. A sleep loop that only waits for a file or polls, the compile server's
+loop of spite_compiler#737 at e56aab12, starts nothing and so costs nothing: `--check` of that source went from
+112 s to 53 s with the batch hr5 compiler (54 s without the loop). The decisions are the same, since a loop with no such call decides
+nothing.
+
 ## A read from a known object cannot fault, and goes when nothing reads it
 
 A read of a word the evaluation proves lies inside a live known object is marked as one that cannot fault, and the
