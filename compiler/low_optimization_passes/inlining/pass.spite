@@ -22,13 +22,14 @@ var block_base = 0
 var continuing = 0
 var answer = -1
 var answer_presence = -1
-var callee_place = ""
 var callee_key = ""
 var passed_arguments = List<Integer>()
 var inlined_frames = List<String>()
 var outer_frames = List<String>()
 var outer_line = 0
 var callee_is_placeless = false
+var callee_block_place = ""
+var callee_call_place = ""
 var call_frames = LowIntermediaryRepresentation.CallFrames()
 var held_register = 0
 var every_function = Dictionary<String, LowIntermediaryRepresentation.LowFunction>()
@@ -106,7 +107,7 @@ func note_if_inlinable(function: LowIntermediaryRepresentation.LowFunction) {
     var largest = largest_callee
     if calls_on {
         largest = largest_plain_calling_callee
-        if function.place.is_empty() and calls_others_on {
+        if not function.has_a_written_place() and calls_others_on {
             largest = largest_written_calling_callee
         }
     }
@@ -121,13 +122,13 @@ func note_if_inlinable(function: LowIntermediaryRepresentation.LowFunction) {
         largest = largest_calling_callee
         wanting_a_made_argument.append(function.key)
     }
-    var written = not function.place.is_empty()
+    var written = function.has_a_written_place()
     if written and not makes_on and count > largest and count <= largest_looping_callee {
         largest = largest_looping_callee
         wanting_a_made_argument_in_a_loop.append(function.key)
     }
     fallback copyable and (not is_late or not has_a_loop(function))
-    fallback not function.place.is_empty() or not addresses_on or not calls_others_on
+    fallback function.has_a_written_place() or not addresses_on or not calls_others_on
     fallback count <= largest and not widened_on or looped
     if looped {
         wanting_a_loop[function.key] = true
@@ -140,7 +141,7 @@ func note_if_inlinable(function: LowIntermediaryRepresentation.LowFunction) {
 
 # ../../../OPTIMIZATIONS.md#a-function-called-in-a-loop-is-inlined-into-it
 func fits_a_loop(function: LowIntermediaryRepresentation.LowFunction, count: Integer): Boolean {
-    fallback not function.place.is_empty() or not calls_on
+    fallback function.has_a_written_place() or not calls_on
     fallback not has_a_loop(function)
     if count <= largest_looped_callee {
         return true
@@ -304,7 +305,7 @@ func calls_a_function(): Boolean {
 }
 
 func inline_into(function: LowIntermediaryRepresentation.LowFunction) {
-    fallback not function.is_resumable and not function.place.is_empty()
+    fallback not function.is_resumable and function.has_a_written_place()
     var inlined = 0
     var block_index = 0
     while block_index < function.blocks.count() and inlined < most_inlined {
@@ -382,7 +383,7 @@ func guarded_call(
     fallback not inlinable.contains(instruction.function) and instruction.function != function.key
     var callee = every_function[instruction.function]
     fallback callee
-    fallback not callee.place.is_empty()
+    fallback callee.has_a_written_place()
     fallback not callee.is_resumable and callee.parameter_count == instruction.arguments.count()
     fallback callee.answer_decimal_size == 0 and callee.parameter_decimal_sizes.is_empty()
     var side = returning_side(callee)
@@ -775,10 +776,10 @@ func inline_the_call(
     continuing = block_base + callee.blocks.count()
     answer = call.target
     answer_presence = call.presence
-    callee_place = callee.place
     callee_key = callee.key
     caller_counts_alone = function.counts_alone
     callee_is_placeless = callee.place.is_empty()
+    note_the_callee_places(callee)
     outer_line = call.line
     outer_frames = List<String>()
     call_frames.add_every(outer_frames, call.frames)
@@ -828,13 +829,25 @@ func inline_the_call(
     function.blocks.append(after)
 }
 
+# ../../../../spite_documentation/failure.md#a-function-the-compiler-writes-has-a-place
+func note_the_callee_places(callee: LowIntermediaryRepresentation.LowFunction) {
+    callee_block_place = callee.place
+    callee_call_place = ""
+    fallback callee.placed_by_the_compiler
+    callee_block_place = ""
+    callee_call_place = callee.place
+}
+
 func note_the_inlined_frames(
     function: LowIntermediaryRepresentation.LowFunction,
     block: LowIntermediaryRepresentation.LowBlock,
     call: LowIntermediaryRepresentation.Instructions.Call,
 ) {
     inlined_frames = List<String>()
-    var caller_place = block.place
+    var caller_place = call.place
+    if caller_place.is_empty() {
+        caller_place = block.place
+    }
     if caller_place.is_empty() {
         caller_place = function.place
     }
@@ -873,7 +886,7 @@ func copied_block(
     var source = callee.blocks[callee_index]
     crash source
     var made = LowIntermediaryRepresentation.LowBlock()
-    made.place = callee_place
+    made.place = callee_block_place
     if not source.place.is_empty() {
         made.place = source.place
     }
@@ -1061,6 +1074,9 @@ func copy_call(made: LowIntermediaryRepresentation.LowBlock, call: LowIntermedia
     if caller_counts_alone and call.function == "_release" {
         copied.counts_plainly = true
     }
+    if copied.place.is_empty() {
+        copied.place = callee_call_place
+    }
     if callee_is_placeless and call.function.starts_with("_make_") {
         copied.line = outer_line
         call_frames.add_every(copied.frames, outer_frames)
@@ -1081,6 +1097,9 @@ func copy_call_at(
     copied.address = moved(call.address)
     copied.arguments = moved_every(call.arguments)
     copied.presence = moved(call.presence)
+    if copied.place.is_empty() {
+        copied.place = callee_call_place
+    }
     call_frames.add_every(copied.frames, inlined_frames)
     made.instructions.append(copied)
 }
