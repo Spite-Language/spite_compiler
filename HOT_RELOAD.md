@@ -259,7 +259,9 @@ In a build that swaps code, every attribute a brace could read gets its generate
 `_set_<name>` for a private one), even when no brace reads it now; a plain build writes one only for an attribute a
 brace reads. So a body edit that stops reading an attribute, or starts reading it again (`shown_status` returning a
 text instead of `status`), changes no class's functions and the compile server translates the body alone instead of
-answering full (D3944).
+answering full (D3944). Each of those setters calls `_live_written("<name>")`, which runs the pieces that read that
+attribute now, so what a setter may write stays the same across such an edit (the server answers full when a rebuilt
+function may write more than before) and only `_live_written`'s body changes.
 
 ## A build that swaps code translates each function on its own
 
