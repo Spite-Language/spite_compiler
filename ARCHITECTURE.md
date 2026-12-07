@@ -794,27 +794,26 @@ and [spite_standard_library](https://github.com/Spite-Language/spite_standard_li
 written to the language this compiler checks: it reads the standard library it preloads (the `spite_standard_library`
 cloned beside it, carried in the executable as `spite_standard_library://`, or `--standard-library-path=<folder>`), and every
 rule the programs of [spite_spec](https://github.com/Spite-Language/spite_spec) check holds in it.
-Nothing else is needed: no link, no copied file, no older compiler. `bash scripts/bootstrap.sh --install` builds
-it from a fresh clone:
+Nothing else is needed: no link, no copied file, no chain of older compilers. Two compilers matter, the installed
+one and the one it builds, which becomes the installed one (D1887: "we just need the installed, and the new one we
+generate which becomes the installed, if you need history go to git"). `bash scripts/bootstrap.sh` does it:
 
-1. **The seed.** Until 1.0 the seed is the last compiler this source built itself (D1071), published as a
-   prerelease of this repository (`SEED_TAG` in the script, `seed-2026-10-25` now). The script uses
-   `.spite/spite.exe` when it is there, and otherwise downloads the release's `spite.exe` and `spite.functions`
-   into `.spite/` (`SEED=path` names another compiler instead).
-2. **The seed builds the source**, about ten minutes. The program's folder is `compiler/`, one level down, with the
+1. **The installed compiler** is `.spite/spite.exe` with its `.functions` file: the latest release's, in a fresh
+   clone.
+2. **It builds the source**, about ten minutes. The program's folder is `compiler/`, one level down, with the
    `spite/` folder it loads (`load "../spite"`, its settings) beside it, since the standard library is reopened from a
    `spite` folder beside the program (spite_compiler#718); the paths written into the compiler are the same in every
    checkout.
-3. **The compiler builds itself** until two builds write the same bytes. That fixed point is the compiler, and
-   `--install` puts it in `.spite/spite.exe`. A seed built from this same source is already the fixed point, so
-   its first build writes the seed's own bytes.
+3. **The compiler builds itself** until two builds write the same bytes. That fixed point becomes the installed
+   `.spite/spite.exe`, and the one before it is kept as `spite.exe.replaced<N>`. An installed compiler built from
+   this same source is already the fixed point: its first build writes its own bytes and nothing is replaced.
 
 Day to day nobody runs the chain: in `compiler/`, `../.spite/spite.exe --build
 --executable-path=../.spite/spite_next.exe` builds the next compiler from the current source, and the
 next one is kept when it rebuilds itself to the same bytes. The latest compiler builds the next one: a fresh clone
-building from an old seed is not a goal, so no push adds a stepping stone to `STONES` and nothing proves the chain
-(D1887). A change the current compiler cannot build is built through a compiler that accepts both forms. No agent
-publishes a seed or any other release; only Mortaro does (D1761).
+building from an old seed is not a goal, so there are no stepping stones and nothing proves a chain; the history is
+git's (D1887). A change the current compiler cannot build is built through a compiler that accepts both forms. No
+agent publishes a release; only Mortaro does (D1761).
 
 ## A failure stops its own check
 
