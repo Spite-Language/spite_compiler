@@ -42,7 +42,7 @@ Every stage folder is a class, and its own file named for the folder (`proofs/pr
                                            low_intermediary_representation/written_functions, which crashes on
                                            a call of a function never written
     outputs                                the texts (high and low representations, generated classes, the
-                                           optimisation report, the crash map), then generators/windows_x64's `run`
+                                           optimisation report, the crash map), then the target's `run` (generators/windows_x64 or linux_x64)
                                            and the executable with its function map
 
 The outputs stage runs the generator after writing the texts, so a refusal while emitting still leaves the
@@ -661,8 +661,9 @@ later tree.
 
 ## The targets
 
-A target is a folder of `generators/` (`windows_x64`), chosen once by which one `compiler/compiler.spite` makes; no
-code asks which system it builds for (D1709). What every x64 target writes the same bytes for is shared in
+A target is a folder of `generators/` (`windows_x64`, `linux_x64`), chosen once by which one `compiler/compiler.spite`
+makes (`made_generator`, from `--target-operating-system`; the outputs stage takes either as an `Outputs.Generator`);
+no other code asks which system it builds for (D1709). What every x64 target writes the same bytes for is shared in
 `generators/x64`: the instruction encoding (`Encoder`, `Fixup`, the divisions by a constant `Magic` and
 `UnsignedMagic`), the vector kernels and the register allocation. What a target alone owns stays in its folder:
 its emitter, its calling convention, its executable format, its fault handler, its allocator of small blocks
@@ -678,7 +679,7 @@ After every function, the emitter writes the copies `alone_copies.spite` finds: 
 once and code run alone call, written again with no lock on its counts for the code run alone.
 
 The allocator never names a register a convention decides. It reads the target's `X64.CallingConvention`, a table
-the target fills (`windows_x64/convention.spite`): the registers that carry the first arguments, the registers a
+the target fills (`windows_x64/convention.spite`, `linux_x64/convention.spite` for System V): the registers that carry the first arguments, the registers a
 call keeps (in the order values take them), the scratch registers a value may hold where nothing it lives through
 calls, the first decimal register a call keeps (16 when none is kept), and the room a caller leaves above its
 arguments (the shadow space).
@@ -694,6 +695,38 @@ what the emitter asks once the registers are placed (`home_of`, `moves_on_the_ed
 `NoAllocation` (`no_allocation.spite`) is the state a phase holds until its constructor is given the real one, so making a phase
 builds no lists. Each phase reads what the ones before it filled. The layout runs first because the emitter reads it for a function
 the rest skips, and liveness runs after the flow because it walks the blocks in layout order.
+
+### The Linux target
+
+`linux_x64` repeats the Windows emitter (D1709) and changes what Linux does differently. `executable_and_linkable_format.spite`
+writes a static ELF64 executable at a fixed address (headers and code read and run, data read and write, data nothing
+writes read only, a stack that never runs, and section headers for the tools). Its functions take System V arguments
+(`frames.spite`: the whole numbers and decimals counted apart, the stacked ones above the return address; a resumable
+function's frame comes in `rdi`), and `instructions/call_at.spite` calls a foreign function the same way, with `al`
+the count of decimal registers. The lowering still names Windows' functions (`the system's TlsAlloc`, `Sleep`,
+`WriteFile`, the C library's `roundf` ...): in a Linux build each is a routine of the target (`system_routines.spite`),
+written with system calls, called the way the runtime routines call them (`rcx`, `rdx`, `r8`, `r9`) and keeping
+every register but `rax`, reached through the same table of addresses a Windows build reads its imports from, so the
+emitter's other files and the small block allocator are the Windows ones with `fs` for `gs`. The start routine
+(`_start`, the entry) keeps the kernel's stack for the command line, gives the first thread its block (`fs`: its
+identity at `0x48`, the thread slots from `0x1480`, where Windows keeps them) and leaves with what the entry answers.
+A static build opens no foreign library but `libc.so.6`, of which it carries `write`, `isatty`, `strlen`, `exit` and
+`_exit`, and every C library function the standard library's `linux` folder names that is one system call
+(`system_call_numbers`: `read`, `open`, `statx`, `getdents64`, `socket`, `poll`, `fork`, `execve`, `inotify_add_watch`,
+`getrandom` ...): `rcx` moved to `r10`, the call's number in `eax`, `syscall`, so it answers what the kernel answers,
+a negative error number where the C library answers -1, and the library tests for below zero, which both mean.
+
+What a Linux build cannot do is refused while compiling, never left to the run. Before emitting, `refusals.spite`
+walks the low program and hands each finding to `validators/command_line/linux_build`: a foreign function that is not
+one of those carried from `libc.so.6` (any other library, a callback into one), a thread started on its own (the
+alarm of a wait with a time limit), and a system routine the target has no answer for (`SystemRoutines.answers`).
+`validators/command_line/known_flag`'s `check_the_target` refuses `--hot-reload`, `--repl` and a run when the target
+is not the system the compiler itself was built for. The work the compiler spreads over threads runs on the thread that
+hands it over: the emitter writes `_pool_submit` as a call of the work's entry and the mark that it is done
+(`emit_the_submit_on_this_thread`), so `_pool_join` and `_scheduler_wait_for_a_helper` find it done and no worker
+starts. What the standard library leaves to each system and a Linux build lacks (files, sockets, processes, time
+zones ...) is refused by the library's `linux` folder itself, with a `crash` on a private `Build` field that is false.
+Signal handlers (a native fault's report) are not built: the kernel ends the program with its signal.
 
 ## What the compiler writes itself
 
