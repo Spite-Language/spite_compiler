@@ -170,6 +170,16 @@ writes `<program>.reload_call` (the name, then one argument a line) and answers 
 without it, it runs `run_line` as before. Any other line, and a line compile that falls through, removes a file left
 behind, so a stale call never runs.
 
+A line also waits for what it reads (spite_compiler#738, D3940). `HighIntermediaryRepresentation.LineReads` walks
+`run_line`, or the entry function a quick call names, and the entry's own functions they call, and lists the entry
+attributes read there that may be `null` and are declared `null` or without a value. A compiled line carries them as
+`session reads <names>`, and the manifest's quick line as a fifth field the quick call prints the same way.
+`answer_a_line()` first asks `_unset_read()`, which tests each name through `_is_set(name)` (an `if` on the program's
+attribute, written for every such attribute); one still `null` makes it call `_loop.hold(name)` and answer nothing,
+before it reads a `reload_call`. `Spite.ReadEvaluatePrintLoop` then keeps the line, runs it again at each check point
+(reading no other line meanwhile), and once the program serves (its constructor returned) answers
+`'<name>' is not set yet at this point` instead.
+
 ## A reload writes only the functions whose lowered code changed
 
 A build that swaps code runs no low pass (D3746), so a function's machine code follows from its lowered code alone.
@@ -237,6 +247,42 @@ state), a new tag makes one, and an object no tag takes back stays out of the tr
 pieces as before. The reload's new or removed `_live_*` attributes move the objects in place
 ([A reload moves objects to new attributes](#a-reload-moves-objects-to-new-attributes)), and the validator lets a class
 holding `_live_reassemble` take them (D3749).
+
+A wrapper's brace runs the writer's `_children_of_<tag>` maker again whenever a reload hands the children again or
+runs the wrapper's pieces, so in a build that swaps code each tag the maker makes takes back its object
+(spite_compiler#751, D3941): a tag at the top of the passed children calls `_passed_again_<name>(placed_under)`, which
+answers the object it made last time for the same place (`_passed_unders_<name>`) while that object is out of the tree
+(the brace took its set out just before), and a tag inside another calls `_passed_again_<name>(<holder>)`, which
+answers the object it made inside the holder taken back; otherwise it makes one. `_live_reassemble()` first takes out
+the children each region placed in an owner a tag takes back, last region first, so a wrapper assembled again holds
+its passed children once.
+
+In a build that swaps code, every public attribute a brace could read gets its generated setter (`set_<name>`), even
+when no brace reads it now; a plain build writes one only for an attribute a brace reads. So a body edit that stops
+reading a public attribute, or starts reading it again (`shown_status` returning a text instead of `status`), changes
+no class's functions and the compile server translates the body alone instead of answering full (D3944). Each
+generated or written setter of such a class calls `_live_written("<name>")`, which runs through `_live_run(index)`
+every piece `_live_reads(index, name)` says reads that attribute now. `_live_run` can call every piece whatever is
+read, so what a setter may write stays the same across such an edit (the server answers full when a rebuilt function
+may write more than before) and only `_live_reads`'s body changes (the three functions are written by
+`compiler/abstract_syntax_tree/markup/written_dispatch.spite` from what `live_pieces.spite` says each piece reads). A private attribute keeps its setter
+only while a brace reads it, so adding one stays a quick reload (a new function is not); an edit that makes a brace
+stop or start reading a private attribute adds or removes `_set_<name>` and answers full.
+
+## A proof follows what the pieces read now
+
+`_live_run` can call every piece of its class, so through `_live_written` every setter of a class with pieces could
+reach every piece, and a piece writes the attributes of the tags it holds. A proof that asks what a call may assign
+would then see a setter write far more than the plain build's setter, which calls only the pieces that read its
+attribute, and refuse a program the plain build accepts (Slop's heroes_live: `Holder.report_cards` proves
+`on_changed`, then an `append` reaches `Hero.set_level`, whose plain setter never runs the piece that writes the
+holder's `on_changed`; spite_compiler#727, D3945). So the proofs read a call `_live_written("<name>")` as calls of the
+pieces `_live_reads` says read `<name>` now (`HighIntermediaryRepresentation.PiecesReadNow`, used by
+`Assignments.read_for_narrowings`: the narrowings kept across calls and the copies made to narrow), exactly the reach
+of the plain build's setter. The generated code keeps the dispatch, and the study the optimisations and the compile
+server keep (`high.assignments`) keeps its every-piece reach, since lowered code stays across swaps while every proof
+runs again after each swap ([The checks run after the swap](#the-checks-run-after-the-swap)): a save that makes a
+piece read more is judged then.
 
 ## A build that swaps code translates each function on its own
 
@@ -306,6 +352,18 @@ every function whose lowered digest the program already runs and keeps every fun
 does (`Outputs.written_reload`). A changed body therefore reloads without building, proving or lowering the rest of
 the program. Anything else is answered `full`.
 
+## The program asks the compile server itself
+
+A running `--hot-reload` program asks the resident compile server directly (spite_compiler#753, D3943): on a save or a
+typed line, `Spite.HotReload.asked_the_server` reads the server's port from `<program>.compile_server`, writes
+`<program>.compile_server_asks` (so running checks stop) and sends `program <address>` over a `Tcp.Client`. The server
+does what the relay compiler did before it: a line that only calls a function is answered `unchanged` with its call
+file and its `session value`/`session reads` (`QuickCall.asks`), a session that loads a file answers `full`, a typed
+line is taken by the server, and every answer line comes back on the connection up to `end`; the program swaps as
+before. No `cmd.exe` and no second compiler start per save, so a save no longer depends on the console the program
+was started from (spite_compiler#739). An answer of `full`, or no server listening yet (the first start, a server
+starting again after a `full`), compiles in a compiler the program starts as before.
+
 ## A compile server answers a typed line
 
 A typed REPL line that is not a quick call is answered by the server too. The client asks `reload <address>
@@ -368,6 +426,12 @@ and when it is there it stops the checks (`checks after the swap stopped ... for
 answers, and runs every check again after that answer, so the newer code is proven with the older. A reload that goes `full` compiles and proves the
 whole program as before, so it refuses or clears the code itself. A refusal that makes the translation impossible
 (parse, resolution, building) still refuses the swap at once: the server answers `full`.
+
+A rebuilt function's literal conversions (`var _hint_color: Color = "#ebe4cd59"`) are proven before lowering
+(`LiteralConversions.prove_the_new`, spite_compiler#750, D3942): a site whose conversion and literal an earlier site
+already holds takes that site's answer, since the kept program's bodies have been optimised and lowered since and the
+evaluator would give up on them; a new pair is evaluated, and the log's `spent` line counts the new ones it could not
+evaluate. So the checks after the swap accept what the plain build accepts.
 
 ## The standard library is optimised once
 
