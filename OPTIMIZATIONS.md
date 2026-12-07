@@ -2292,7 +2292,9 @@ median of the 85). A label nothing writes cannot tell it shares its bytes; a
 write into one stops the program with an access violation, as before.
 
 The layout is `generators/windows_x64/portable_executable.spite` (`shared_text_of`), the tables are
-`generators/windows_x64/places.spite` with `place_entries.spite` and `shared_texts.spite`.
+`generators/windows_x64/places.spite` with `place_entries.spite` and `shared_texts.spite`. A Linux build does the same
+in `generators/linux_x64/executable_and_linkable_format.spite` and its own copies of those three files, since
+`Fault`'s readers in the library's common/ read both systems' tables.
 
 ## A reported call's answer is let go after its check
 

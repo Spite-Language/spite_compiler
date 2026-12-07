@@ -1621,7 +1621,9 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
 - **Falls back**: a label whose bytes are not a text (a decimal, the cycle table), one an address is filled into, and
   every label of a hot-reload build keep their own offset.
 - **Lives in**: `generators/windows_x64/portable_executable.spite` (`shared_text_of`), the tables in
-  `generators/windows_x64/places.spite`, `place_entries.spite` and `shared_texts.spite`, embedded.
+  `generators/windows_x64/places.spite`, `place_entries.spite` and `shared_texts.spite`, embedded; the Linux target's
+  copies in `generators/linux_x64/` (`executable_and_linkable_format.spite`, `places.spite`, `place_entries.spite`,
+  `shared_texts.spite`).
 - **Checked by**: tests/each_crash_text_is_written_once (the read-only section of its own executable holds an inlined
   function's overflow words once), and every crash and frame report of the suite (tests/crash_reports_frames and the
   hot-reload crash tests) for the tables.
