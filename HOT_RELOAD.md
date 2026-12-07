@@ -267,6 +267,21 @@ may write more than before) and only `_live_reads`'s body changes (the three fun
 only while a brace reads it, so adding one stays a quick reload (a new function is not); an edit that makes a brace
 stop or start reading a private attribute adds or removes `_set_<name>` and answers full.
 
+## A proof follows what the pieces read now
+
+`_live_run` can call every piece of its class, so through `_live_written` every setter of a class with pieces could
+reach every piece, and a piece writes the attributes of the tags it holds. A proof that asks what a call may assign
+would then see a setter write far more than the plain build's setter, which calls only the pieces that read its
+attribute, and refuse a program the plain build accepts (Slop's heroes_live: `Holder.report_cards` proves
+`on_changed`, then an `append` reaches `Hero.set_level`, whose plain setter never runs the piece that writes the
+holder's `on_changed`; spite_compiler#727, D3945). So the proofs read a call `_live_written("<name>")` as calls of the
+pieces `_live_reads` says read `<name>` now (`HighIntermediaryRepresentation.PiecesReadNow`, used by
+`Assignments.read_for_narrowings`: the narrowings kept across calls and the copies made to narrow), exactly the reach
+of the plain build's setter. The generated code keeps the dispatch, and the study the optimisations and the compile
+server keep (`high.assignments`) keeps its every-piece reach, since lowered code stays across swaps while every proof
+runs again after each swap ([The checks run after the swap](#the-checks-run-after-the-swap)): a save that makes a
+piece read more is judged then.
+
 ## A build that swaps code translates each function on its own
 
 A build that swaps code is a plain translation (spite_compiler#727): what the code of one function is must follow
