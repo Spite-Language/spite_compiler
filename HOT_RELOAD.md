@@ -159,7 +159,9 @@ differs from the manifest's, and that the line does not `load`, refuses the line
 A line such as `shot("intro", 2)` names a function of the entry class and hands it only literals. It needs no new
 code, so it compiles nothing (D3741). Every build with a session writes, in `Spite.Session`, `answer_a_line()` (what the
 console runs for each line), and for each function of the entry whose parameters are all `String`, `Integer`, `Long`,
-`Float`, `Double` or `Boolean` a `_quick_<name>(call)` that reads the arguments from text and calls it. The manifest
+`Float`, `Double` or `Boolean` a `_quick_<name>(call)` that reads the arguments from text and calls it, except a getter or a setter by its name
+(`get_shots()`, `set_shots(3)`): a line writes the attribute instead, so such a line is compiled and refused with
+the fix it names, as a full compile refuses it. The manifest
 lists those functions (`quick <name> <kinds> <answer>`). The line's compile (`CommandLine.QuickCall`) starts by
 reading the manifest and the session: when no program file differs from its digest, the session loads nothing, the
 line is one call of such a function with literals of the kinds its parameters take, and no typed name hides it, it
@@ -234,7 +236,8 @@ beside them (the Theseus login drew each field twice).
 
 In a build that swaps code, the desugarer (`abstract_syntax_tree/markup`) writes a constructor that assembles tags
 (its statements from the first tag on are tags, braces, blocks that write tags, `var`s and assignments to them, and
-none before it is a `var`) as two functions: the constructor keeps what comes before the first tag and calls
+none before it is a `var` but those right before the first tag, which move with the tags: Slop's `Hero` works out
+`var facing` first) as two functions: the constructor keeps what comes before the first tag and calls
 `_live_assemble()`, which holds the rest and sets `_live_shape`, a number worked out from the constructor's text. Each
 tag outside a live block takes its object from `_live_again_<name>()`, which answers the object the tag's handle
 `_live_site_<name>` holds, or makes one. A tag is named by its path (`panel_tag_2_caption_1`), so a tag keeps its
