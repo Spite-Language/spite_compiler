@@ -262,7 +262,8 @@ no class's functions and the compile server translates the body alone instead of
 generated or written setter of such a class calls `_live_written("<name>")`, which runs through `_live_run(index)`
 every piece `_live_reads(index, name)` says reads that attribute now. `_live_run` can call every piece whatever is
 read, so what a setter may write stays the same across such an edit (the server answers full when a rebuilt function
-may write more than before) and only `_live_reads`'s body changes. A private attribute keeps its setter
+may write more than before) and only `_live_reads`'s body changes (the three functions are written by
+`compiler/abstract_syntax_tree/markup/written_dispatch.spite` from what `live_pieces.spite` says each piece reads). A private attribute keeps its setter
 only while a brace reads it, so adding one stays a quick reload (a new function is not); an edit that makes a brace
 stop or start reading a private attribute adds or removes `_set_<name>` and answers full.
 
