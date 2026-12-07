@@ -1607,6 +1607,25 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
 - **Checked by**: tests/data_constants_are_never_counted (counts with `--debug-memory`, texts let go by their list
   and read again), tests/data_constants_are_never_counted_in_the_low_ir (no count update on a constant register).
 
+### Labels nothing writes that hold the same text are one
+
+- **Status**: built, embedded in the generator (`generators/windows_x64/portable_executable.spite`, D4120 to D4124, to confirm).
+- **Rule**: two labels of the program's data may share one offset when both go to the read-only section (the labels
+  the lowering marks constant), neither has an address filled into it (`pointer_labels`), and their bytes read as the
+  same text. Nothing writes such a label (a write would be an access violation, never a changed constant), nothing
+  compares two of them by address, and the generator lays out the place and call tables after the code is written,
+  so a reader of either label reads the same bytes through either address. The place and call tables hold each
+  distinct text once by construction: an entry says where its text is, and the crash report follows it.
+- **Buys**: [each text a crash report reads is written once](OPTIMIZATIONS.md#each-text-a-crash-report-reads-is-written-once):
+  the compiler's own `.rdata` went from 313.7 MB to 44.6 MB.
+- **Falls back**: a label whose bytes are not a text (a decimal, the cycle table), one an address is filled into, and
+  every label of a hot-reload build keep their own offset.
+- **Lives in**: `generators/windows_x64/portable_executable.spite` (`shared_text_of`), the tables in
+  `generators/windows_x64/places.spite`, `place_entries.spite` and `shared_texts.spite`, embedded.
+- **Checked by**: tests/each_crash_text_is_written_once (the read-only section of its own executable holds an inlined
+  function's overflow words once), and every crash and frame report of the suite (tests/crash_reports_frames and the
+  hot-reload crash tests) for the tables.
+
 ### An interpolation compared in place answers what its text answers
 
 - **Status**: built, embedded in the pass `high_optimization_passes/constant_texts` (D2125, to confirm).

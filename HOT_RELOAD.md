@@ -110,8 +110,10 @@ pays nothing: its calls go through its import table as before.
 ## Crash reports inside reloaded code
 
 A fault report names its place (file, line, class, function) from the place table: one entry for each run of code
-that comes from one line, in order of address, closed by an entry at the end of the code that names no place. The
-table's second eight bytes hold the address of the newest reload's place record, zero until the program reloads.
+that comes from one line, in order of address, closed by an entry at the end of the code that names no place. An
+entry is eight bytes, the run's start in the low half and where its place text sits, counted from the first entry, in
+the high half; each distinct text is written once after the entries ([each text a crash report reads is written once](OPTIMIZATIONS.md#each-text-a-crash-report-reads-is-written-once)).
+The table's second eight bytes hold the address of the newest reload's place record, zero until the program reloads.
 
 A reload library carries a place record for the code it copies: the record before it (the running record when the
 reload was compiled, which the manifest keeps as the state `table.places.reload`), where its code starts and ends,
