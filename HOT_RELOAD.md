@@ -380,7 +380,8 @@ A run (`spite --hot-reload`, a REPL run) hands the program the id of the server 
 variable `SPITE_COMPILE_SERVER`, and such a program only waits for that server. A program started alone (its
 executable run directly, as the spec runner does) has no run to start one: the first time it needs a server and
 none listens, it writes `<program>.compile_server_alone.cmd`, which runs the compiler that built it with the build's
-flags and `--compile-server=<id>`, and starts it in the background (`_start_a_server_when_alone`). That is the resident server, not a
+flags and `--compile-server=<id>` (the time in milliseconds and a count, so a stop file an earlier server left never
+stops it), and starts it in the background (`_start_a_server_when_alone`). That is the resident server, not a
 compile per save, and it starts again only once a started server has answered and gone (a full answer ends it). A
 server whose id `<program>.compile_server_watch.ps1` does not name writes and starts the watcher itself
 (`Launch.watch_the_program_for`), so it ends with the program as a run's server does.
@@ -421,8 +422,8 @@ as before. Other builds write none of this: their code is unchanged (identity).
 - **A swap.** The check point that ends a pass of a loop of the program's own code calls the routine
   `_rescued_check_point` instead of the check point (a resumable function's does not; `Statements.call_the_reload_check_point`
   writes `_rescued_check_point`): it ends the window of an earlier swap when it is reached at the same depth or
-  above (the loop came round), keeps the registers and the caller's frame (`rbp`) in `crash.rescue_entry`, and calls
-  the check point. A save is swapped in only there: a check point elsewhere (inside `Program.sleep`, around a call
+  above (the loop came round), keeps the registers, the caller's frame (`rbp`) and its own return address in
+  `crash.rescue_entry`, and calls the check point. A save is swapped in only there: a check point elsewhere (inside `Program.sleep`, around a call
   that waits, in the library) leaves the save for the next one and raises the check point's flag again
   (`_rescues_a_swap_here()`, `_raise_the_check_point()`), at most 20 times, after which it swaps it in unguarded.
   When that check point swaps in saved code, `Spite.HotReload` calls the body-less `_rescue_the_swap()`, which copies
@@ -430,8 +431,9 @@ as before. Other builds write none of this: their code is unchanged (identity).
   address (`_put_back_slots`, `_put_back_values`) and the running manifest as `<program>.reload_before`. The window
   lasts until the loop comes round to that check point or the function holding it returns (its every return compares
   the record with its frame and disarms it). A
-  crash in the window (the live pieces a reload runs again included) comes back to the routine, which marks the
-  record and calls the check point again: `_crashed_after_the_swap()` answers `true` there, and
+  crash in the window (the live pieces a reload runs again included) comes back to the routine, which writes its
+  kept return address back (the calls made since returned through that stack word), marks the record and calls the
+  check point again: `_crashed_after_the_swap()` answers `true` there, and
   `Spite.HotReload._put_back_the_swap` writes the running addresses back into the slots, puts `reload_before` back as
   the running manifest and says `spite: the new code crashed right after the reload, so the program goes on with the
   code it ran before: save again to reload`. The program then goes on after that check point with the code it ran
