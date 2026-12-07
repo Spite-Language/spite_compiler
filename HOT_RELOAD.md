@@ -368,11 +368,22 @@ line is taken by the server, and every answer line comes back on the connection 
 before. No `cmd.exe` and no second compiler start per save, so a save no longer depends on the console the program
 was started from (spite_compiler#739). The program never starts a compiler (spite_compiler#753, D4161): a `full`
 answer is compiled by the server ([A full answer is compiled by the server](#a-full-answer-is-compiled-by-the-server)),
-and while no server listens (the first start, a server starting again after a full answer) a save waits: the
-program says once `spite: the compile server is not listening yet, so the save reloads once it listens`, goes on
-with the code it has, and reloads at the first check point that finds `<program>.compile_server` again. A typed line
-cannot go on without its code, so it waits at its check point, asking every 100 ms for up to ten minutes, after
-`spite: the line waits for the compile server, which is not listening yet`.
+and while no server listens (the first start, a server starting again after a full answer) a save waits: a
+program a run started says once `spite: the compile server is not listening yet, so the save reloads once it
+listens`, goes on with the code it has, and reloads at the first check point that finds `<program>.compile_server`
+again. A typed line cannot go on without its code, so it waits at its check point, asking every 100 ms for up to ten
+minutes.
+
+## A program started alone starts its compile server
+
+A run (`spite --hot-reload`, a REPL run) hands the program the id of the server it started in the environment
+variable `SPITE_COMPILE_SERVER`, and such a program only waits for that server. A program started alone (its
+executable run directly, as the spec runner does) has no run to start one: the first time it needs a server and
+none listens, it writes `<program>.compile_server_alone.cmd`, which runs the compiler that built it with the build's
+flags and `--compile-server=<id>`, and starts it in the background (`start_a_server_when_alone`). That is the resident server, not a
+compile per save, and it starts again only once a started server has answered and gone (a full answer ends it). A
+server whose id `<program>.compile_server_watch.ps1` does not name writes and starts the watcher itself
+(`Launch.watch_the_program_for`), so it ends with the program as a run's server does.
 
 ## A full answer is compiled by the server
 
