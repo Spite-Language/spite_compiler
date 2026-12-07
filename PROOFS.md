@@ -1528,8 +1528,9 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
 - **Falls back**: every literal is made on each evaluation and every split is made, as before. A literal that starts
   a local the function writes into is made on each evaluation in a program where the rule holds.
 - **Lives in**: `high_optimization_passes/constant_texts/written_texts.spite`, embedded.
-- **Checked by**: tests/constant_texts (counts with `--debug-memory`, and literals appended to, written by
-  `append_code` and kept).
+- **Checked by**: tests/constant_texts (counts with `--debug-memory`, and literals appended to and kept). Since
+  D4090 no public function of `String` writes into a text, so only the library and a program reopening `String`
+  write one in place; text a program builds (`text = "{text}!"`) is [appended in place](OPTIMIZATIONS.md#text-appended-to-itself-grows-in-place).
 
 ### A text that only ever holds constant texts is compared by its address
 
