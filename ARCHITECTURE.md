@@ -817,7 +817,7 @@ A refusal stops the check it happened in, and the compile goes on to the other c
 
 | The check | What a refusal does | Why |
 |---|---|---|
-| a rule of `validators/abstract_syntax_tree` on a read file, a proof | `Failure` keeps the problem and returns, and the walk goes on (`gathering.goes_on`); a rule gathers every mistake it finds into its one answer | they only read a whole tree or program |
+| a rule of `validators/abstract_syntax_tree` on a read file, a proof | `Failure` keeps the problem and returns, and the walk goes on (`gathering.goes_on`); a rule gathers every mistake it finds into its one answer | they only read a whole tree or program; the compile server's rebuild of changed functions goes on the same way, and a read the building cannot make stands in as `Values.unbuilt()`, a null of type `nothing`, since the answer is the gathered refusal |
 | reading a file (its lexer and parser), building a function or a class's defaults | a new round: `Diagnostics.Rounds` runs the compiler again, and that run skips the failed check | a step cannot be left half way, and nothing in the language unwinds it. A fresh run has no half-built state, so it cannot echo |
 | anything else (the command line, the mapping, name resolution, the steps after the proofs) | everything found so far is told and the compile ends | nothing can go on without it |
 

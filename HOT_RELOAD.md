@@ -361,7 +361,9 @@ the program. Anything else is answered `full`.
 
 A running `--hot-reload` program asks the resident compile server directly (spite_compiler#753, D3943): on a save or a
 typed line, `Spite.HotReload.asked_the_server` reads the server's port from `<program>.compile_server`, writes
-`<program>.compile_server_asks` (so running checks stop) and sends `program <address>` over a `Tcp.Client`. The server
+`<program>.compile_server_asks` (so running checks stop) and sends `program <address> id=<id>` over a `Tcp.Client`,
+with the id the port file names beside the port: a server with another id (one that took a port a server of another
+program left) answers `elsewhere` and the program waits for its own. The server
 does what the relay compiler did before it: a line that only calls a function is answered `unchanged` with its call
 file and its `session value`/`session reads` (`QuickCall.asks`), a session that loads a file answers `full`, a typed
 line is taken by the server, and every answer line comes back on the connection up to `end`; the program swaps as
@@ -381,7 +383,8 @@ variable `SPITE_COMPILE_SERVER`, and such a program only waits for that server. 
 executable run directly, as the spec runner does) has no run to start one: the first time it needs a server and
 none listens, it writes `<program>.compile_server_alone.cmd`, which runs the compiler that built it with the build's
 flags and `--compile-server=<id>` (the time in milliseconds and a count, so a stop file an earlier server left never
-stops it), and starts it in the background (`_start_a_server_when_alone`). That is the resident server, not a
+stops it), starts it in the background and waits at that check point until it answers, as a typed line does
+(`_started_a_server_when_alone`): such a program has no one watching it, so a save it saw is taken before it goes on. That is the resident server, not a
 compile per save, and it starts again only once a started server has answered and gone (a full answer ends it). A
 server whose id `<program>.compile_server_watch.ps1` does not name writes and starts the watcher itself
 (`Launch.watch_the_program_for`), so it ends with the program as a run's server does.
@@ -425,7 +428,9 @@ as before. Other builds write none of this: their code is unchanged (identity).
   above (the loop came round), keeps the registers, the caller's frame (`rbp`) and its own return address in
   `crash.rescue_entry`, and calls the check point. A save is swapped in only there: a check point elsewhere (inside `Program.sleep`, around a call
   that waits, in the library) leaves the save for the next one and raises the check point's flag again
-  (`_rescues_a_swap_here()`, `_raise_the_check_point()`), at most 20 times, after which it swaps it in unguarded.
+  (`_rescues_a_swap_here()`, `_raise_the_check_point()`), at most 20 times, after which it swaps it in unguarded; while
+  no loop of the program's own has reached its check point yet (the entry record holds no point), there is nothing to
+  wait for and it swaps it in at once.
   When that check point swaps in saved code, `Spite.HotReload` calls the body-less `_rescue_the_swap()`, which copies
   the entry record into `crash.rescue_swap` and arms it with that frame, and the swap keeps each slot's running
   address (`_put_back_slots`, `_put_back_values`) and the running manifest as `<program>.reload_before`. The window
@@ -448,8 +453,11 @@ typed`; the server reads the session, writes `Spite.Session` from it again (`Bui
 it loads no file, it parses the new `typed_lines.spite` alone, pairs `run_line` with the kept one and translates it
 as a changed body (`QuickReload.took_the_typed_line`). The answer carries the line's `session value` as a full compile's
 does; an answer to a save or a quick call carries none, though the kept `run_line` is the last typed line's. Any other line (a `var` kept for later lines, a new typed function, a `load`) is answered `full` and compiled as
-before. A typed line follows the rules of a save: it runs right after the swap, and the checks after the swap prove
-it beside the rest of the program.
+before. A typed line is held to every rule a full compile holds it to: the server runs the checks after the swap on it
+before it answers (the rules after building see the line's own fresh walk, `QuickReload.take_a_fresh_walk`), and a
+line they refuse is answered `full`, so the server's own compiler gives the refusal a full compile gives
+(`the checks refuse the typed line`). A line that cannot be built (a name nothing declares) is gathered, not
+crashed on: the building goes on with a stand-in value and the answer is `full` (`Values.unbuilt`).
 
 ## The studies read only the rebuilt functions again
 
