@@ -465,7 +465,10 @@ before. A typed line is held to every rule a full compile holds it to: the serve
 before it answers (the rules after building see the line's own fresh walk, `QuickReload.take_a_fresh_walk`), and a
 line they refuse is answered `full`, so the server's own compiler gives the refusal a full compile gives
 (`the checks refuse the typed line`). A line that cannot be built (a name nothing declares) is gathered, not
-crashed on: the building goes on with a stand-in value and the answer is `full` (`Values.unbuilt`).
+crashed on: the building goes on with a stand-in value and the answer is `full` (`Values.unbuilt`). A changed body
+or line that hands a class to a `type` that never held it (an enum shown through `Debuggable`, say) is answered
+`full` too: the functions that ask that type which class it holds were built without that class
+(`Context.fillers_added` moved).
 
 ## The studies read only the rebuilt functions again
 
