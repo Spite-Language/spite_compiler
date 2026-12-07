@@ -6,6 +6,9 @@ var _claim_bytes = 24
 var _claim_table = 8
 var _claim_table_count = 16
 var _log_bytes = 24
+var _rescue_frame = 256
+var _rescue_crashed = 272
+var _rescue_room = 288
 
 func Intrinsics(starting_lowering: FunctionLowering) {
     lowering = starting_lowering
@@ -361,6 +364,156 @@ func settled_reload(): Lowered {
     return Lowered(-1, -1)
 }
 
+# ../../../HOT_RELOAD.md#a-crash-in-a-line-or-a-swap-leaves-the-program-running
+func crashed_calling(call: HighIntermediaryRepresentation.Values.Call): Lowered {
+    var counting = Counting(lowering.state)
+    var called_value = call.arguments[0]
+    crash called_value
+    var called = lowering.lower_value(called_value)
+    var address = lowering.new_register()
+    var loaded_address = LowIntermediaryRepresentation.Instructions.Load(
+        address,
+        called.value,
+        16,
+        'bits_64',
+        true,
+        "Spite.FunctionValue.address",
+        false,
+    )
+    lowering.emit(loaded_address)
+    var receiver = lowering.new_register()
+    var loaded_receiver = LowIntermediaryRepresentation.Instructions.Load(
+        receiver,
+        called.value,
+        24,
+        'bits_64',
+        true,
+        "Spite.FunctionValue.receiver",
+        false,
+    )
+    lowering.emit(loaded_receiver)
+    lowering.state.function.calls_function_values = true
+    var crashed = lowering.new_register()
+    if lowering.state.program.rescue_line_label < 0 or lowering.state.resumable_mode {
+        var passed = List<Integer>()
+        passed.append(receiver)
+        var plain = LowIntermediaryRepresentation.Instructions.CallAt(-1, address, passed, false, -1, 0)
+        lowering.emit(plain)
+        var never = LowIntermediaryRepresentation.Instructions.Constant(crashed, 0)
+        lowering.emit(never)
+    } else {
+        var arguments = List<Integer>()
+        arguments.append(address)
+        arguments.append(receiver)
+        var rescued = LowIntermediaryRepresentation.Instructions.Call(crashed, "_rescued_call", arguments, -1, false)
+        lowering.emit(rescued)
+    }
+    if called.owned {
+        counting.release(called.value)
+    }
+    return lowering.single(crashed)
+}
+
+# ../../../HOT_RELOAD.md#a-crash-in-a-line-or-a-swap-leaves-the-program-running
+func rescued_swap(): Lowered {
+    var label = lowering.state.program.rescue_swap_label
+    if label >= 0 {
+        var record = lowering.new_register()
+        var addressed = LowIntermediaryRepresentation.Instructions.DataAddress(record, label)
+        lowering.emit(addressed)
+        var entry = lowering.new_register()
+        var entry_label = lowering.state.program.rescue_entry_label
+        var addressed_entry = LowIntermediaryRepresentation.Instructions.DataAddress(entry, entry_label)
+        lowering.emit(addressed_entry)
+        var room = lowering.constant(_rescue_room)
+        var copied = LowIntermediaryRepresentation.Instructions.CopyBytes(record, entry, room, true)
+        lowering.emit(copied)
+        var frame = lowering.new_register()
+        var loaded = LowIntermediaryRepresentation.Instructions.Load(
+            frame,
+            entry,
+            _rescue_frame,
+            'bits_64',
+            true,
+            "",
+            false,
+        )
+        lowering.emit(loaded)
+        var armed = LowIntermediaryRepresentation.Instructions.Store(record, 0, frame, 'bits_64', "", false)
+        lowering.emit(armed)
+    }
+    return Lowered(-1, -1)
+}
+
+# ../../../HOT_RELOAD.md#a-crash-in-a-line-or-a-swap-leaves-the-program-running
+func rescues_a_swap_here(): Lowered {
+    var label = lowering.state.program.rescue_entry_label
+    if label < 0 {
+        var always = lowering.constant(1)
+        return lowering.single(always)
+    }
+    var entry = lowering.new_register()
+    var addressed = LowIntermediaryRepresentation.Instructions.DataAddress(entry, label)
+    lowering.emit(addressed)
+    var frame = lowering.new_register()
+    var loaded = LowIntermediaryRepresentation.Instructions.Load(
+        frame,
+        entry,
+        _rescue_frame,
+        'bits_64',
+        true,
+        "",
+        false,
+    )
+    lowering.emit(loaded)
+    var zero = lowering.constant(0)
+    var inside = lowering.new_register()
+    var compared = LowIntermediaryRepresentation.Instructions.Compare(inside, 'not_equal', frame, zero, true)
+    lowering.emit(compared)
+    return lowering.single(inside)
+}
+
+# ../../../HOT_RELOAD.md#a-crash-in-a-line-or-a-swap-leaves-the-program-running
+func raised_check_point(): Lowered {
+    var label = lowering.state.program.prompt_flag_label
+    if label >= 0 {
+        var flag = lowering.new_register()
+        var addressed = LowIntermediaryRepresentation.Instructions.DataAddress(flag, label)
+        lowering.emit(addressed)
+        var one = lowering.constant(1)
+        var raised = LowIntermediaryRepresentation.Instructions.Store(flag, 0, one, 'bits_64', "prompt.flag", false)
+        lowering.emit(raised)
+    }
+    return Lowered(-1, -1)
+}
+
+# ../../../HOT_RELOAD.md#a-crash-in-a-line-or-a-swap-leaves-the-program-running
+func crashed_after_the_swap(): Lowered {
+    var label = lowering.state.program.rescue_swap_label
+    if label < 0 {
+        var never = lowering.constant(0)
+        return lowering.single(never)
+    }
+    var record = lowering.new_register()
+    var addressed = LowIntermediaryRepresentation.Instructions.DataAddress(record, label)
+    lowering.emit(addressed)
+    var crashed = lowering.new_register()
+    var loaded = LowIntermediaryRepresentation.Instructions.Load(
+        crashed,
+        record,
+        _rescue_crashed,
+        'bits_64',
+        true,
+        "",
+        false,
+    )
+    lowering.emit(loaded)
+    var zero = lowering.constant(0)
+    var cleared = LowIntermediaryRepresentation.Instructions.Store(record, _rescue_crashed, zero, 'bits_64', "", false)
+    lowering.emit(cleared)
+    return lowering.single(crashed)
+}
+
 # ../../../OPTIMIZATIONS.md#the-first-crash-stops-every-thread
 func crash_gate(): Lowered {
     if lowering.state.makes_work {
@@ -512,6 +665,16 @@ func typed_access(call: HighIntermediaryRepresentation.Values.Call, key: String)
         return crash_gate()
     } else if call.function.name == "_settle_the_reload" {
         return settled_reload()
+    } else if call.function.name == "_crashed_calling" {
+        return crashed_calling(call)
+    } else if call.function.name == "_rescue_the_swap" {
+        return rescued_swap()
+    } else if call.function.name == "_crashed_after_the_swap" {
+        return crashed_after_the_swap()
+    } else if call.function.name == "_rescues_a_swap_here" {
+        return rescues_a_swap_here()
+    } else if call.function.name == "_raise_the_check_point" {
+        return raised_check_point()
     } else if call.function.name == "_copy_bytes" {
         return copy_bytes(call)
     } else {
