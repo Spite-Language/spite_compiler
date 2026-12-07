@@ -286,6 +286,28 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   conformance/function_value_reach_flows_there, conformance/function_value_handed_to_a_function_that_calls_it,
   tests/value_call_reaches_functions_taken_later.
 
+### A function value handed to a call is called only where the call calls it
+
+- **Status**: built (batch nr1, D4170), for [A call keeps a proof it cannot change](#a-call-keeps-a-proof-it-cannot-change).
+- **Rule**: a function value handed to a call counts as called there only when the function it is handed to may call
+  that parameter: it calls it through a value call, or hands it on as a parameter to a function that may, followed over
+  the whole program (`FunctionValueReach.called_parameters`, spread back from each parameter called). A function that
+  only compares, hashes, stores or answers what it is handed calls nothing there: what it stores or answers is
+  followed by the flow above, so whoever calls it later reaches it. Before, every function value handed to any call
+  counted as called, so the `==` of two function values (an observer's `unsubscribe` looking for its subscriber,
+  then the owners' `equals`, then a class's `equals` comparing its `_children_passed`) reached every tag's children
+  function, and a call that tells a node's watchers (a tag's `append`, whose watcher unsubscribes one function to
+  subscribe another) was taken to write any attribute a tag sets, so a second tag inside `if label` was refused past
+  the first one's `append`.
+- **Falls back**: a call with no built body, an argument past the parameters or into a variadic one, a construction
+  without a constructor and a call through a function value count what they are handed as called, as before.
+- **Lives in**: `high_intermediary_representation/function_value_reach.spite` (`hand_the_parameters`,
+  `call_a_parameter`, `spread_the_called_parameters`, `may_call_what_it_is_handed`), asked by `assignments.spite`
+  (`pass_the_values_to`).
+- **Checked by**: tests/a_tag_after_a_placed_tag_keeps_the_narrowing (a second tag read past the first one's
+  `append`, refused before by every compiler), tests/a_tag_inside_a_narrowing_if_keeps_the_narrowing,
+  conformance/function_value_handed_to_a_function_that_calls_it.
+
 ### A followed list tells only its own changes
 
 - **Status**: built (spite_compiler#710, D3491; widened by spite_compiler#713, D3520), for [A call keeps a proof it cannot change](#a-call-keeps-a-proof-it-cannot-change).
