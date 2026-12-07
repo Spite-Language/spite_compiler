@@ -418,13 +418,18 @@ as before. Other builds write none of this: their code is unchanged (identity).
   `the line crashed, and the program goes on:` and the report on the REPL port, and `the line crashed, and the
   program goes on` on the console under the report; the program goes on from the check point the line ran at.
   A native fault (a division by zero) is rescued the same way; its report is printed but not kept for the answer.
-- **A swap.** A function that calls the reload check point calls it through the routine `_rescued_check_point`
-  instead (a resumable one does not): it ends the window of an earlier swap (a check point reached means its code
-  ran), keeps the registers in `crash.rescue_swap` with the caller's frame (`rbp`), and calls the check point. When
-  that check point swaps in saved code, `Spite.HotReload` calls the body-less `_rescue_the_swap()`, which arms the
-  record with that frame, and the swap keeps each slot's running address (`put_back_slots`, `put_back_values`) and
-  the running manifest as `<program>.reload_before`. The window lasts until the program reaches a check point again
-  or the function that armed it returns (its every return compares the record with its frame and disarms it). A
+- **A swap.** The check point that ends a pass of a loop of the program's own code calls the routine
+  `_rescued_check_point` instead of the check point (a resumable function's does not; `Statements.call_the_reload_check_point`
+  writes `_rescued_check_point`): it ends the window of an earlier swap when it is reached at the same depth or
+  above (the loop came round), keeps the registers and the caller's frame (`rbp`) in `crash.rescue_entry`, and calls
+  the check point. A save is swapped in only there: a check point elsewhere (inside `Program.sleep`, around a call
+  that waits, in the library) leaves the save for the next one and raises the check point's flag again
+  (`_rescues_a_swap_here()`, `_raise_the_check_point()`), at most 20 times, after which it swaps it in unguarded.
+  When that check point swaps in saved code, `Spite.HotReload` calls the body-less `_rescue_the_swap()`, which copies
+  the entry record into `crash.rescue_swap` and arms it with that frame, and the swap keeps each slot's running
+  address (`put_back_slots`, `put_back_values`) and the running manifest as `<program>.reload_before`. The window
+  lasts until the loop comes round to that check point or the function holding it returns (its every return compares
+  the record with its frame and disarms it). A
   crash in the window (the live pieces a reload runs again included) comes back to the routine, which marks the
   record and calls the check point again: `_crashed_after_the_swap()` answers `true` there, and
   `Spite.HotReload.put_back_the_swap` writes the running addresses back into the slots, puts `reload_before` back as
