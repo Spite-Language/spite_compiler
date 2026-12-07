@@ -2261,6 +2261,39 @@ The layout is `generators/windows_x64/portable_executable.spite`; the labels not
 and the generator already mark constant (`LoweredProgram.constant_labels`, the labels the compile-time evaluation
 reads as read-only), with the two tables.
 
+## Each text a crash report reads is written once
+
+The read-only data holds each identical text once, and every place that reads it points at that one copy:
+
+- **Crash and stop words.** Labels nothing writes and nothing fills with an address (`LowIntermediaryRepresentation.LoweredProgram.constant_labels`
+  minus `pointer_labels`) whose bytes are the same text share one offset: the generator lays out the first and points
+  every later one at it. A function inlined in a thousand callers carried its overflow words a thousand times.
+- **The place table.** Each entry is eight bytes: its code offset in the low half and where its text sits, counted
+  from the first entry, in the high half; each distinct place (`file:line`, class, function) is written once after
+  the entries. A reload library's place record is laid out the same way.
+- **The call table.** Each call site is eight bytes: its return offset in the low half and its frame text's number
+  in the high half. Each distinct frame text lists where its lines sit, counted from the start of the texts; each
+  distinct frame line is written once after them.
+
+The crash report reads the same texts, so the report, the frames and their order are unchanged
+(`spite_standard_library/common/spite/fault.spite`, `place_in` and `call_text`). Before, the compiler's own `.rdata`
+held 307 MB, of which 258 MB was text with only 11 MB distinct (spite_compiler#758).
+
+**When it applies:** every executable that keeps a read-only section, that is every one not built for hot reload;
+the place and call tables are laid out this way in every build, a hot-reload one and its reload libraries included.
+A hot-reload build keeps every label at its own offset in its one writable section: sharing would be safe there too
+(a reload copies the constants it reads into its own library), but a debug build stays a plain translation and spends
+no time comparing labels (`HOT_RELOAD.md`, spite_compiler#727).
+
+**What a user can observe:** a smaller executable, and nothing else: the same output and the same crash reports.
+The compiler's own went from 474.6 MB to 205.6 MB (`.rdata` 313.7 MB to 44.6 MB: the place table 13.2 MB, the call
+table 26.1 MB, the crash words 5.2 MB); a benchmark's from about 1.41 MB to 0.91 MB (`.rdata` 635 KB to 133 KB, the
+median of the 85). A label nothing writes cannot tell it shares its bytes; a
+write into one stops the program with an access violation, as before.
+
+The layout is `generators/windows_x64/portable_executable.spite` (`shared_text_of`), the tables are
+`generators/windows_x64/places.spite` with `place_entries.spite` and `shared_texts.spite`.
+
 ## A reported call's answer is let go after its check
 
 A call in a `crash` condition is run once, into a hidden local the check and the report both read
