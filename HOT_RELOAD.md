@@ -380,7 +380,7 @@ A run (`spite --hot-reload`, a REPL run) hands the program the id of the server 
 variable `SPITE_COMPILE_SERVER`, and such a program only waits for that server. A program started alone (its
 executable run directly, as the spec runner does) has no run to start one: the first time it needs a server and
 none listens, it writes `<program>.compile_server_alone.cmd`, which runs the compiler that built it with the build's
-flags and `--compile-server=<id>`, and starts it in the background (`start_a_server_when_alone`). That is the resident server, not a
+flags and `--compile-server=<id>`, and starts it in the background (`_start_a_server_when_alone`). That is the resident server, not a
 compile per save, and it starts again only once a started server has answered and gone (a full answer ends it). A
 server whose id `<program>.compile_server_watch.ps1` does not name writes and starts the watcher itself
 (`Launch.watch_the_program_for`), so it ends with the program as a run's server does.
@@ -409,12 +409,12 @@ thread whose stack pointer is the deepest, opens the crash gate the thread holds
 on), disarms it, puts the kept registers back and goes on at its address; with no such record it ends the program
 as before. Other builds write none of this: their code is unchanged (identity).
 
-- **A line.** `Spite.ReadEvaluatePrintLoop` runs each line through the body-less `_crashed_calling(run_the_line_now)`,
+- **A line.** `Spite.ReadEvaluatePrintLoop` runs each line through the body-less `_crashed_calling(_run_the_line_now)`,
   which the lowering turns into a call of the routine `_rescued_call`: it keeps the registers in `crash.rescue_line`,
   arms it and calls the function value; it answers `false` when the call returns and `true` when a crash came back to
   it. The crash report is what a plain run prints; in such a build the report the compiler writes for a crash calls
-  `Spite.Fault.crashed_for_a_rescue` and `frames_for_a_rescue` (`Reports.report_name`), which print it as `crashed` and
-  `frames` do and also keep it in `Spite.HotReload.crash_report`. The line's answer is then `ok: false` with
+  `Spite.Fault._crashed_for_a_rescue` and `_frames_for_a_rescue` (`Reports.report_name`), which print it as `crashed` and
+  `frames` do and also keep it in `Spite.HotReload._crash_report`. The line's answer is then `ok: false` with
   `the line crashed, and the program goes on:` and the report on the REPL port, and `the line crashed, and the
   program goes on` on the console under the report; the program goes on from the check point the line ran at.
   A native fault (a division by zero) is rescued the same way; its report is printed but not kept for the answer.
@@ -427,12 +427,12 @@ as before. Other builds write none of this: their code is unchanged (identity).
   (`_rescues_a_swap_here()`, `_raise_the_check_point()`), at most 20 times, after which it swaps it in unguarded.
   When that check point swaps in saved code, `Spite.HotReload` calls the body-less `_rescue_the_swap()`, which copies
   the entry record into `crash.rescue_swap` and arms it with that frame, and the swap keeps each slot's running
-  address (`put_back_slots`, `put_back_values`) and the running manifest as `<program>.reload_before`. The window
+  address (`_put_back_slots`, `_put_back_values`) and the running manifest as `<program>.reload_before`. The window
   lasts until the loop comes round to that check point or the function holding it returns (its every return compares
   the record with its frame and disarms it). A
   crash in the window (the live pieces a reload runs again included) comes back to the routine, which marks the
   record and calls the check point again: `_crashed_after_the_swap()` answers `true` there, and
-  `Spite.HotReload.put_back_the_swap` writes the running addresses back into the slots, puts `reload_before` back as
+  `Spite.HotReload._put_back_the_swap` writes the running addresses back into the slots, puts `reload_before` back as
   the running manifest and says `spite: the new code crashed right after the reload, so the program goes on with the
   code it ran before: save again to reload`. The program then goes on after that check point with the code it ran
   before. What the crashed code already wrote stays written. The compile server built the new code, so the next
