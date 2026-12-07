@@ -308,7 +308,9 @@ server (`CommandLine.CompileServer.Server`) first checks that every program file
 manifest digests (a save that is not swapped in yet, or that does not compile, makes it end at once and try again
 later), then builds the program once as a reload would, leaving the typed line of the session out, keeps what it
 built, lowers the whole program once for the facts its shared routines rest on, listens on the first free local port
-from 47300 and writes `<port> <id>` into `<program>.compile_server`. When the program ends, the run writes the stop
+from 47300 and writes `<port> <id>` into `<program>.compile_server`. A server that finds a program file that differs
+from the running manifest builds nothing: it listens at once and compiles every reload in full
+([A full answer is compiled by the server](#a-full-answer-is-compiled-by-the-server)). When the program ends, the run writes the stop
 file and sends `stop`; a run that starts the program stops the server an earlier run left. However the program
 ends, killed included, the server ends with it (spite_compiler#740, D3853): the run also starts
 `<program>.compile_server_watch.ps1` (PowerShell, hidden), which waits for the program's process and, once it is gone,
@@ -320,7 +322,9 @@ was translated.
 A reload compile (`--reload-at`) first asks the server (`CommandLine.CompileServer.Client`): it sends `reload <address>`
 and prints what the server answers up to `end`, the same lines a reload prints. When the server answers `full`, or no
 server listens, the compile goes on as before, and the server ends so the batch file starts a fresh one, which builds
-what the program then runs.
+what the program then runs. The run starts the batch file and the watcher through PowerShell's `Start-Process
+-WindowStyle Hidden`, so both have a console of their own: a server, and the compiler it starts for a full answer,
+keep working after the shell that started the run is gone (spite_compiler#739).
 
 The server answers a reload itself (`CommandLine.CompileServer.QuickReload`) when
 - every file of the program it built has the digest the running manifest holds (it built what the program runs),
@@ -359,8 +363,61 @@ does what the relay compiler did before it: a line that only calls a function is
 file and its `session value`/`session reads` (`QuickCall.asks`), a session that loads a file answers `full`, a typed
 line is taken by the server, and every answer line comes back on the connection up to `end`; the program swaps as
 before. No `cmd.exe` and no second compiler start per save, so a save no longer depends on the console the program
-was started from (spite_compiler#739). An answer of `full`, or no server listening yet (the first start, a server
-starting again after a `full`), compiles in a compiler the program starts as before.
+was started from (spite_compiler#739). The program never starts a compiler (spite_compiler#753, D4161): a `full`
+answer is compiled by the server ([A full answer is compiled by the server](#a-full-answer-is-compiled-by-the-server)),
+and while no server listens (the first start, a server starting again after a full answer) a save waits: the
+program says once `spite: the compile server is not listening yet, so the save reloads once it listens`, goes on
+with the code it has, and reloads at the first check point that finds `<program>.compile_server` again. A typed line
+cannot go on without its code, so it waits at its check point, asking every 100 ms for up to ten minutes, after
+`spite: the line waits for the compile server, which is not listening yet`.
+
+## A full answer is compiled by the server
+
+When a program's question cannot be answered by translating the changed bodies alone, the server compiles it in
+full itself (`Server.answered_in_full`, D4161): it takes its port out of `<program>.compile_server` (so the compile
+it starts does not ask it), runs its own compiler with the build's flags, `--executable-path` and `--reload-at` in the
+program's folder (the reload compile a program started before, now a child of the server's own console), and sends
+its lines up to `end`. A compile that fails sends `stopped <status>` first, so the program refuses the reload with the
+compiler's words; the server then writes its port again and keeps listening. A compile that succeeds ends the
+server, and the batch file starts a fresh one that builds what the program now runs. The log says
+`answered full in <ms> ms ... compiled by the server's own compiler (<why>): status <status>`.
+
+## A crash in a line or a swap leaves the program running
+
+A REPL line that crashes, and a reload whose new code crashes right after the swap, are reported and the program goes
+on (spite_compiler#742, D4160). A build that swaps code keeps two rescue records in its data, `crash.rescue_line` and
+`crash.rescue_swap` (named state, so a reload reaches the running ones): each holds whether it is armed, the thread
+that armed it, the stack pointer and the address to go on at, and the registers a call keeps (`rbx`, `rbp`, `rsi`,
+`rdi`, `r12` to `r15`, `xmm6` to `xmm15`). Every way a crash ends the program (the stop routine, a stop written in
+place, a library that cannot be opened, a native fault after its report) calls the routine `_crash_rescue` instead
+of `ExitProcess` in such a build (`RuntimeRoutines.exit_after_a_crash`). It takes the armed record of the crashing
+thread whose stack pointer is the deepest, opens the crash gate the thread holds (`crash.gate`, so other threads go
+on), disarms it, puts the kept registers back and goes on at its address; with no such record it ends the program
+as before. Other builds write none of this: their code is unchanged (identity).
+
+- **A line.** `Spite.ReadEvaluatePrintLoop` runs each line through the body-less `_crashed_calling(run_the_line_now)`,
+  which the lowering turns into a call of the routine `_rescued_call`: it keeps the registers in `crash.rescue_line`,
+  arms it and calls the function value; it answers `false` when the call returns and `true` when a crash came back to
+  it. The crash report is what a plain run prints; in such a build the report the compiler writes for a crash calls
+  `Spite.Fault.crashed_for_a_rescue` and `frames_for_a_rescue` (`Reports.report_name`), which print it as `crashed` and
+  `frames` do and also keep it in `Spite.HotReload.crash_report`. The line's answer is then `ok: false` with
+  `the line crashed, and the program goes on:` and the report on the REPL port, and `the line crashed, and the
+  program goes on` on the console under the report; the program goes on from the check point the line ran at.
+  A native fault (a division by zero) is rescued the same way; its report is printed but not kept for the answer.
+- **A swap.** A function that calls the reload check point calls it through the routine `_rescued_check_point`
+  instead (a resumable one does not): it ends the window of an earlier swap (a check point reached means its code
+  ran), keeps the registers in `crash.rescue_swap` with the caller's frame (`rbp`), and calls the check point. When
+  that check point swaps in saved code, `Spite.HotReload` calls the body-less `_rescue_the_swap()`, which arms the
+  record with that frame, and the swap keeps each slot's running address (`put_back_slots`, `put_back_values`) and
+  the running manifest as `<program>.reload_before`. The window lasts until the program reaches a check point again
+  or the function that armed it returns (its every return compares the record with its frame and disarms it). A
+  crash in the window (the live pieces a reload runs again included) comes back to the routine, which marks the
+  record and calls the check point again: `_crashed_after_the_swap()` answers `true` there, and
+  `Spite.HotReload.put_back_the_swap` writes the running addresses back into the slots, puts `reload_before` back as
+  the running manifest and says `spite: the new code crashed right after the reload, so the program goes on with the
+  code it ran before: save again to reload`. The program then goes on after that check point with the code it ran
+  before. What the crashed code already wrote stays written. The compile server built the new code, so the next
+  save is compiled in full.
 
 ## A compile server answers a typed line
 
@@ -415,8 +472,9 @@ library is installed with the compiler, so a new compiler is the only way it cha
 The server's quick answer swaps code in without proving it (decision 3 of spite_compiler#727, D3850). Right after it
 has sent the answer, the server runs every proof over the program it keeps, the rebuilt functions in place
 (`QuickReload.checked_after_the_swap`), and logs `checked after the swap in <ms> ms` with what it found. A refusal
-(a check the proofs find, a local nothing reads, a lost write) is printed at once on the program's console (the server
-writes `CONOUT$`, the console the run shares with it): `spite: the checks after the swap refuse the code now running`
+(a check the proofs find, a local nothing reads, a lost write) is printed on the program's console at its next check
+point (the server appends it to `<program>.compile_server_says`, which `Spite.HotReload` prints and removes, since the
+server has a console of its own): `spite: the checks after the swap refuse the code now running`
 and the compiler's own listing. The code stays swapped in; the next quick answer runs the checks again, and when they
 pass the server prints `spite: the checks after the swap pass again`. The checks never hold the next answer: a
 reload compile writes `<program>.compile_server_asks` before it connects, the server looks for it after each proof,
@@ -449,8 +507,7 @@ before the port opens; the kept build only covers a run with nothing changed), t
 REPL line that keeps a `var` or adds a typed function (it is compiled in full), an edit that removes or retypes an attribute, changes a
 signature or an enum taking the server's path (it goes `full`), an object default reaching the objects already made, a reload held while a
 `Concurrent` waits inside a function it swaps, reflection that follows a reload, a REPL `var` of a `union`, a `type`
-or a function, `load` of a file outside the program's folders, the scratchpad REPL of a folder with no program, a
-REPL line held until what it reads is set (#738), a crashing line or swap that leaves the program running (#742),
-the studies kept for a rebuilt function that takes a function as a value (it studies which functions wait again,
+or a function, `load` of a file outside the program's folders, the scratchpad REPL of a folder with no program, the
+studies kept for a rebuilt function that takes a function as a value (it studies which functions wait again,
 about 2.4 s on Theseus), and the lowering of an answer (about 0.9 s on Theseus, mostly the routines the lowering
 writes for the whole program).

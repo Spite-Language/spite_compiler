@@ -3,6 +3,9 @@
 var command_line = CommandLine()
 var gathering = Diagnostics.Gathering()
 var clock = Clock()
+var program = Program()
+var holds_the_program = false
+var listening_port_now = 0
 var _first_port = 47300
 var _ports_tried = 40
 
@@ -24,16 +27,19 @@ func serve() {
     command_line.reloads = true
     var outputs = Outputs(command_line)
     var quick = QuickReload(command_line, outputs)
-    fallback quick.runs_the_files_on_disk()
-    var kept = kept_program(outputs, quick)
-    fallback kept
-    var counts_memory = command_line.flags["debug_memory"] == "true"
-    var lowering = LowIntermediaryRepresentation(kept, counts_memory)
-    var whole = lowering.run()
-    quick.keep_the_routines(whole)
+    holds_the_program = quick.runs_the_files_on_disk()
+    if holds_the_program {
+        var kept = kept_program(outputs, quick)
+        fallback kept
+        var counts_memory = command_line.flags["debug_memory"] == "true"
+        var lowering = LowIntermediaryRepresentation(kept, counts_memory)
+        var whole = lowering.run()
+        quick.keep_the_routines(whole)
+    }
     var server = Tcp.Server()
     var port = listening_port(server)
     fallback port > 0
+    listening_port_now = port
     launch.write_the_port(port, id)
     var keeps_serving = true
     while keeps_serving and not launch.is_stopped(id) {
@@ -118,12 +124,21 @@ func answers(connection: Tcp.Connection, quick: QuickReload): Boolean {
             return true
         }
         quick_call = QuickCall(command_line)
+        if not holds_the_program {
+            return answered_in_full(
+                connection,
+                address,
+                "the server started while the files differed from what the program runs",
+            )
+        }
         if not quick_call.lets_the_server_answer() {
-            var full_answer = ["full", "the line loads a file", "end"]
-            write_every_line(connection, full_answer)
-            return true
+            return answered_in_full(connection, address, "the line loads a file")
         }
         quick.takes_the_line = quick_call.has_a_typed_line
+    } else if not holds_the_program {
+        var not_held = ["full", "the server holds no build of the program", "end"]
+        write_every_line(connection, not_held)
+        return true
     }
     var started = clock.now()
     var told = quick.answered(address)
@@ -151,6 +166,10 @@ func answers(connection: Tcp.Connection, quick: QuickReload): Boolean {
         }
     }
     var goes_on = not quick.answers_in_full(told)
+    if asking == "program" and not goes_on {
+        var reason = told.join(" | ")
+        return answered_in_full(connection, address, reason)
+    }
     if asking == "program" and goes_on and not quick_call.answer.is_empty() {
         quick_call.write_the_call()
         quick_call.told.each(told.append)
@@ -168,6 +187,53 @@ func answers(connection: Tcp.Connection, quick: QuickReload): Boolean {
         tell_the_checks_after_the_swap(quick, launch, log_path)
     }
     return goes_on
+}
+
+# ../../../HOT_RELOAD.md#a-full-answer-is-compiled-by-the-server
+func answered_in_full(connection: Tcp.Connection, address: String, reason: String): Boolean {
+    var launch = Launch(command_line)
+    var id = command_line.flags["compile_server"]
+    crash id
+    launch.forget_the_port(id)
+    var log_path = command_line.beside_the_executable("compile_server.log")
+    var started = clock.now()
+    var compiler = program.executable_path()
+    crash compiler
+    var words = launch.argument_words()
+    var executable = command_line.executable_path().replace("\\", "/")
+    words.append("--executable-path={executable}")
+    words.append("--reload-at={address}")
+    var compiling = Process(compiler, words)
+    var folder: Path? = command_line.program_folder
+    crash folder
+    compiling.working_directory = folder
+    compiling.with_errors = true
+    var code = compiling.run()
+    var printed = compiling.read_output_as_string()
+    var told = List<String>()
+    var status = -1
+    if code {
+        status = code
+    }
+    if status != 0 {
+        told.append("stopped {status}")
+    }
+    if printed {
+        var printed_lines = printed.split("\n")
+        printed_lines.each(told.append)
+    }
+    told.append("end")
+    var finished = clock.now()
+    var spent = finished - started
+    var took = spent.total('milliseconds')
+    launch.append_a_line(
+        log_path,
+        "answered full in {took} ms at {address} for the program, compiled by the server's own compiler ({reason}): status {status}",
+    )
+    write_every_line(connection, told)
+    fallback status != 0
+    launch.write_the_port(listening_port_now, id)
+    return true
 }
 
 # ../../../HOT_RELOAD.md#the-program-asks-the-compile-server-itself
