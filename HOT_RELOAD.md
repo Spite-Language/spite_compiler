@@ -309,10 +309,11 @@ compiler with the build's flags and `--compile-server=<id>` in the background wi
 three seconds after each time it ends (at most 1000 times), until `<program>.compile_server_stop_<id>` exists. The
 server (`CommandLine.CompileServer.Server`) first checks that every program file on disk is the one the running
 manifest digests (a save that is not swapped in yet, or that does not compile, makes it end at once and try again
-later), then builds the program once as a reload would, leaving the typed line of the session out, keeps what it
+later), then builds the program once as a reload would, leaving the typed line of the session out and every typed function
+the running program's `typed_lines.spite` does not hold (`Builder.without_new_functions`), keeps what it
 built, lowers the whole program once for the facts its shared routines rest on, listens on the first free local port
 from 47300 and writes `<port> <id>` into `<program>.compile_server`. A server that finds a program file that differs
-from the running manifest builds nothing: it listens at once and compiles every reload in full
+from the running manifest (the session's generated `session.spite` and `typed_lines.spite` included) builds nothing: it listens at once and compiles every reload in full
 ([A full answer is compiled by the server](#a-full-answer-is-compiled-by-the-server)). When the program ends, the run writes the stop
 file and sends `stop`; a run that starts the program stops the server an earlier run left. However the program
 ends, killed included, the server ends with it (spite_compiler#740, D3853): the run also starts
@@ -384,7 +385,7 @@ executable run directly, as the spec runner does) has no run to start one: the f
 none listens, it writes `<program>.compile_server_alone.cmd`, which runs the compiler that built it with the build's
 flags and `--compile-server=<id>` (the time in milliseconds and a count, so a stop file an earlier server left never
 stops it), starts it in the background and waits at that check point until it answers, as a typed line does
-(`_started_a_server_when_alone`): such a program has no one watching it, so a save it saw is taken before it goes on. That is the resident server, not a
+(`_start_a_server_when_alone`, again whenever its server ended without answering): such a program has no one watching it, so a save it saw is taken before it goes on. That is the resident server, not a
 compile per save, and it starts again only once a started server has answered and gone (a full answer ends it). A
 server whose id `<program>.compile_server_watch.ps1` does not name writes and starts the watcher itself
 (`Launch.watch_the_program_for`), so it ends with the program as a run's server does.
@@ -399,6 +400,15 @@ its lines up to `end`. A compile that fails sends `stopped <status>` first, so t
 compiler's words; the server then writes its port again and keeps listening. A compile that succeeds ends the
 server, and the batch file starts a fresh one that builds what the program now runs. The log says
 `answered full in <ms> ms ... compiled by the server's own compiler (<why>): status <status>`.
+
+## A question that ends the server is answered in full
+
+The server writes the address it is answering into `<program>.compile_server_answering` before it works on a
+question and removes it once it answered. A server that ends while answering (a fault in the quick path) leaves it
+behind; the program then gets no answer, so it does not give up on the save or the line: it waits for a server as
+when none listens (a program alone starts one again) and asks again. The next server finds the same address in the
+file and answers that question in full with its own compiler (`Server.ended_answering`), which takes or refuses it
+as a full compile does, so a question that breaks the quick path still gets the full compile's answer.
 
 ## A crash in a line or a swap leaves the program running
 
@@ -428,9 +438,7 @@ as before. Other builds write none of this: their code is unchanged (identity).
   above (the loop came round), keeps the registers, the caller's frame (`rbp`) and its own return address in
   `crash.rescue_entry`, and calls the check point. A save is swapped in only there: a check point elsewhere (inside `Program.sleep`, around a call
   that waits, in the library) leaves the save for the next one and raises the check point's flag again
-  (`_rescues_a_swap_here()`, `_raise_the_check_point()`), at most 20 times, after which it swaps it in unguarded; while
-  no loop of the program's own has reached its check point yet (the entry record holds no point), there is nothing to
-  wait for and it swaps it in at once.
+  (`_rescues_a_swap_here()`, `_raise_the_check_point()`), at most 20 times, after which it swaps it in unguarded.
   When that check point swaps in saved code, `Spite.HotReload` calls the body-less `_rescue_the_swap()`, which copies
   the entry record into `crash.rescue_swap` and arms it with that frame, and the swap keeps each slot's running
   address (`_put_back_slots`, `_put_back_values`) and the running manifest as `<program>.reload_before`. The window
