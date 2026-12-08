@@ -434,6 +434,11 @@ as before. Other builds write none of this: their code is unchanged (identity).
   `the line crashed, and the program goes on:` and the report on the REPL port, and `the line crashed, and the
   program goes on` on the console under the report; the program goes on from the check point the line ran at.
   A native fault (a division by zero) is rescued the same way; its report is printed but not kept for the answer.
+  A stack overflow uses up the stack's guard page, so both resumptions call `_rearm_the_stack_guard`
+  (`StackGuardWriting`) once the stack is back where the record was armed: when the page under the committed stack
+  is neither a guard page nor committed, it marks the pages one page and the 64 KB stack guarantee below the resumed
+  frame as a guard again (`VirtualProtect`, `PAGE_READWRITE | PAGE_GUARD`), so the next overflow in the same run is
+  reported and rescued too.
 - **A swap.** The check point that ends a pass of a loop of the program's own code calls the routine
   `_rescued_check_point` instead of the check point (a resumable function's does not; `Statements.call_the_reload_check_point`
   writes `_rescued_check_point`): it ends the window of an earlier swap when it is reached at the same depth or
