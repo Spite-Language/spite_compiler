@@ -1866,6 +1866,26 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   tests/back_reference_made_together_other_way, tests/back_reference_made_together_leaving,
   tests/back_reference_made_together_linked_elsewhere, tests/back_reference_constructor_keeps_this.
 
+### The back-reference study finds a store by its ends
+
+- **Status**: built (D4240 to confirm).
+- **Rule**: the back-reference study above gives the same facts however many stores a function gathers; finding the
+  stores that answer one store costs about what those answers cost, not a pass over every store the function holds.
+- **How**: three questions of that study pair one store with others: the stores that link back to it (`x.a = y`
+  beside `y.f = x`, `link_back`), the earlier stores that close a pair through one attribute
+  (`note_the_closing_slots`), and whether a summary or a reading's folded stores already hold a store
+  (`is_new_in`). Each was a pass over every store of the function for every store, so a function whose calls
+  expand into many stores paid their square: the compiler's own source spent about 35 s there, which a `--check`
+  pays once anything asks whether an attribute holds no count while building (a deep copy through a table does,
+  spite_compiler#653's `--desugar`), and every `--build` pays at layout. Each question now looks its stores up by
+  their ends: a function's stores by holder and value, the earlier stores by holder, attribute and value, a
+  summary's and a reading's folded stores by holder, attribute and value. Every store found is checked with the
+  same comparison as before, and each list keeps the order its stores were written in, so the links, closing slots
+  and summaries come out the same and in the same order.
+- **Why it is the same answer**: a store the lookup leaves out has other ends than the ones asked for, so the old
+  comparison was false for it; a store it finds is compared as before; and the stores of one key are visited in the
+  order the old pass met them, so every link, slot and summary entry is noted in the same order.
+
 ### Children that never outlive their owner point back without a count
 
 - **Status**: built (#26, Mortaro 2026-11-18, D2598; reach D2601 to D2604 to confirm).
