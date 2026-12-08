@@ -2866,7 +2866,9 @@ are one family, and a family is indexed when it is searched (`contains`, `index_
   `remove_first`, `clear`, `reverse`, `swap`, `truncate`, template or function the proof does not know (comparing
   two lists with `==` only reads them, so a class's given `equals` comparing a list it holds keeps it a set);
 - none of its lists goes where the compiler cannot follow it: to a foreign function, a function value or a call
-  through a `type`, into a union or a shape, or as the receiver of a function taken as a value;
+  through a `type` some class fills with something other than a function the program builds, into a union or a
+  shape, or as the receiver of a function taken as a value (a call through a `type` every filler answers with a
+  function of its own is followed into each of them, like a plain call);
 - its items are `String`s or whole numbers (a decimal's `NaN` is not equal to itself, so a list of decimals is never
   hashed);
 - no code that may run at once with other code searches it or appends to it: a band of a banded loop, a call of

@@ -2395,10 +2395,13 @@ refuses nothing (D1781).
   [search loop](OPTIMIZATIONS.md#a-search-loop-over-such-a-list-is-one-lookup)), when no call writes it but `append`
   (any other function of `List` that writes, and any the proof does not name, marks the family written; `==`, the
   `equals` a list or a dictionary is given, only reads both), when none
-  of its lists reaches code the proof does not follow (a foreign call, a function value, a call through a `type`, a
-  conversion into a union or a shape, an answer one of those hands back, or the receiver of a function taken as a
-  value: each taints the family, and the items of a tainted list are tainted too), and when its items are `String`s
-  or whole numbers. The functions of `List` and `Dictionary` themselves are not walked: a call of one is judged by its
+  of its lists reaches code the proof does not follow (a foreign call, a function value, a call through a `type` that
+  some class fills with something other than a function the program builds, a conversion into a union or a shape,
+  an answer one of those hands back, or the receiver of a function taken as a value: each taints the family, and the
+  items of a tainted list are tainted too), and when its items are `String`s or whole numbers. A call through a
+  `type` whose every filler is a class with that member as a function the program builds is followed like a call of
+  each of them: its arguments join each filler's parameters and its answer joins their answers (the compiler's own
+  `Outputs.Generator`, filled by both generators, hands the reload its declared keys this way). The functions of `List` and `Dictionary` themselves are not walked: a call of one is judged by its
   name. Where a list was made does not matter: a list made elsewhere holds no index yet and is searched item by item
   until its searches index it.
   A family is never a set when code that may run at once with other code searches it, appends to it or walks it
@@ -2436,7 +2439,8 @@ refuses nothing (D1781).
   `append` it studied by the lists it saw there (`Call.receiver_made_in_a_band`, `Call.receiver_not_made_in_a_band`,
   `Owned.Writes.keep_the_set_calls`) once the loop is banded.
 - **Checked by**: tests/lists_used_as_sets (a 100,000-item set answers `contains` about as fast as a 1,000-item one,
-  and a list that stops being a set keeps its answers), tests/set_searched_in_bands (a set every band searches
+  and a list that stops being a set keeps its answers), tests/a_list_handed_through_a_type_keeps_its_index (a list handed
+  through a `type` two classes fill is searched as fast as one handed straight to a class), tests/set_searched_in_bands (a set every band searches
   keeps its plain `contains` and answers the same every run), tests/set_private_to_a_band (a set each pass of a
   band makes keeps its index, read from the high representation), tests/set_shared_between_bands (a set made
   before the loop and searched by every band keeps its plain `contains`).
