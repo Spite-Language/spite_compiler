@@ -2393,7 +2393,7 @@ refuses nothing (D1781).
   another list or a dictionary and reading it back join two places into one family, and the items of joined lists
   are joined too. A family is used only as a set when it is searched (`contains`, `index_of`, or a
   [search loop](OPTIMIZATIONS.md#a-search-loop-over-such-a-list-is-one-lookup)), when no call writes it but `append`
-  (any other function of `List` that writes, and any the proof does not name, marks the family written; `==`, the
+  and `truncate` (any other function of `List` that writes, and any the proof does not name, marks the family written; `==`, the
   `equals` a list or a dictionary is given, only reads both), when none
   of its lists reaches code the proof does not follow (a foreign call, a function value, a call through a `type` that
   some class fills with something other than a function the program builds, a conversion into a union or a shape,
@@ -2427,8 +2427,9 @@ refuses nothing (D1781).
   work, a frame loop, a band of `list.each_f()`, a starter until its join, a `drop`, a function value, and what a
   band reaches only through a block that ends the program, which its proof does not study.
 - **Buys**: [a list used as a set keeps a hash index](OPTIMIZATIONS.md#a-list-used-as-a-set-keeps-a-hash-index): it
-  marks each `contains`, `index_of` and `append` of the family (`Call.is_on_a_set`) and each search loop over it
-  (`While.searches_a_set`).
+  marks each `contains`, `index_of`, `append` and `truncate` of the family (`Call.is_on_a_set`) and each search loop
+  over it (`While.searches_a_set`). A `truncate` writes the index like a search does, so code run at once that
+  truncates the family keeps it plain too (D4271).
 - **Falls back**: the list as written, searched item by item; nothing is refused.
 - **Lives in**: the proof `proofs/set_lists`, registered among the high passes through `HighOptimizationPasses.Proving`
   right before `indexed_lists`, which acts on its marks; a search loop's shape is
@@ -2440,7 +2441,9 @@ refuses nothing (D1781).
   `Owned.Writes.keep_the_set_calls`) once the loop is banded.
 - **Checked by**: tests/lists_used_as_sets (a 100,000-item set answers `contains` about as fast as a 1,000-item one,
   and a list that stops being a set keeps its answers), tests/a_list_handed_through_a_type_keeps_its_index (a list handed
-  through a `type` two classes fill is searched as fast as one handed straight to a class), tests/set_searched_in_bands (a set every band searches
+  through a `type` two classes fill is searched as fast as one handed straight to a class),
+  tests/a_shortened_list_keeps_its_index (a set that is truncated is searched as fast as a small one, and answers
+  the same after the truncate), tests/set_searched_in_bands (a set every band searches
   keeps its plain `contains` and answers the same every run), tests/set_private_to_a_band (a set each pass of a
   band makes keeps its index, read from the high representation), tests/set_shared_between_bands (a set made
   before the loop and searched by every band keeps its plain `contains`).
