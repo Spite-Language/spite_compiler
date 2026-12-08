@@ -468,10 +468,9 @@ typed`; the server reads the session, writes `Spite.Session` from it again (`Bui
 it loads no file, it parses the new `typed_lines.spite` alone, pairs `run_line` with the kept one and translates it
 as a changed body (`QuickReload.took_the_typed_line`). The answer carries the line's `session value` as a full compile's
 does; an answer to a save or a quick call carries none, though the kept `run_line` is the last typed line's. Any other line (a `var` kept for later lines, a new typed function, a `load`) is answered `full` and compiled as
-before. A typed line is held to every rule a full compile holds it to: the server runs the checks after the swap on it
-before it answers (the rules after building see the line's own fresh walk, `QuickReload.take_a_fresh_walk`), and a
-line they refuse is answered `full`, so the server's own compiler gives the refusal a full compile gives
-(`the checks refuse the typed line`). A line that cannot be built (a name nothing declares) is gathered, not
+before. A typed line is held to the rules a full compile holds it to
+([below](#a-typed-line-is-checked-on-what-it-built)); a line they refuse is answered `full`, so the server's own
+compiler gives the refusal a full compile gives (`the checks refuse the typed line`). A line that cannot be built (a name nothing declares) is gathered, not
 crashed on: the building goes on with a stand-in value and the server refuses it
 ([below](#a-mistake-in-a-typed-line-is-answered-by-the-server)). A changed body
 or line that hands a class to a `type` that never held it (a `String` or an enum shown through `Debuggable`, say)
@@ -487,6 +486,16 @@ crashing on what the mistake left missing), and when the first mistake gathered 
 `stopped 1` and that mistake's listing as the full compile prints it, then keeps listening
 (`refusal_of_the_typed_line`). The program shows it as it shows a refused full compile. A mistake anywhere else,
 or one only the checks after the swap find, is still answered `full`.
+
+## A typed line is checked on what it built
+
+Before it answers a typed line, the server proves what building the line recorded, not the whole program
+(`QuickReload.checked_the_line`): the recorded sites (the present values, the proven checks, the loop narrowings,
+the guards, the lost writes and the literal conversions) and the narrowed reads that this answer's building added,
+the ones past the counts taken before it built (`sites_before`, `reads_before`). A refusal there is answered `full`.
+The whole program's checks then run after the answer, as for a save
+([below](#the-checks-run-after-the-swap)), and a refusal they find is printed on the program's console. On Theseus
+the whole checks took 64-70% of a typed line's 11-17 s (spite_compiler#784).
 
 ## A type that holds a new class dispatches again
 
