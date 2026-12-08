@@ -6431,6 +6431,22 @@ func raise() {
 }
 ```
 
+## A declaration only a call reads is never made
+
+A wrapper writes each foreign function it calls into its library's `functions`
+(`_library.functions["move_file"] = DynamicLibrary.FunctionDeclaration("MoveFileExW", ...)`), and the compiler
+follows that declaration while compiling: a `DynamicLibrary.Call(_library.functions["move_file"])` never reads the
+dictionary when it runs. When the library is held in a private attribute (`_library`), the declaration names its C
+function by a literal, and every read of `_library.functions` in the class is either such a write or the entry handed
+to `DynamicLibrary.Call`, nothing reads the entry while the program runs, so the write and the declaration it would
+make are left out. The standard library's `Windows.*` and `Linux.C` singletons are this shape, so making one costs
+its library's opening and no declarations.
+
+**When it applies:** a private `DynamicLibrary` attribute whose `functions` the class only fills with literal-named
+declarations and hands to `DynamicLibrary.Call`. A guarded read (`var declared = _library.functions["x"]`), a
+declaration naming an `Export`, or any other read keeps every write. **What a user can observe:** the allocation
+counts of `--debug-memory`.
+
 ## A filled argument nothing changes is passed itself
 
 A `Spite.Call` or a `DynamicLibrary.Call` takes each argument when it is filled (`call.arguments["text"] = text`),
