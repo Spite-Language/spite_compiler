@@ -1,0 +1,380 @@
+var program_model = Model.ProgramModel()
+var accessor_names = Model.AccessorNames()
+var storage_name = "attributes"
+var model: Model.ClassModel
+
+func DesugaredFile(starting_model: Model.ClassModel, starting_program_model: Model.ProgramModel) {
+    model = starting_model
+    program_model = starting_program_model
+}
+
+# ../../../spite_documentation/compiler.md#see-the-classes-desugared
+func desugared(written: AbstractSyntaxTree.Shapes.SourceFile): AbstractSyntaxTree.Shapes.SourceFile {
+    var made = AbstractSyntaxTree.Shapes.SourceFile(written.path, written.namespace)
+    var index = 0
+    while index < written.declarations.count() {
+        var declaration = written.declarations[index]
+        var copied = desugared_declaration(declaration)
+        made.declarations.append(copied)
+        index = index + 1
+    }
+    add_the_accessors(written, made)
+    return made
+}
+
+func desugared_declaration(declaration: Compiler.Declaration): Compiler.Declaration {
+    if declaration.class == AbstractSyntaxTree.Shapes.Declarations.FunctionDeclaration {
+        var function = declaration.deep_copy()
+        if function.body {
+            desugar_the_block(function.body)
+        }
+        return function
+    }
+    if declaration.class == AbstractSyntaxTree.Shapes.Declarations.AttributeDeclaration {
+        var attribute = declaration.deep_copy()
+        var value = attribute.value
+        if value {
+            attribute.value = desugared_expression(value)
+        }
+        return attribute
+    }
+    return declaration
+}
+
+func desugar_the_block(block: AbstractSyntaxTree.Shapes.Statements.Block) {
+    var index = 0
+    while index < block.statements.count() {
+        var statement = block.statements[index]
+        var made = desugared_statement(statement)
+        block.statements[index] = made
+        index = index + 1
+    }
+}
+
+func desugar_a_branch(block: AbstractSyntaxTree.Shapes.Statements.Block?) {
+    fallback block
+    desugar_the_block(block)
+}
+
+func desugared_statement(statement: Compiler.WrittenStatement): Compiler.WrittenStatement {
+    if statement.class == AbstractSyntaxTree.Shapes.Statements.AssignmentStatement {
+        return desugared_assignment(statement)
+    }
+    if statement.class == AbstractSyntaxTree.Shapes.Statements.ExpressionStatement {
+        statement.value = desugared_maybe(statement.value)
+    } else if statement.class == AbstractSyntaxTree.Shapes.Statements.VariableStatement {
+        statement.value = desugared_maybe(statement.value)
+    } else if statement.class == AbstractSyntaxTree.Shapes.Statements.ReturnStatement {
+        statement.value = desugared_maybe(statement.value)
+    } else if statement.class == AbstractSyntaxTree.Shapes.Statements.IfStatement {
+        statement.condition = desugared_maybe(statement.condition)
+        desugar_a_branch(statement.then_branch)
+        desugar_a_branch(statement.else_branch)
+    } else if statement.class == AbstractSyntaxTree.Shapes.Statements.WhileStatement {
+        statement.condition = desugared_maybe(statement.condition)
+        desugar_a_branch(statement.body)
+    } else if statement.class == AbstractSyntaxTree.Shapes.Statements.SwitchStatement {
+        statement.value = desugared_maybe(statement.value)
+        statement.cases.each(desugar_a_case)
+    } else if statement.class == AbstractSyntaxTree.Shapes.Statements.FallbackStatement {
+        statement.condition = desugared_maybe(statement.condition)
+    } else if statement.class == AbstractSyntaxTree.Shapes.Statements.CrashStatement {
+        statement.condition = desugared_maybe(statement.condition)
+    } else if statement.class == AbstractSyntaxTree.Shapes.Statements.Block {
+        desugar_the_block(statement)
+    }
+    return statement
+}
+
+func desugar_a_case(switch_case: AbstractSyntaxTree.Shapes.Statements.SwitchCase) {
+    desugar_a_branch(switch_case.body)
+}
+
+# ../../../spite_documentation/functions_and_operators.md#every-operator-is-a-function
+func desugared_assignment(
+    assignment: AbstractSyntaxTree.Shapes.Statements.AssignmentStatement,
+): Compiler.WrittenStatement {
+    var target = assignment.target
+    var value = assignment.value
+    crash target and value
+    var assigned = desugared_expression(value)
+    assignment.value = assigned
+    if target.class == AbstractSyntaxTree.Shapes.Expressions.IndexExpression and not reaches_the_storage(target) {
+        var position = target.index
+        crash target.target and position
+        var receiver = desugared_expression(target.target)
+        var place = desugared_expression(position)
+        var arguments = List<Compiler.Expression>()
+        arguments.append(place)
+        arguments.append(assigned)
+        var call = call_of(receiver, "set_at", arguments, target.line)
+        var statement = AbstractSyntaxTree.Shapes.Statements.ExpressionStatement(call)
+        statement.line = assignment.line
+        return statement
+    }
+    assignment.target = desugared_expression(target)
+    return assignment
+}
+
+func desugared_maybe(expression: Compiler.Expression?): Compiler.Expression? {
+    fallback expression
+    return desugared_expression(expression)
+}
+
+func desugared_expression(expression: Compiler.Expression): Compiler.Expression {
+    if expression.class == AbstractSyntaxTree.Shapes.Expressions.BinaryExpression {
+        return desugared_binary(expression)
+    }
+    if expression.class == AbstractSyntaxTree.Shapes.Expressions.UnaryExpression {
+        return desugared_unary(expression)
+    }
+    if expression.class == AbstractSyntaxTree.Shapes.Expressions.IndexExpression {
+        return desugared_index(expression)
+    }
+    if expression.class == AbstractSyntaxTree.Shapes.Expressions.MemberExpression {
+        expression.target = desugared_maybe(expression.target)
+    } else if expression.class == AbstractSyntaxTree.Shapes.Expressions.CallExpression {
+        expression.callee = desugared_maybe(expression.callee)
+        desugar_the_list(expression.arguments)
+    } else if expression.class == AbstractSyntaxTree.Shapes.Expressions.TextLiteral {
+        expression.pieces.each(desugar_a_piece)
+    } else if expression.class == AbstractSyntaxTree.Shapes.Expressions.ListLiteral {
+        desugar_the_list(expression.entries)
+    } else if expression.class == AbstractSyntaxTree.Shapes.Expressions.DictionaryLiteral {
+        desugar_the_list(expression.pairs)
+    } else if expression.class == AbstractSyntaxTree.Shapes.Expressions.EntryLiteral {
+        expression.key = desugared_maybe(expression.key)
+        expression.value = desugared_maybe(expression.value)
+    }
+    return expression
+}
+
+func desugar_the_list(expressions: List<Compiler.Expression>) {
+    var index = 0
+    while index < expressions.count() {
+        var expression = expressions[index]
+        var made = desugared_expression(expression)
+        expressions[index] = made
+        index = index + 1
+    }
+}
+
+func desugar_a_piece(piece: AbstractSyntaxTree.Shapes.Expressions.TextPiece) {
+    piece.hole = desugared_maybe(piece.hole)
+}
+
+# ../../../spite_documentation/functions_and_operators.md#every-operator-is-a-function
+func desugared_binary(binary: AbstractSyntaxTree.Shapes.Expressions.BinaryExpression): Compiler.Expression {
+    var left = binary.left
+    var right = binary.right
+    crash left and right
+    var receiver = desugared_expression(left)
+    var argument = desugared_expression(right)
+    binary.left = receiver
+    binary.right = argument
+    var name = function_of(binary.operator)
+    if name.is_empty() or tests_without_a_call(binary) {
+        return binary
+    }
+    var arguments = List<Compiler.Expression>()
+    arguments.append(argument)
+    var call = call_of(receiver, name, arguments, binary.line)
+    var is_negated = binary.operator == 'not_equal' or binary.operator == 'less_or_equal' or binary.operator == 'greater_or_equal'
+    if not is_negated {
+        return call
+    }
+    var negated = AbstractSyntaxTree.Shapes.Expressions.UnaryExpression('not', call)
+    negated.line = binary.line
+    return negated
+}
+
+# ../../../spite_documentation/functions_and_operators.md#every-operator-is-a-function
+func function_of(operator: AbstractSyntaxTree.Tokens.Token.Kind): String {
+    var operators: List<AbstractSyntaxTree.Tokens.Token.Kind> = [
+        'plus'
+        'minus'
+        'star'
+        'slash'
+        'percent'
+        'equal_equal'
+        'not_equal'
+        'less'
+        'greater'
+        'less_or_equal'
+        'greater_or_equal'
+    ]
+    var names = [
+        "sum"
+        "subtract"
+        "multiply"
+        "divide"
+        "remainder"
+        "equals"
+        "equals"
+        "less_than"
+        "greater_than"
+        "greater_than"
+        "less_than"
+    ]
+    var position = operators.index_of(operator)
+    fallback position
+    var name = names[position]
+    crash name
+    return name
+}
+
+# ../../../spite_documentation/compiler.md#see-the-classes-desugared
+func tests_without_a_call(binary: AbstractSyntaxTree.Shapes.Expressions.BinaryExpression): Boolean {
+    var compares = binary.operator == 'equal_equal' or binary.operator == 'not_equal'
+    fallback compares
+    return is_null(binary.left) or is_null(binary.right) or reads_a_class(binary.left) or reads_a_class(binary.right)
+}
+
+func is_null(expression: Compiler.Expression?): Boolean {
+    fallback expression
+    if expression.class == AbstractSyntaxTree.Shapes.Expressions.LiteralExpression {
+        return expression.kind == 'keyword_null'
+    }
+    return false
+}
+
+func reads_a_class(expression: Compiler.Expression?): Boolean {
+    fallback expression
+    if expression.class == AbstractSyntaxTree.Shapes.Expressions.MemberExpression {
+        return expression.name == "class"
+    }
+    return false
+}
+
+# ../../../spite_documentation/functions_and_operators.md#every-operator-is-a-function
+func desugared_unary(unary: AbstractSyntaxTree.Shapes.Expressions.UnaryExpression): Compiler.Expression {
+    var operand = unary.operand
+    crash operand
+    var made = desugared_expression(operand)
+    unary.operand = made
+    if unary.operator != 'minus' or made.class == AbstractSyntaxTree.Shapes.Expressions.LiteralExpression {
+        return unary
+    }
+    var no_arguments = List<Compiler.Expression>()
+    return call_of(made, "negate", no_arguments, unary.line)
+}
+
+# ../../../spite_documentation/functions_and_operators.md#every-operator-is-a-function
+func desugared_index(index: AbstractSyntaxTree.Shapes.Expressions.IndexExpression): Compiler.Expression {
+    var target = index.target
+    var position = index.index
+    crash target and position
+    var receiver = desugared_expression(target)
+    var place = desugared_expression(position)
+    index.target = receiver
+    index.index = place
+    if reaches_the_storage(index) {
+        return index
+    }
+    var arguments = List<Compiler.Expression>()
+    arguments.append(place)
+    return call_of(receiver, "get_at", arguments, index.line)
+}
+
+# ../../../spite_documentation/functions_and_operators.md#the-storage-behind-the-accessors
+func reaches_the_storage(index: AbstractSyntaxTree.Shapes.Expressions.IndexExpression): Boolean {
+    fallback index.target
+    if index.target.class == AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression {
+        return index.target.name == storage_name
+    }
+    if index.target.class == AbstractSyntaxTree.Shapes.Expressions.MemberExpression {
+        return index.target.name == storage_name
+    }
+    return false
+}
+
+func call_of(
+    receiver: Compiler.Expression,
+    name: String,
+    arguments: List<Compiler.Expression>,
+    line: Integer,
+): AbstractSyntaxTree.Shapes.Expressions.CallExpression {
+    var callee = AbstractSyntaxTree.Shapes.Expressions.MemberExpression(receiver, name)
+    callee.line = line
+    var no_generics = List<AbstractSyntaxTree.Shapes.Types.GenericArgument>()
+    var call = AbstractSyntaxTree.Shapes.Expressions.CallExpression(callee, no_generics, arguments)
+    call.line = line
+    return call
+}
+
+# ../../../spite_documentation/functions_and_operators.md#every-attribute-has-a-setter-and-a-getter
+func add_the_accessors(written: AbstractSyntaxTree.Shapes.SourceFile, made: AbstractSyntaxTree.Shapes.SourceFile) {
+    var instance = model.type_of_an_instance()
+    fallback instance.kind == 'object' and model.key != "String"
+    var index = 0
+    while index < written.declarations.count() {
+        var declaration = written.declarations[index]
+        if declaration.class == AbstractSyntaxTree.Shapes.Declarations.AttributeDeclaration {
+            add_the_accessors_of(declaration, made)
+        }
+        index = index + 1
+    }
+}
+
+# ../../../spite_documentation/functions_and_operators.md#every-attribute-has-a-setter-and-a-getter
+func add_the_accessors_of(
+    attribute: AbstractSyntaxTree.Shapes.Declarations.AttributeDeclaration,
+    made: AbstractSyntaxTree.Shapes.SourceFile,
+) {
+    var shown_type = type_text_of(attribute)
+    fallback not shown_type.is_empty()
+    var setter_name = accessor_names.setter_of(attribute.name)
+    var getter_name = accessor_names.getter_of(attribute.name)
+    var lines = List<String>()
+    if not is_written(setter_name, "set_attribute") {
+        lines.append("func {setter_name}(value: {shown_type}) \{")
+        lines.append("    {storage_name}[\"{attribute.name}\"].value = value")
+        lines.append("}")
+        lines.append("")
+    }
+    if not is_written(getter_name, "get_attribute") {
+        lines.append("func {getter_name}(): {shown_type} \{")
+        lines.append("    return {storage_name}[\"{attribute.name}\"].value")
+        lines.append("}")
+        lines.append("")
+    }
+    fallback not lines.is_empty()
+    var text = lines.join("\n")
+    var lexer = AbstractSyntaxTree.Lexer(text, attribute.line)
+    var tokens = lexer.tokens_of()
+    var parser = AbstractSyntaxTree.Parser(made.path, made.namespace, tokens)
+    var parsed = parser.parse_file()
+    var index = 0
+    while index < parsed.declarations.count() {
+        var accessor = parsed.declarations[index]
+        if accessor.class == AbstractSyntaxTree.Shapes.Declarations.FunctionDeclaration {
+            accessor.path = attribute.path
+            made.declarations.append(accessor)
+        }
+        index = index + 1
+    }
+}
+
+# ../../../spite_documentation/functions_and_operators.md#every-attribute-has-a-setter-and-a-getter
+func is_written(accessor_name: String, template_name: String): Boolean {
+    var exact = model.function_named(accessor_name)
+    if exact {
+        return true
+    }
+    var template = model.function_named(template_name)
+    if template {
+        return true
+    }
+    return false
+}
+
+func type_text_of(attribute: AbstractSyntaxTree.Shapes.Declarations.AttributeDeclaration): String {
+    if attribute.declared_type {
+        var types = Printers.Spite.TypePrinter(attribute.declared_type)
+        return types.text()
+    }
+    var held = model.attribute_named(attribute.name)
+    fallback held
+    var printer = Printers.InstantiatedClass.Printer(model, program_model, model.shown)
+    return printer.type_text(held.attribute_type)
+}
