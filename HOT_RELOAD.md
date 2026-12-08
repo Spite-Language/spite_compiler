@@ -474,9 +474,8 @@ line they refuse is answered `full`, so the server's own compiler gives the refu
 (`the checks refuse the typed line`). A line that cannot be built (a name nothing declares) is gathered, not
 crashed on: the building goes on with a stand-in value and the server refuses it
 ([below](#a-mistake-in-a-typed-line-is-answered-by-the-server)). A changed body
-or line that hands a class to a `type` that never held it (an enum shown through `Debuggable`, say) is answered
-`full` too: the functions that ask that type which class it holds were built without that class
-(`Context.fillers_added` moved).
+or line that hands a class to a `type` that never held it (a `String` or an enum shown through `Debuggable`, say)
+dispatches again ([below](#a-type-that-holds-a-new-class-dispatches-again)).
 
 ## A mistake in a typed line is answered by the server
 
@@ -488,6 +487,17 @@ crashing on what the mistake left missing), and when the first mistake gathered 
 `stopped 1` and that mistake's listing as the full compile prints it, then keeps listening
 (`refusal_of_the_typed_line`). The program shows it as it shows a refused full compile. A mistake anywhere else,
 or one only the checks after the swap find, is still answered `full`.
+
+## A type that holds a new class dispatches again
+
+When building a changed body or a typed line hands a class to a `type` that never held it (`Context.fillers_added`
+moved: a typed `names[0]` shows a `String` through the session's `_loop.shown_value(Console.Debuggable)`), the
+functions that call through that type were lowered with a dispatch over the classes it held. The server counts each
+type's classes before it builds (`QuickReload.count_the_fillers`), and when a type grew it lowers again, beside the
+rebuilt functions, every built function whose printed code calls through it (`dispatches_again`,
+`asks_a_grown_shape`: the printed text names `<type>.<member>`); their built code is unchanged, so no study runs
+for them. A type with an attribute among its members is answered `full`, since its attributes may be laid out
+for the classes it held.
 
 ## The studies read only the rebuilt functions again
 
