@@ -11,12 +11,15 @@ Clone the repositories side by side under one folder, under their own names:
     gh repo clone Spite-Language/spite_compiler
     gh repo clone Spite-Language/spite_standard_library
     gh repo clone Spite-Language/spite_spec
-    bash spite_compiler/scripts/bootstrap.sh --install
 
-The script downloads the seed compiler (the last one this source built itself) into `spite_compiler/.spite/`,
-builds the source with it until two builds write the same bytes, and installs that compiler as
-`spite_compiler/.spite/spite.exe` (`ARCHITECTURE.md`, "How the compiler is built"). After that the compiler
-builds itself, run in its program's folder, `compiler/` (the compiler builds the folder it runs in; `spite/` beside
+Put the latest release's `spite.exe` and `spite.functions` in `spite_compiler/.spite/`; that is the installed
+compiler. Then
+
+    bash spite_compiler/scripts/bootstrap.sh
+
+builds the source with the installed compiler until two builds write the same bytes, and installs that compiler as
+`spite_compiler/.spite/spite.exe`, keeping the one before it as `spite.exe.replaced<N>` (`ARCHITECTURE.md`, "How the
+compiler is built"). Day to day the compiler builds itself, run in its program's folder, `compiler/` (the compiler builds the folder it runs in; `spite/` beside
 it holds the compiler's settings, which `compiler/compiler.spite` loads with `load "../spite"`):
 
     cd compiler

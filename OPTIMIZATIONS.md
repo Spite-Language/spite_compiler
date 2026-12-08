@@ -753,7 +753,8 @@ it](PROOFS.md#a-text-is-written-only-while-nothing-else-holds-it), in a program 
 [short text lives inside its `String`](#short-text-lives-inside-its-string)).
 
 **When it does not apply:** a literal that starts a local the function then writes into (`var made = ""` followed by
-`made.append_code(code)`) is made on each evaluation, as before, and so is every literal of a program that breaks
+`made._append_code(code)`, which only the library and a program reopening `String` can write, since every public
+function of `String` answers a new text, D4090) is made on each evaluation, as before, and so is every literal of a program that breaks
 the proof, of a `--development`, `--repl` or `--hot-reload` build, or whose texts are not held whole. Text appended
 in place (`text = "{text}more"`) starts from the literal in the data and copies it at the first append, since
 its count is never 1. The compile-time evaluation reads such a text as a copy with the same count, so it copies it
@@ -3142,7 +3143,7 @@ on whole words). Then:
   made are written out as allocations and stores (a pointer to another of them becomes its register, a pointer to
   a text the address of that text);
 - when it changed objects the block made, and nothing else, the call stays, and the block goes on knowing what the
-  call left in them, so `"cactus"` built by its `append_code` calls is known when `pluralize` is called on it.
+  call left in them, so `"cactus"` built by its `_append_code` calls is known when `pluralize` is called on it.
 
 A third evaluation, after these two, follows each function over all its paths and through its loops (see [what a
 function knows is followed through all its paths](#what-a-function-knows-is-followed-through-all-its-paths)), so a

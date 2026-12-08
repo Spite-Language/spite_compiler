@@ -17,7 +17,7 @@
 #
 # No bootstrap seed is pointed at the release. D1764: "bootstrap shouldnt even exist once we release a stable version,
 # we just use stable to build with a output to same place", and D1887 ended the stepping stones, so the first stable
-# release replaces scripts/bootstrap.sh and its SEED_TAG: from then on the latest release builds the compiler, writing to
+# release replaces scripts/bootstrap.sh: from then on the latest release builds the compiler, writing to
 # .spite/spite.exe. The script reminds you while scripts/bootstrap.sh is still there.
 set -euo pipefail
 
