@@ -23,7 +23,21 @@ func crosses(context: HighIntermediaryRepresentation.Building.Context, crossing:
     if crossing.name == "String" or crossing.name == "Buffer" {
         return true
     }
+    if is_a_c_class(context, crossing) {
+        return true
+    }
     return holds_numbers(context, crossing)
+}
+
+# ../../../../../spite_documentation/foreign_libraries.md#c-classes
+func is_a_c_class(context: HighIntermediaryRepresentation.Building.Context, crossing: Model.Type): Boolean {
+    fallback crossing.name.starts_with("DynamicLibrary.") and context.has_a_class(crossing)
+    var model = context.class_of(crossing)
+    fallback model.declared_attributes.count() == 1
+    var held = model.declared_attributes[0]
+    crash held
+    var held_type = held.attribute_type
+    return held_type.kind == 'scalar' or held_type.name == "String" or held_type.name == "Buffer"
 }
 
 func shape_holds_numbers(context: HighIntermediaryRepresentation.Building.Context, crossing: Model.Type): Boolean {
@@ -58,7 +72,7 @@ func check_a_library_holder(
     fallback parameter
     return mistake(
         context,
-        "a foreign function is called through the attribute or variable that holds its DynamicLibrary(...), so the compiler knows which library to bind it in",
+        "a foreign function is called through the attribute or variable that holds its DynamicLibrary, so the compiler knows which library it is in and which declarations were written into its functions",
     )
 }
 
@@ -101,150 +115,87 @@ func check_a_direct_call(
     }
     return mistake(
         context,
-        "'{holder_name}.{symbol}' calls a foreign function by its C name, and a foreign function is called only through its declaration: add '\"{spite_name}\": DynamicLibrary.FunctionDeclaration(\"{symbol}\", [{arguments_listed}], {answer})' to the functions written where '{holder_name}' is declared, with C's arguments and answer, and call it with {calling}, 'call.call()'",
+        "'{holder_name}.{symbol}' calls a foreign function by its C name, and a foreign function is called only through its declaration: write '{holder_name}.functions[\"{spite_name}\"] = DynamicLibrary.FunctionDeclaration(\"{symbol}\", [{arguments_listed}], {answer})' where '{holder_name}' is loaded, with C's arguments and answer, and call it with {calling}, 'call.call()'",
+    )
+}
+
+# ../../../../../spite_documentation/foreign_libraries.md#declaring-a-foreign-function
+func check_a_declaration_handed(
+    context: HighIntermediaryRepresentation.Building.Context,
+    named: AbstractSyntaxTree.Shapes.Expressions.IndexExpression?,
+    handed: Compiler.Expression,
+): Validators.Answer {
+    fallback not named
+    var printer = Printers.Spite.ExpressionPrinter(handed)
+    var written = printer.text()
+    return mistake(
+        context,
+        "'DynamicLibrary.Call({written})' does not name a declaration the compiler can follow: hand it an entry of a library's functions, 'library.functions[\"name\"]', or a variable read from one",
     )
 }
 
 # ../../../../../spite_documentation/foreign_libraries.md#declaring-a-foreign-function
 func check_a_declared_function(
     context: HighIntermediaryRepresentation.Building.Context,
-    entry: AbstractSyntaxTree.Shapes.Expressions.CallExpression?,
+    shown: List<String>,
     key: String,
     holder_name: String,
 ): Validators.Answer {
-    fallback not entry
+    if shown.is_empty() {
+        return mistake(
+            context,
+            "'{holder_name}.functions[\"{key}\"]' is never written with a declaration: write '{holder_name}.functions[\"{key}\"] = DynamicLibrary.FunctionDeclaration(\"CName\", [DynamicLibrary.Argument(\"name\", DynamicLibrary.CInt)], DynamicLibrary.CInt)' where '{holder_name}' is loaded, naming its C function, its arguments and its answer",
+        )
+    }
+    fallback shown.count() > 1
+    var first = shown[0]
+    var second = shown[1]
+    crash first and second
     return mistake(
         context,
-        "'{holder_name}.functions' declares no '{key}': add '\"{key}\": DynamicLibrary.FunctionDeclaration(\"CSymbol\", [DynamicLibrary.Argument(\"name\", Integer)], Integer)' to the functions written where '{holder_name}' is declared, naming its C symbol, its arguments and its answer",
+        "'{holder_name}.functions[\"{key}\"]' is written with two different declarations, '{first}' and '{second}', so a call through it cannot know which one it makes: keep one declaration under '{key}' and write the other under a name of its own",
     )
 }
 
-# ../../../../../spite_documentation/foreign_libraries.md#rooms
-func check_a_room(
+# ../../../../../spite_documentation/foreign_libraries.md#an-entry-filled-on-some-paths
+func check_an_entry_on_every_path(
     context: HighIntermediaryRepresentation.Building.Context,
-    room_type: Model.Type,
-    name: String,
-    room_name: String,
-    sizing: String,
+    is_on_every_path: Boolean,
+    key: String,
+    holder_name: String,
 ): Validators.Answer {
-    var sizings = [
-        "answer_is_the_size_needed"
-        "doubled_until_it_fits"
-        "asked_with_no_room_first"
-        "answer_is_what_arrived"
-        "fixed_size"
-    ]
-    if not sizings.contains(sizing) {
-        return mistake(
-            context,
-            "'{sizing}' is not a DynamicLibrary.Sizing: write 'answer_is_the_size_needed', 'doubled_until_it_fits', 'asked_with_no_room_first', 'answer_is_what_arrived' or 'fixed_size'",
-        )
-    }
-    fallback not is_a_room(context, room_type, sizing)
+    fallback not is_on_every_path
     return mistake(
         context,
-        "'{name}' passes '{room_name}' as a room, but its class is not one: a room is a type with one field of DynamicLibrary.WideText, DynamicLibrary.Text or DynamicLibrary.Bytes, or for 'fixed_size' a type of numbers",
+        "'{holder_name}.functions[\"{key}\"]' is written only on some paths, so it may be null here: read it into a variable and guard it, 'var declared = {holder_name}.functions[\"{key}\"]', 'fallback declared', then 'var call = DynamicLibrary.Call(declared)'",
     )
 }
 
-# ../../../../../spite_documentation/foreign_libraries.md#rooms
-func check_a_room_size(
+func check_a_guarded_entry(
     context: HighIntermediaryRepresentation.Building.Context,
-    size_index: Integer,
-    declared: Model.FunctionModel,
-    room_name: String,
-    sizing: String,
+    read: Compiler.Value,
+    key: String,
+    holder_name: String,
 ): Validators.Answer {
-    if sizing == "fixed_size" {
-        fallback size_index >= 0
-        return mistake(
-            context,
-            "'{declared.name}' sizes its room '{room_name}' as 'fixed_size', which needs no DynamicLibrary.RoomSize: declare that argument as a DynamicLibrary.Argument",
-        )
-    }
-    if size_index < 0 {
-        return mistake(
-            context,
-            "'{declared.name}' passes '{room_name}' as a room sized as '{sizing}', and no argument carries its size: declare the argument C reads the room's size from as DynamicLibrary.RoomSize(\"size\", Integer) in place of its DynamicLibrary.Argument",
-        )
-    }
-    var parameter = declared.parameters[size_index]
-    crash parameter
-    var size_type = parameter.parameter_type
-    if size_type.kind != 'scalar' or size_type.name != "Integer" {
-        return mistake(
-            context,
-            "'{declared.name}' carries its room's size in '{parameter.name}', which is not an Integer: a room is counted in Integer, as a Buffer is, and an Integer reaches a C 'size_t' sign-extended: declare it DynamicLibrary.RoomSize(\"{parameter.name}\", Integer)",
-        )
-    }
-    fallback declared.answer
-    var answer = declared.answer
-    fallback not answer.is_nothing()
-    fallback answer.kind != 'scalar' or answer.name != "Integer"
+    fallback read.value_type.is_nullable
     return mistake(
         context,
-        "'{declared.name}' sizes its room '{room_name}' from C's answer, which is read as a count: declare the answer Integer, which C's 'size_t' answer fits for any room a Buffer holds",
+        "the entry '{holder_name}.functions[\"{key}\"]' may be null here: guard it with 'fallback' or an 'if' before 'DynamicLibrary.Call' takes it",
     )
 }
 
-func check_a_room_size_without_a_room(
+# ../../../../../spite_documentation/foreign_libraries.md#c-classes
+func check_a_c_answer(
     context: HighIntermediaryRepresentation.Building.Context,
-    size_index: Integer,
-    declared: Model.FunctionModel,
+    shown: String,
+    held: Model.Type,
 ): Validators.Answer {
-    fallback size_index >= 0
-    var parameter = declared.parameters[size_index]
-    crash parameter
+    fallback held.name == "Buffer"
+    var plain = plain_name(shown)
     return mistake(
         context,
-        "'{declared.name}' declares '{parameter.name}' as a DynamicLibrary.RoomSize, but it has no DynamicLibrary.Room for it to size: declare the room C writes into as DynamicLibrary.Room(name, class, sizing), or '{parameter.name}' as a DynamicLibrary.Argument",
+        "a {plain} is never what C answers, since it is memory the program hands over: declare the answer DynamicLibrary.CPointer and read the address C answers with ForeignBytes",
     )
-}
-
-func is_a_room(
-    context: HighIntermediaryRepresentation.Building.Context,
-    room_type: Model.Type,
-    sizing: String,
-): Boolean {
-    fallback room_type.kind == 'shape'
-    if sizing == "fixed_size" {
-        return true
-    }
-    var kind = room_kind_of(context, room_type)
-    return not kind.is_empty()
-}
-
-func room_kind_of(context: HighIntermediaryRepresentation.Building.Context, room_type: Model.Type): String {
-    var member = room_member_of(context, room_type)
-    fallback member
-    fallback member.answer
-    var kinds = ["WideText", "Text", "Bytes"]
-    var index = 0
-    while index < kinds.count() {
-        var kind = kinds[index]
-        if member.answer.name == "DynamicLibrary.{kind}" {
-            return kind
-        }
-        index = index + 1
-    }
-    return ""
-}
-
-func room_member_of(
-    context: HighIntermediaryRepresentation.Building.Context,
-    room_type: Model.Type,
-): Model.FunctionModel? {
-    var shape = context.program.shape_keyed(room_type.name)
-    fallback shape
-    var index = 0
-    while index < shape.members.count() {
-        var member = shape.members[index]
-        if member.is_an_attribute {
-            return member
-        }
-        index = index + 1
-    }
-    return null
 }
 
 func argument_name_of(argument: Compiler.Expression?, plain: String, index: Integer): String {
