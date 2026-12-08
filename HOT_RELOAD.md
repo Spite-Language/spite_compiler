@@ -472,10 +472,22 @@ before. A typed line is held to every rule a full compile holds it to: the serve
 before it answers (the rules after building see the line's own fresh walk, `QuickReload.take_a_fresh_walk`), and a
 line they refuse is answered `full`, so the server's own compiler gives the refusal a full compile gives
 (`the checks refuse the typed line`). A line that cannot be built (a name nothing declares) is gathered, not
-crashed on: the building goes on with a stand-in value and the answer is `full` (`Values.unbuilt`). A changed body
+crashed on: the building goes on with a stand-in value and the server refuses it
+([below](#a-mistake-in-a-typed-line-is-answered-by-the-server)). A changed body
 or line that hands a class to a `type` that never held it (an enum shown through `Debuggable`, say) is answered
 `full` too: the functions that ask that type which class it holds were built without that class
 (`Context.fillers_added` moved).
+
+## A mistake in a typed line is answered by the server
+
+A typed line the full compile would refuse (a name or a member nothing declares, a number too large for a Long, a
+call with the wrong arguments) is refused by the server itself, without a compile: the building goes on past the
+mistake while gathering (every builder that told a mistake stands in with `Values.unbuilt` or returns, instead of
+crashing on what the mistake left missing), and when the first mistake gathered sits on the typed line
+(`QuickReload.refuses_the_typed_line`, its `typed_line` set from the session's shown lines), the server answers
+`stopped 1` and that mistake's listing as the full compile prints it, then keeps listening
+(`refusal_of_the_typed_line`). The program shows it as it shows a refused full compile. A mistake anywhere else,
+or one only the checks after the swap find, is still answered `full`.
 
 ## The studies read only the rebuilt functions again
 
