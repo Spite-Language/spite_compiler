@@ -493,7 +493,8 @@ Before it answers a typed line, the server proves what building the line recorde
 (`QuickReload.checked_the_line`): the recorded sites (the present values, the proven checks, the loop narrowings,
 the guards, the lost writes and the literal conversions) and the narrowed reads that this answer's building added,
 the ones past the counts taken before it built (`sites_before`, `reads_before`). A refusal there is answered `full`.
-The whole program's checks then run after the answer, as for a save
+The rules after building, which read every file's walk (the line's own fresh one included,
+`QuickReload.take_a_fresh_walk`), and the whole program's checks then run after the answer, as for a save
 ([below](#the-checks-run-after-the-swap)), and a refusal they find is printed on the program's console. On Theseus
 the whole checks took 64-70% of a typed line's 11-17 s (spite_compiler#784).
 
