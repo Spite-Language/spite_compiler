@@ -675,8 +675,10 @@ functions and blocks. Its fields live in one object, `EmitterState`, which every
 (`instructions/decimal/` the decimal ones), and `fixups`, `frames`, `edge_moves`, `block_analysis`, `places`,
 `runtime_routines`, `decimals`, `cold_stops` and `division` hold what several of them share. A constant two classes
 use lives in `opcodes.spite`. A jump is written in the emitter, since a rotated loop emits the test of its head again.
-After every function, the emitter writes the copies `alone_copies.spite` finds: a function that both code run at
-once and code run alone call, written again with no lock on its counts for the code run alone.
+After every function, the emitter writes the copies `low_intermediary_representation/alone_copies.spite` finds: a
+function that both code run at once and code run alone call, written again with no lock on its counts for the code
+run alone. Which copies there are is decided once for every target, as every decision about parallelism is (D4431):
+a target's folder holds only the primitives of threads (starting one, its block, its waits and wakes).
 
 The allocator never names a register a convention decides. It reads the target's `X64.CallingConvention`, a table
 the target fills (`windows_x64/convention.spite`, `linux_x64/convention.spite` for System V): the registers that carry the first arguments, the registers a
@@ -721,16 +723,20 @@ walks the low program and hands each finding to `validators/command_line/linux_b
 one of those carried from `libc.so.6` (any other library, a callback into one), and a system routine the target has
 no answer for (`SystemRoutines.answers`).
 `validators/command_line/known_flag`'s `check_the_target` refuses `--hot-reload`, `--repl` and a run when the target
-is not the system the compiler itself was built for. Threads are the system routines' too, so the pool, the
-scheduler and the locks the lowering writes run as on Windows: `CreateThread` maps one region per thread (a guard
+is not the system the compiler itself was built for. Every decision about parallelism (what runs at once, the pool,
+the scheduler, their queues and the copies for code run alone) is the shared lowering's (D4431), and the thread
+primitives it is made of are low instructions (D4432): `StartThread`, `JoinThread`, `ThreadIdentity` and
+`ThreadPrimitive` (`lock`, `unlock`, `wait_on_condition`, `wake_one_on_condition`, `wake_all_on_condition`,
+`let_the_thread_go`, `clock_ticks`, `clock_frequency`, `processor_count` and `pause`). Each target gives them its
+system's form (Windows' `windows_x64/system_names.spite` names its kernel32 functions). On Linux they are system routines: `CreateThread` maps one region per thread (a guard
 page, a 64 MiB stack as a Windows build reserves, a 256 KiB signal stack and the thread's 8 KiB block, its record at
 `0x1F00`) and starts it with `clone` (`CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|
 CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID`): the new thread's `fs` is its block, it keeps its identity at
 `0x48`, sets its signal stack, calls the entry with the parameter in `rdi` and ends with `exit`. The kernel clears the
-record's thread identity when the thread ends and wakes its futex, which `WaitForSingleObject` waits on; `CloseHandle`
-gives the region back once the thread ended. An SRW lock is a futex word (0 free, 1 held, 2 held with sleepers), a
+record's thread identity when the thread ends and wakes its futex, which `WaitForSingleObject` waits on;
+`let_the_thread_go` gives the region back once the thread ended. A lock is a futex word (0 free, 1 held, 2 held with sleepers), a
 condition variable a futex sequence a wake steps (a sleeper may wake early, as on Windows), `Sleep(0)` is
-`sched_yield`, and `GetActiveProcessorCount` counts the processors `sched_getaffinity` allows. What the standard library leaves to each system and a Linux build lacks (files, sockets, processes, time
+`sched_yield`, and `processor_count` counts the processors `sched_getaffinity` allows. What the standard library leaves to each system and a Linux build lacks (files, sockets, processes, time
 zones ...) is refused by the library's `linux` folder itself, with a `crash` on a private `Build` field that is false.
 A crash report walks its callers through the frame pointers: `RtlCaptureContext`, `RtlLookupFunctionEntry` and
 `RtlVirtualUnwind` are routines that read the `rbp` chain (every code address has an entry, a frame pointer of zero
