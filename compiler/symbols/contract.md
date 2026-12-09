@@ -7,7 +7,8 @@ The classes of the program, read a class at a time as names ask for them.
 - `build_condition.spite`: which build conditions hold.
 - `library_names.spite` and `machinery_names.spite`: the library functions and classes the compiler knows by name.
 - `preloads.spite`, `preloaded_volume.spite` and `volume_table.spite`: the volumes the program's `preload` lines make, and their files as the sorted table the lowering lays out.
-- `desugaring.spite`: hands a class just read to its desugar, with the tags whose class declares `set_children` (their children are made where a brace places them, spite_compiler#707).
+- `desugaring.spite`: hands a class just read to its desugar, with the tags whose class declares `set_children` (their children are made where a brace places them, spite_compiler#707), after marking the attributes that hold a singleton.
+- `singleton_attributes.spite`: marks each attribute whose class is a singleton (its declared type, else the class its default makes), which the file order groups first (spite_compiler#765).
 - `live_watches.spite`: after every class is read, the watcher lists of spite_compiler#675 (D2755): the classes whose attributes a live piece reads get a hidden `Observer<String>` their setters tell, and each piece its watching functions.
 - `repetition.spite` and `repeated_declarations.spite`: the unions and types two classes declare alike.
 
