@@ -718,21 +718,35 @@ a negative error number where the C library answers -1, and the library tests fo
 
 What a Linux build cannot do is refused while compiling, never left to the run. Before emitting, `refusals.spite`
 walks the low program and hands each finding to `validators/command_line/linux_build`: a foreign function that is not
-one of those carried from `libc.so.6` (any other library, a callback into one), a thread started on its own (the
-alarm of a wait with a time limit), and a system routine the target has no answer for (`SystemRoutines.answers`).
+one of those carried from `libc.so.6` (any other library, a callback into one), and a system routine the target has
+no answer for (`SystemRoutines.answers`).
 `validators/command_line/known_flag`'s `check_the_target` refuses `--hot-reload`, `--repl` and a run when the target
-is not the system the compiler itself was built for. The work the compiler spreads over threads runs on the thread that
-hands it over: the emitter writes `_pool_submit` as a call of the work's entry and the mark that it is done
-(`emit_the_submit_on_this_thread`), so `_pool_join` and `_scheduler_wait_for_a_helper` find it done and no worker
-starts. What the standard library leaves to each system and a Linux build lacks (files, sockets, processes, time
+is not the system the compiler itself was built for. Threads are the system routines' too, so the pool, the
+scheduler and the locks the lowering writes run as on Windows: `CreateThread` maps one region per thread (a guard
+page, a 64 MiB stack as a Windows build reserves, a 256 KiB signal stack and the thread's 8 KiB block, its record at
+`0x1F00`) and starts it with `clone` (`CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|
+CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID`): the new thread's `fs` is its block, it keeps its identity at
+`0x48`, sets its signal stack, calls the entry with the parameter in `rdi` and ends with `exit`. The kernel clears the
+record's thread identity when the thread ends and wakes its futex, which `WaitForSingleObject` waits on; `CloseHandle`
+gives the region back once the thread ended. An SRW lock is a futex word (0 free, 1 held, 2 held with sleepers), a
+condition variable a futex sequence a wake steps (a sleeper may wake early, as on Windows), `Sleep(0)` is
+`sched_yield`, and `GetActiveProcessorCount` counts the processors `sched_getaffinity` allows. What the standard library leaves to each system and a Linux build lacks (files, sockets, processes, time
 zones ...) is refused by the library's `linux` folder itself, with a `crash` on a private `Build` field that is false.
 A crash report walks its callers through the frame pointers: `RtlCaptureContext`, `RtlLookupFunctionEntry` and
 `RtlVirtualUnwind` are routines that read the `rbp` chain (every code address has an entry, a frame pointer of zero
-ends the walk), so no unwind table is written; a resumable function's frame is on the heap and ends the walk early.
+ends the walk), so no unwind table is written. A resumable function points `rbp` at its frame on the heap, so the
+walk reads the table `unwind.resumable_frames` (each resumable function's start, end and outgoing room, written once
+every function is placed): there the caller's `rbp` and return address are on the stack above the outgoing room.
 `VirtualAlloc` maps 64 KiB more and keeps the 64 KiB boundary inside, as the small block allocator finds a block's
 header by masking its address. `GetCommandLineW` rebuilds the command line from the kernel's arguments with Windows'
 quoting (a `"` escaped, backslashes before a quote or the end doubled), so the settings read it as on Windows.
-Signal handlers (a native fault's report) are not built: the kernel ends the program with its signal.
+`AddVectoredExceptionHandler` keeps the program's `_fault_handler`, gives the thread a signal stack (`sigaltstack`)
+and listens for `SIGSEGV`, `SIGBUS`, `SIGFPE` and `SIGILL` with `SA_SIGINFO|SA_ONSTACK|SA_RESTORER`. The signal handler
+makes the Windows shapes the lowering reads on its signal stack: an exception record (the code the signal stands for,
+`0xc00000fd` when a `SIGSEGV`'s address is within 64 KiB below to 1 MiB above the stack pointer; the faulting
+instruction; read, write or execute from the page fault's error code; the address) and a context with the
+ucontext's `rsp`, `rbp` and `rip`, then calls `_fault_handler`. When that answers (a code it does not watch), the
+signal's default comes back and the instruction faults again, so the kernel ends the program as it would have.
 
 ## What the compiler writes itself
 
