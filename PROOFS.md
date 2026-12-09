@@ -3033,7 +3033,8 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
 - **Rule**: following every attribute of every singleton through the objects those attributes make, a path back to
   the start is refused when a class on its circle reads, while it is made, an attribute that closes the circle
   ([classes_and_files.md](../spite_documentation/classes_and_files.md#singletons)). An attribute whose default
-  constructs its class links to it: "binds" for a singleton, "makes" for an ordinary object. The links are grouped
+  constructs its class links to it, and so does a literal its class is made from (`var place: Path = "home"`, a text,
+  number, list or dictionary literal): "binds" for a singleton, "makes" for an ordinary object. The links are grouped
   into circles (`model/binding_circles.spite`, the strongly connected classes of `CallCycles`); a class reads a link
   when its name (or `this.` name) is written in a default, a constructor, or a function of the class they reach by
   name, a local of the same name counted too. A refused circle has a singleton on it, told from the last singleton
@@ -3049,7 +3050,8 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
 - **Lives in**: `validators/name_resolution/singleton_circle`, `model/binding_circles.spite`,
   `low_intermediary_representation/lowering/singletons.spite`.
 - **Checked by**: conformance/singleton_circle, conformance/singleton_circle_through_an_object;
-  tests/singleton_circle, tests/singletons_bind_each_other.
+  tests/singleton_circle, tests/singletons_bind_each_other,
+  tests/a_singleton_made_through_a_literal_conversion_binds_in_a_circle.
 
 ### Objects that make each other in a circle are an error
 
