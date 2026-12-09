@@ -221,7 +221,8 @@ First, `unsubscribed_observers`: each `Observer` class whose `subscribe` was not
 6. `untouched_attributes`: attributes nothing reads have no slot, and attributes nothing writes are rebuilt where
    they are read, from the walk `AttributeUses` that `ranges` ran too, run again over what passes built since. It hands each attribute of a class it shrinks, with whether it left it out, to
    `validators/high_intermediary_representation/recursive_default`, which decides whether a kept attribute of
-   `String` makes texts.
+   `String` makes texts. A `--check` and an inspectable build lay out no class, so there it shrinks only `String`,
+   whose refusal it judges, and asks no facts of the receivers' calls (D4270).
 7. `layouts_by_use`: every class's layout (offsets, sizes, packing, the shared blocks of union members, the room of
    a short text), recorded as `HighProgram.layout`.
    Right after it, `split_classes` marks each call whose receiver or argument holds one known value in an attribute
