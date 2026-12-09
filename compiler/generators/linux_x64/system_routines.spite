@@ -65,8 +65,12 @@ var carried_name_labels = List<Integer>()
 var c_library_label = -1
 var comparing_routine = -1
 var function_entry_label = -1
+var fault_handler_label = -1
+var resumable_table_label = -1
 
 var _thread_block_size = "00 20 00 00"
+var _thread_mapping_size = "00 30 04 04"
+var _signal_stack_size = "00 00 04 00"
 var _jump_if_below = 130
 var _jump_if_above_or_equal = 131
 var _jump_if_equal = 132
@@ -86,7 +90,6 @@ var _two_to_the_power = "D9 C0 D9 FC DC E9 D9 C9 D9 F0 D9 E8 DE C1 D9 FD DD D9"
 var _to_double = "F3 0F 5A C0"
 var _second_to_double = "F3 0F 5A C9"
 var _to_float = "F2 0F 5A C0"
-var _threads_are_not_built = "threads are not built for the Linux target yet (spite_compiler#213)"
 
 func SystemRoutines(starting_state: EmitterState) {
     state = starting_state
@@ -268,7 +271,7 @@ func carried(): List<String> {
 # ../../../ARCHITECTURE.md#the-linux-target
 func answers(name: String): Boolean {
     var simple = simple_body(name)
-    if simple or is_threaded(name) {
+    if simple {
         return true
     }
     var written = [
@@ -285,6 +288,17 @@ func answers(name: String): Boolean {
         "GetCommandLineW"
         "RtlLookupFunctionEntry"
         "RtlVirtualUnwind"
+        "AddVectoredExceptionHandler"
+        "CreateThread"
+        "WaitForSingleObject"
+        "CloseHandle"
+        "AcquireSRWLockExclusive"
+        "ReleaseSRWLockExclusive"
+        "SleepConditionVariableSRW"
+        "WakeConditionVariable"
+        "WakeAllConditionVariable"
+        "Sleep"
+        "GetActiveProcessorCount"
     ]
     if written.contains(name) {
         return true
@@ -316,25 +330,6 @@ func answers(name: String): Boolean {
         double_name = shortened
     }
     return maths.contains(double_name)
-}
-
-# ../../../ARCHITECTURE.md#the-linux-target
-func emit_the_submit_on_this_thread(counts_the_start: Boolean, counts_the_end: Boolean) {
-    code("53 48 89 FB")
-    if counts_the_start {
-        call_the_function("_cycle_work_started")
-    }
-    code("48 89 DF FF 13")
-    if counts_the_end {
-        call_the_function("_cycle_work_ended")
-    }
-    code("48 C7 43 08 01 00 00 00 5B C3")
-}
-
-func call_the_function(key: String) {
-    var at = encoder.call_relative()
-    var fixup = Generators.X64.Fixup(at, key, 0)
-    state.call_fixups.append(fixup)
 }
 
 func emit_a_routine(name: String) {
@@ -375,8 +370,47 @@ func emit_the_body(name: String) {
         emit_the_function_entry()
     } else if name == "RtlVirtualUnwind" {
         emit_the_unwinding()
-    } else if is_threaded(name) {
-        write_and_leave(_threads_are_not_built)
+    } else if name == "AddVectoredExceptionHandler" {
+        emit_the_fault_listening()
+    } else if name == "CreateThread" {
+        emit_the_thread_start()
+    } else {
+        emit_the_threads_body(name)
+    }
+}
+
+# ../../../ARCHITECTURE.md#the-linux-target
+func emit_the_threads_body(name: String) {
+    if name == "WaitForSingleObject" {
+        code("48 8D B9 00 1F 00 00 8B 17 85 D2 74 0E 31 F6 45 31 D2 B8 CA 00 00 00 0F 05 EB EC 31 C0")
+    } else if name == "CloseHandle" {
+        code("48 81 F9 00 00 01 00 72 1D 8B 81 00 1F 00 00 85 C0 75 13")
+        code("48 8B B9 08 1F 00 00 BE {_thread_mapping_size} B8 0B 00 00 00 0F 05 {_answer_one}")
+    } else if name == "AcquireSRWLockExclusive" {
+        code("48 89 CF BA 01 00 00 00 31 C0 F0 0F B1 17 74 21")
+        code("B8 02 00 00 00 87 07 85 C0 74 16 BE 80 00 00 00 BA 02 00 00 00 45 31 D2 B8 CA 00 00 00 0F 05 EB DF 31 C0")
+    } else if name == "ReleaseSRWLockExclusive" {
+        code("48 89 CF 31 C0 87 07 83 F8 02 75 11 BE 81 00 00 00 BA 01 00 00 00 B8 CA 00 00 00 0F 05 31 C0")
+    } else if name == "SleepConditionVariableSRW" {
+        code("49 89 C8 49 89 D1 41 8B 10 52")
+        code("31 C0 41 87 01 83 F8 02 75 14 4C 89 CF BE 81 00 00 00 BA 01 00 00 00 B8 CA 00 00 00 0F 05 5A")
+        code("4C 89 C7 BE 80 00 00 00 45 31 D2 B8 CA 00 00 00 0F 05")
+        code(
+            "B8 02 00 00 00 41 87 01 85 C0 74 19 4C 89 CF BE 80 00 00 00 BA 02 00 00 00 45 31 D2 B8 CA 00 00 00 0F 05 EB DB",
+        )
+        code(_answer_one)
+    } else if name == "WakeConditionVariable" {
+        code("48 89 CF F0 83 07 01 BE 81 00 00 00 BA 01 00 00 00 B8 CA 00 00 00 0F 05 31 C0")
+    } else if name == "WakeAllConditionVariable" {
+        code("48 89 CF F0 83 07 01 BE 81 00 00 00 BA FF FF FF 7F B8 CA 00 00 00 0F 05 31 C0")
+    } else if name == "Sleep" {
+        code("85 C9 75 09 B8 18 00 00 00 0F 05 EB 31")
+        code("89 C8 31 D2 41 B8 E8 03 00 00 41 F7 F0 48 69 D2 40 42 0F 00 48 83 EC 10 48 89 04 24 48 89 54 24 08")
+        code("48 89 E7 31 F6 B8 23 00 00 00 0F 05 48 83 C4 10")
+    } else if name == "GetActiveProcessorCount" {
+        code("48 81 EC 80 00 00 00 31 FF BE 80 00 00 00 48 89 E2 B8 CC 00 00 00 0F 05 31 D2 48 85 C0 7E 1F")
+        code("31 F6 48 39 C6 73 18 0F B6 0C 34 85 C9 74 0B 89 CF 83 E7 01 01 FA D1 E9 EB F1 48 FF C6 EB E3")
+        code("48 81 C4 80 00 00 00 89 D0 85 C0 75 05 B8 01 00 00 00")
     } else {
         emit_the_maths(name)
     }
@@ -389,35 +423,91 @@ func simple_body(name: String): String? {
     bodies["GetProcessHeap"] = _answer_one
     bodies["FreeLibrary"] = _answer_one
     bodies["TlsFree"] = _answer_one
-    bodies["CloseHandle"] = _answer_one
     bodies["SetEvent"] = _answer_one
     bodies["CreateEventA"] = _answer_one
     bodies["SetThreadStackGuarantee"] = _answer_one
-    bodies["AddVectoredExceptionHandler"] = _answer_one
-    bodies["GetActiveProcessorCount"] = _answer_one
     bodies["SetUnhandledExceptionFilter"] = _answer_zero
     bodies["GetLastError"] = _answer_zero
     bodies["SetLastError"] = _answer_zero
     bodies["RtlCaptureContext"] = "48 8B 44 24 40 48 89 81 F8 00 00 00 48 8D 44 24 48 48 89 81 98 00 00 00 48 89 A9 A0 00 00 00 {_answer_zero}"
     bodies["CreateWaitableTimerExW"] = _answer_zero
     bodies["SetWaitableTimer"] = _answer_zero
-    bodies["AcquireSRWLockExclusive"] = _answer_zero
-    bodies["ReleaseSRWLockExclusive"] = _answer_zero
-    bodies["WakeConditionVariable"] = _answer_zero
-    bodies["WakeAllConditionVariable"] = _answer_zero
     bodies["GetCurrentThreadId"] = "64 8B 04 25 48 00 00 00"
     bodies["TlsGetValue"] = "64 48 8B 04 CD 80 14 00 00"
     bodies["TlsSetValue"] = "64 48 89 14 CD 80 14 00 00 {_answer_one}"
-    bodies["Sleep"] = "89 C8 31 D2 41 B8 E8 03 00 00 41 F7 F0 48 69 D2 40 42 0F 00 48 83 EC 10 48 89 04 24 48 89 54 24 08 48 89 E7 31 F6 B8 23 00 00 00 0F 05 48 83 C4 10"
     bodies["QueryPerformanceFrequency"] = "48 C7 01 00 CA 9A 3B {_answer_one}"
     bodies["QueryPerformanceCounter"] = "49 89 C8 48 83 EC 10 BF 01 00 00 00 48 89 E6 B8 E4 00 00 00 0F 05 48 8B 04 24 48 69 C0 00 CA 9A 3B 48 03 44 24 08 48 83 C4 10 49 89 00 {_answer_one}"
     bodies["GetModuleHandleA"] = "48 B8 00 00 40 00 00 00 00 00"
     return bodies[name]
 }
 
-func is_threaded(name: String): Boolean {
-    var threaded = ["CreateThread", "WaitForSingleObject", "WaitForMultipleObjects", "SleepConditionVariableSRW"]
-    return threaded.contains(name)
+# ../../../ARCHITECTURE.md#the-linux-target
+func emit_the_thread_start() {
+    code("41 50 41 51 31 FF BE {_thread_mapping_size} BA 03 00 00 00 41 BA 22 40 00 00 49 C7 C0 FF FF FF FF 45 31 C9")
+    code("B8 09 00 00 00 0F 05 41 59 41 58 48 3D 00 F0 FF FF 0F 87 BA 00 00 00")
+    code("48 89 C7 BE 00 10 00 00 31 D2 B8 0A 00 00 00 0F 05")
+    code("48 8D B7 E0 0F 00 04 4C 89 06 4C 89 4E 08 4C 8D 87 00 10 04 04 4D 89 00 49 89 B8 08 1F 00 00")
+    code("49 8D 90 00 1F 00 00 49 89 D2 BF 00 0F 3D 00 B8 38 00 00 00 0F 05 48 85 C0 74 07 78 5A 4C 89 C0 EB 6A")
+    code("B8 BA 00 00 00 0F 05 64 48 89 04 25 48 00 00 00")
+    code("48 83 EC 20 49 8D 80 00 00 FC FF 48 89 04 24 48 C7 44 24 08 00 00 00 00 48 C7 44 24 10 {_signal_stack_size}")
+    code("48 89 E7 31 F6 B8 83 00 00 00 0F 05 48 83 C4 20")
+    code("48 8B 04 24 48 8B 7C 24 08 FF D0 89 C7 B8 3C 00 00 00 0F 05")
+    code("49 8B B8 08 1F 00 00 BE {_thread_mapping_size} B8 0B 00 00 00 0F 05 {_answer_zero}")
+}
+
+# ../../../ARCHITECTURE.md#the-linux-target
+func emit_the_fault_listening() {
+    fault_handler_label = zeroed_label(8)
+    state.program.name_state(fault_handler_label, "fault.handler")
+    at_label("48 89 15", fault_handler_label)
+    code(
+        "31 FF BE {_signal_stack_size} BA 03 00 00 00 41 BA 22 00 00 00 49 C7 C0 FF FF FF FF 45 31 C9 B8 09 00 00 00 0F 05",
+    )
+    code(
+        "48 3D 00 F0 FF FF 77 2A 48 83 EC 20 48 89 04 24 48 C7 44 24 08 00 00 00 00 48 C7 44 24 10 {_signal_stack_size}",
+    )
+    code("48 89 E7 31 F6 B8 83 00 00 00 0F 05 48 83 C4 20 48 83 EC 20")
+    var over = encoder.jump()
+    var handler = encoder.position()
+    emit_the_signal_handler()
+    var restorer = encoder.position()
+    code("B8 0F 00 00 00 0F 05")
+    land(over)
+    code("48 8D 05")
+    refer_to(handler)
+    code("48 89 04 24 48 C7 44 24 08 04 00 00 0C 48 8D 05")
+    refer_to(restorer)
+    code("48 89 44 24 10 48 C7 44 24 18 00 00 00 00")
+    var signals = ["0B", "07", "08", "04"]
+    var index = 0
+    while index < signals.count() {
+        var signal = signals[index]
+        code("BF {signal} 00 00 00 48 89 E6 31 D2 41 BA 08 00 00 00 B8 0D 00 00 00 0F 05")
+        index = index + 1
+    }
+    code("48 83 C4 20 {_answer_one}")
+}
+
+# ../../../ARCHITECTURE.md#the-linux-target
+func emit_the_signal_handler() {
+    code("48 81 EC 88 05 00 00 49 89 FC 49 89 F5 49 89 D6 48 8D BC 24 D0 04 00 00 31 C0 B9 14 00 00 00 F3 48 AB")
+    code("B8 05 00 00 C0 41 83 FC 08 75 05 B8 94 00 00 C0 41 83 FC 04 75 05 B8 1D 00 00 C0")
+    code("41 83 FC 0B 75 20 49 8B 4D 10 49 2B 8E A0 00 00 00 48 81 C1 00 00 01 00 48 81 F9 00 00 11 00 73 05")
+    code("B8 FD 00 00 C0 89 84 24 D0 04 00 00 49 8B 8E A8 00 00 00 48 89 8C 24 E0 04 00 00")
+    code("C7 84 24 E8 04 00 00 02 00 00 00 49 8B 8E C0 00 00 00 31 D2 F6 C1 02 74 05 BA 01 00 00 00")
+    code("F6 C1 10 74 05 BA 08 00 00 00 48 89 94 24 F0 04 00 00 49 8B 4D 10 48 89 8C 24 F8 04 00 00")
+    code("49 8B 8E A0 00 00 00 48 89 8C 24 98 00 00 00 49 8B 4E 78 48 89 8C 24 A0 00 00 00")
+    code("49 8B 8E A8 00 00 00 48 89 8C 24 F8 00 00 00 48 8D 8C 24 D0 04 00 00 48 89 8C 24 70 05 00 00")
+    code("48 8D 0C 24 48 89 8C 24 78 05 00 00 48 8D BC 24 70 05 00 00")
+    at_label("FF 15", fault_handler_label)
+    code("31 C0 48 89 84 24 D0 04 00 00 48 89 84 24 D8 04 00 00 48 89 84 24 E0 04 00 00 48 89 84 24 E8 04 00 00")
+    code("44 89 E7 48 8D B4 24 D0 04 00 00 31 D2 41 BA 08 00 00 00 B8 0D 00 00 00 0F 05 48 81 C4 88 05 00 00 C3")
+}
+
+func refer_to(target: Integer) {
+    var at = encoder.position()
+    encoder.dword(0)
+    encoder.patch_dword(at, target - (at + 4))
 }
 
 func emit_the_writing() {
@@ -611,14 +701,51 @@ func emit_the_function_entry() {
 
 # ../../../ARCHITECTURE.md#the-linux-target
 func emit_the_unwinding() {
-    code("48 8B 4C 24 68 48 8B 81 A0 00 00 00 48 85 C0")
-    var ended = encoder.jump_if(_jump_if_equal)
-    code("48 8B 50 08 48 89 91 F8 00 00 00 48 8D 50 10 48 89 91 98 00 00 00 48 8B 10 48 89 91 A0 00 00 00")
-    var done = encoder.jump()
-    land(ended)
-    code("48 C7 81 F8 00 00 00 00 00 00 00")
-    land(done)
-    code(_answer_zero)
+    if resumable_table_label < 0 {
+        resumable_table_label = resumable_table()
+    }
+    code("48 8B 4C 24 68 48 8B 81 F8 00 00 00 48 2D 00 10 40 00")
+    at_label("48 8D 35", resumable_table_label)
+    code("48 8B 16 48 83 C6 08 48 85 D2 74 44 8B 3E 48 39 F8 72 34 8B 7E 04 48 39 F8 73 2C 8B 7E 08")
+    code("48 03 B9 98 00 00 00 48 8B 07 48 89 81 A0 00 00 00 48 8B 47 08 48 89 81 F8 00 00 00")
+    code("48 83 C7 10 48 89 B9 98 00 00 00 EB 42 48 83 C6 0C 48 FF CA EB B7")
+    code("48 8B 81 A0 00 00 00 48 85 C0 74 22 48 8B 50 08 48 89 91 F8 00 00 00 48 8D 50 10 48 89 91 98 00 00 00")
+    code("48 8B 10 48 89 91 A0 00 00 00 EB 0B 48 C7 81 F8 00 00 00 00 00 00 00 {_answer_zero}")
+}
+
+# ../../../ARCHITECTURE.md#the-linux-target
+func resumable_table(): Integer {
+    var room = Buffer()
+    var count = state.resumable_starts.count()
+    append_a_dword(room, count)
+    append_a_dword(room, 0)
+    var index = 0
+    while index < count {
+        var start = state.resumable_starts[index]
+        var end = state.resumable_ends[index]
+        var outgoing = state.resumable_rooms[index]
+        crash start and end and outgoing
+        append_a_dword(room, start)
+        append_a_dword(room, end)
+        append_a_dword(room, outgoing)
+        index = index + 1
+    }
+    state.program.data.append(room)
+    var label = state.program.data.count() - 1
+    state.program.constant_labels.append(label)
+    return label
+}
+
+func append_a_dword(room: Buffer, value: Integer) {
+    var rest = value
+    var index = 0
+    while index < 4 {
+        var low: Byte? = rest % 256
+        crash low
+        room.append(low)
+        rest = rest / 256
+        index = index + 1
+    }
 }
 
 # ../../../ARCHITECTURE.md#the-linux-target
