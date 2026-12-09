@@ -215,6 +215,19 @@ equals the old text, and `_reload_settle` calls it on every live object of the c
 hears of the reload, through the library's body-less `_settle_the_reload()`, which the lowering turns into a call of
 `_reload_settle` in a build that swaps code and into nothing in any other. A build or a reload that changes no default writes it empty.
 
+## A reload refreshes what reflection answers
+
+A reflection object (`Psd` as a `Spite.Class`, its `call_declarations`, a `Spite.Enum`) is made the first time the
+program asks for it, by its fill function `<kind>._fill_<described>`, and kept in the named state
+`singleton.<kind>:<described>` (spite_compiler#806). A reload whose compile lowers a fill whose digest differs from the
+running one has `_reload_settle` fill that object again in place, once, when its slot holds a made object: the
+constructor runs again on it, so every reference the program holds answers the new source. An object the program
+never asked for is made from the new fill when it first asks. The compile server does the same for a changed body: it
+forgets the constructions the rebuilt functions wrote (`CallDeclarations.Notes.forget_the_calls_of`), notes them again
+as it builds them, fills again every reflection object of a class of a changed file or whose constructions changed,
+and swaps in each fill whose built code changed; a new fill that asks reflection of anything the running program
+never described goes `full`.
+
 ## A reload moves objects to new attributes
 
 In a build that swaps code every object of a program class is made with room to spare: its size is what its
@@ -412,6 +425,19 @@ when none listens (a program alone starts one again) and asks again. The next se
 file and answers that question in full with its own compiler (`Server.ended_answering`), which takes or refuses it
 as a full compile does, so a question that breaks the quick path still gets the full compile's answer.
 
+## A failing answer never ends or restarts the server
+
+A compile stops at its first mistake outside a check, runs itself again for a fix it wrote (D1833) and runs a round per
+failing check (`Diagnostics.Rounds`); each of those starts the same command line again. In the server that command
+line is the server's own, so a second server would start and the first would wait on it forever with the program's
+question unanswered (spite_compiler#805). The server therefore never does either: it goes on after a fix like any
+build that swaps code (`Fixes.go_on_after_a_fix`), a failure while it builds the program ends it as a plain mistake
+does (`Gathering.serves`, no rounds; the batch file starts it again), and a failure while it answers a question is
+gathered (`Gathering.answers_a_question`, as `goes_on` gathers) so the answer goes `full`: the compile the server
+runs for it writes the fix and answers the compiler's words, which the program hands to a waiting REPL line as
+`{"ok":false,...}`. A typed line the server never answers is refused with words too
+(`the compile server did not answer, so the line was not compiled`), never left waiting.
+
 ## A crash in a line or a swap leaves the program running
 
 A REPL line that crashes, and a reload whose new code crashes right after the swap, are reported and the program goes
@@ -548,7 +574,7 @@ What the issues list: a first build that is not the whole program (a run with ch
 before the port opens; the kept build only covers a run with nothing changed), the compile server answering a typed
 REPL line that keeps a `var` or adds a typed function (it is compiled in full), an edit that removes or retypes an attribute, changes a
 signature or an enum taking the server's path (it goes `full`), an object default reaching the objects already made, a reload held while a
-`Concurrent` waits inside a function it swaps, reflection that follows a reload, a REPL `var` of a `union`, a `type`
+`Concurrent` waits inside a function it swaps, a REPL `var` of a `union`, a `type`
 or a function, `load` of a file outside the program's folders, the scratchpad REPL of a folder with no program, the
 studies kept for a rebuilt function that takes a function as a value (it studies which functions wait again,
 about 2.4 s on Theseus), and the lowering of an answer (about 0.9 s on Theseus, mostly the routines the lowering
