@@ -11,6 +11,7 @@ The classes of the program, read a class at a time as names ask for them.
 - `singleton_attributes.spite`: marks each attribute whose class is a singleton (its declared type, else the class its default makes), which the file order groups first (spite_compiler#765).
 - `live_watches.spite`: after every class is read, the watcher lists of spite_compiler#675 (D2755): the classes whose attributes a live piece reads get a hidden `Observer<String>` their setters tell, and each piece its watching functions.
 - `repetition.spite` and `repeated_declarations.spite`: the unions and types two classes declare alike.
+- `loaded_mentions.spite`: before the unneeded-load fix, scans every file of every loaded folder nothing read yet for the names it writes, so a `load` stays while any file `--check` checks names it (spite_compiler#808).
 
 `SymbolTable.read_the_standard_library()` adds the folder of the system compiled for, from the library
 `command_line` chose (`Mapping.StandardLibrary`), as the first root after the program's, before the entry is read.
