@@ -568,16 +568,14 @@ already holds takes that site's answer, since the kept program's bodies have bee
 evaluator would give up on them; a new pair is evaluated, and the log's `spent` line counts the new ones it could not
 evaluate. So the checks after the swap accept what the plain build accepts.
 
-## The standard library is optimised once
+## A development build runs no optimisation pass
 
-A build that swaps code runs no low pass over the program's code (D3746), but it runs the placement and the cleaning
-(`LowOptimizationPasses.clean_the_library`, the passes `register_the_placement` and `register_the_cleaning` list,
-which change one function at a time) over the functions of the standard library, after the digests are taken and the
-running functions are left out (D3751). The digest is of the lowered code before the passes, so a reload compares
-unoptimised code, leaves out every library function the program already runs, and cleans only the library
-functions it writes again. The passes that reach across functions (inlining, specialised calls, direct calls,
-identical functions, singletons made at the start) do not run, so no optimised function holds code of another that a
-reload could change.
+A build that swaps code runs no low pass over any function, the standard library's included (D3746, D4433: a
+development build is a plain translation and answers at once; only a release build takes the time to optimise).
+D3751's cleaning of the library functions after the digests is gone with it: it cost about a tenth of a first build
+(4 s of 37 on Slop's hot_reload_check) for library code that runs fast enough unoptimised while a program is being
+written. The digest is of the lowered code, so a reload compares unoptimised code and leaves out every function the
+program already runs.
 
 ## Not built yet
 
