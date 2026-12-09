@@ -425,6 +425,15 @@ when none listens (a program alone starts one again) and asks again. The next se
 file and answers that question in full with its own compiler (`Server.ended_answering`), which takes or refuses it
 as a full compile does, so a question that breaks the quick path still gets the full compile's answer.
 
+## A hot-reload build says how far it is
+
+The first build of a `--hot-reload`, `--repl` or `--repl-port` run (and of such a `--build`) prints one line on the
+error stream as it enters each phase, with the seconds since the compile started: `spite --hot-reload: reading the
+program (0 s)`, then `resolving names`, `building`, `proving`, `cleaning the built code`, `lowering`, `noting what a
+reload compares` and `writing the executable` (`Diagnostics.Progress`, spite_compiler#803). A big program's first build
+takes minutes, and without these lines it looks stalled. A `--check`, a plain build, the compile server and the compile
+it runs for a reload print none: a check answers in one report, and a reload's answer is the program's to show.
+
 ## A failing answer never ends or restarts the server
 
 A compile stops at its first mistake outside a check, runs itself again for a fix it wrote (D1833) and runs a round per
