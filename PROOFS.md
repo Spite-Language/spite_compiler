@@ -1866,6 +1866,26 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   tests/back_reference_made_together_other_way, tests/back_reference_made_together_leaving,
   tests/back_reference_made_together_linked_elsewhere, tests/back_reference_constructor_keeps_this.
 
+### The back-reference study finds a store by its ends
+
+- **Status**: built (D4240 to confirm).
+- **Rule**: the back-reference study above gives the same facts however many stores a function gathers; finding the
+  stores that answer one store costs about what those answers cost, not a pass over every store the function holds.
+- **How**: three questions of that study pair one store with others: the stores that link back to it (`x.a = y`
+  beside `y.f = x`, `link_back`), the earlier stores that close a pair through one attribute
+  (`note_the_closing_slots`), and whether a summary or a reading's folded stores already hold a store
+  (`is_new_in`). Each was a pass over every store of the function for every store, so a function whose calls
+  expand into many stores paid their square: the compiler's own source spent about 35 s there, which a `--check`
+  pays once anything asks whether an attribute holds no count while building (a deep copy through a table does,
+  spite_compiler#653's `--desugar`), and every `--build` pays at layout. Each question now looks its stores up by
+  their ends: a function's stores by holder and value, the earlier stores by holder, attribute and value, a
+  summary's and a reading's folded stores by holder, attribute and value. Every store found is checked with the
+  same comparison as before, and each list keeps the order its stores were written in, so the links, closing slots
+  and summaries come out the same and in the same order.
+- **Why it is the same answer**: a store the lookup leaves out has other ends than the ones asked for, so the old
+  comparison was false for it; a store it finds is compared as before; and the stores of one key are visited in the
+  order the old pass met them, so every link, slot and summary entry is noted in the same order.
+
 ### Children that never outlive their owner point back without a count
 
 - **Status**: built (#26, Mortaro 2026-11-18, D2598; reach D2601 to D2604 to confirm).
@@ -2375,10 +2395,13 @@ refuses nothing (D1781).
   [search loop](OPTIMIZATIONS.md#a-search-loop-over-such-a-list-is-one-lookup)), when no call writes it but `append`
   (any other function of `List` that writes, and any the proof does not name, marks the family written; `==`, the
   `equals` a list or a dictionary is given, only reads both), when none
-  of its lists reaches code the proof does not follow (a foreign call, a function value, a call through a `type`, a
-  conversion into a union or a shape, an answer one of those hands back, or the receiver of a function taken as a
-  value: each taints the family, and the items of a tainted list are tainted too), and when its items are `String`s
-  or whole numbers. The functions of `List` and `Dictionary` themselves are not walked: a call of one is judged by its
+  of its lists reaches code the proof does not follow (a foreign call, a function value, a call through a `type` that
+  some class fills with something other than a function the program builds, a conversion into a union or a shape,
+  an answer one of those hands back, or the receiver of a function taken as a value: each taints the family, and the
+  items of a tainted list are tainted too), and when its items are `String`s or whole numbers. A call through a
+  `type` whose every filler is a class with that member as a function the program builds is followed like a call of
+  each of them: its arguments join each filler's parameters and its answer joins their answers (the compiler's own
+  `Outputs.Generator`, filled by both generators, hands the reload its declared keys this way). The functions of `List` and `Dictionary` themselves are not walked: a call of one is judged by its
   name. Where a list was made does not matter: a list made elsewhere holds no index yet and is searched item by item
   until its searches index it.
   A family is never a set when code that may run at once with other code searches it, appends to it or walks it
@@ -2416,7 +2439,8 @@ refuses nothing (D1781).
   `append` it studied by the lists it saw there (`Call.receiver_made_in_a_band`, `Call.receiver_not_made_in_a_band`,
   `Owned.Writes.keep_the_set_calls`) once the loop is banded.
 - **Checked by**: tests/lists_used_as_sets (a 100,000-item set answers `contains` about as fast as a 1,000-item one,
-  and a list that stops being a set keeps its answers), tests/set_searched_in_bands (a set every band searches
+  and a list that stops being a set keeps its answers), tests/a_list_handed_through_a_type_keeps_its_index (a list handed
+  through a `type` two classes fill is searched as fast as one handed straight to a class), tests/set_searched_in_bands (a set every band searches
   keeps its plain `contains` and answers the same every run), tests/set_private_to_a_band (a set each pass of a
   band makes keeps its index, read from the high representation), tests/set_shared_between_bands (a set made
   before the loop and searched by every band keeps its plain `contains`).

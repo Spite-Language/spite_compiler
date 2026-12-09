@@ -185,8 +185,8 @@ singleton, calls it, or uses it only on one side of an `if`.
   change it. The plain writes keep the moment a `drop()` runs where it was: what a left-out default held is still
   held by what stays until the constructor replaces that default;
 - the class's defaults name `this`, or write anything but an attribute of `this`: the class is made from all of its
-  defaults. A default reads only attributes declared above it
-  ([classes_and_files.md](../spite_documentation/classes_and_files.md#a-default-reads-only-what-is-above-it)), so none
+  defaults. The defaults are given in the order their reads need
+  ([classes_and_files.md](../spite_documentation/classes_and_files.md#defaults-are-given-in-the-order-their-reads-need)), so none
   reads an attribute before its default is written;
 - a singleton is written, called or passed on anywhere in the making, which is a change the rest of the program can
   see; output, a foreign call, a wait, a loop, arithmetic and a check the constants do not decide are not quiet either;
@@ -2866,7 +2866,9 @@ are one family, and a family is indexed when it is searched (`contains`, `index_
   `remove_first`, `clear`, `reverse`, `swap`, `truncate`, template or function the proof does not know (comparing
   two lists with `==` only reads them, so a class's given `equals` comparing a list it holds keeps it a set);
 - none of its lists goes where the compiler cannot follow it: to a foreign function, a function value or a call
-  through a `type`, into a union or a shape, or as the receiver of a function taken as a value;
+  through a `type` some class fills with something other than a function the program builds, into a union or a
+  shape, or as the receiver of a function taken as a value (a call through a `type` every filler answers with a
+  function of its own is followed into each of them, like a plain call);
 - its items are `String`s or whole numbers (a decimal's `NaN` is not equal to itself, so a list of decimals is never
   hashed);
 - no code that may run at once with other code searches it or appends to it: a band of a banded loop, a call of
