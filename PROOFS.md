@@ -418,7 +418,7 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   before its source changes is allowed
   ([failure.md](../spite_documentation/failure.md#nothing-fails-silently)).
   A path holding a written call is never a copy's source, since writing it again calls again; a copy through a getter keeps a value when the getter may have an effect, or when a call or a write before the read may assign what it reads (`kept_copies.spite`: `getter_may_change_under`), and one through a getter that only reads is a copy like any other.
-  A local whose source (an attribute, or one along its path) a call or a write through any object may change between the copy and a read of the local keeps a value, so it is not a copy: the builder records those reads as `NarrowedRead`s with their `copy_line`, and `proven_checks` asks the question `narrowings_kept_across_calls` asks, plus one of its own: a call handed an object on the path keeps the copy in every program ([A call handed what holds a path may change it](#a-call-handed-what-holds-a-path-may-change-it)). In a file other programs load too (a package's, the library's), a call between the copy and a read that may run code another program supplies (a function value, a callback, a wait) keeps it, since what that code assigns depends on the program (#711).
+  A local whose source (an attribute, or one along its path) a call or a write through any object may change between the copy and a read of the local keeps a value, so it is not a copy: the builder records those reads as `NarrowedRead`s with their `copy_line`, and `proven_checks` asks the question `narrowings_kept_across_calls` asks, plus one of its own: a call handed an object on the path keeps the copy in every program ([A call handed what holds a path may change it](#a-call-handed-what-holds-a-path-may-change-it)). In a file other programs load too (a package's, a loaded folder's, the library's), any call between the copy and a read, or a read through a getter, keeps it, since what a call reaches and assigns depends on the program loading the file (#711, #809).
   The fix renames every use of the copy, and a copy of a copy names the first source: each `Fixes.Renaming` also renames a path an earlier one wrote that starts at its name, and rewrites the source of a later one in the same function that does (`fixes.spite`: `rename_every_use`).
 - **Buys**: one name per value.
 - **Falls back**: refused, "'watcher' only copies 'tracker' so it can be narrowed: narrow 'tracker' itself ('fallback
@@ -428,7 +428,8 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   refused by `validators/high_intermediary_representation/proven_check`.
 - **Checked by**: conformance/copy_to_narrow, conformance/library_copy_to_narrow, conformance/copy_to_narrow_conditions,
   conformance/copy_to_narrow_not_leaving, conformance/copy_to_narrow_of_a_copy, conformance/copy_to_narrow_of_a_kept_copy; tests/narrowing_snapshot_copy, tests/copy_of_a_getter_with_an_effect_is_kept,
-  tests/copy_of_a_path_holding_a_call_is_kept, tests/copy_of_a_getter_before_a_change_is_kept, conformance/namespace_nullable.
+  tests/copy_of_a_path_holding_a_call_is_kept, tests/copy_of_a_getter_before_a_change_is_kept, conformance/namespace_nullable,
+  tests/a_loaded_file_is_judged_the_same_whoever_loads_it.
 
 ### A literal that converts is a `T`
 
