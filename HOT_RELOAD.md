@@ -436,7 +436,9 @@ does (`Gathering.serves`, no rounds; the batch file starts it again), and a fail
 gathered (`Gathering.answers_a_question`, as `goes_on` gathers) so the answer goes `full`: the compile the server
 runs for it writes the fix and answers the compiler's words, which the program hands to a waiting REPL line as
 `{"ok":false,...}`. A typed line the server never answers is refused with words too
-(`the compile server did not answer, so the line was not compiled`), never left waiting.
+(`the compile server did not answer, so the line was not compiled`), never left waiting. A fix the server would write
+into a file edited since it read it is not written (`Fixes.leave_a_changed_file_to_the_next_reload`, spite_compiler#807):
+the file keeps the newer save, which reloads like any other, instead of the server reading the program again.
 
 ## A crash in a line or a swap leaves the program running
 
