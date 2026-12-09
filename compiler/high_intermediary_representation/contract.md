@@ -62,6 +62,7 @@ like "is this call ever reached" or "may this value be null" has no answer on th
   `list_gets.spite` and `setup_list_walk.spite`: what the high passes record on the program for the lowering.
 - `presence_facts.spite` and `narrowed_read.spite`: what is proven present and what is narrowed; `writes.spite`: which write undoes a narrowed read, for the proofs that ask.
 - `kept_lists.spite`: which lists only their class reaches, and which subscribers only that class's changes tell, for the narrowings (`assignments.spite`).
+- `function_value_places.spite`: where the program set an attribute to a function value, which a "may assign" error names on its path (`assignments.spite`).
 - `run_at_once.spite`: which functions may run at once with other code and which run alone, for the proofs that ask
   (`set_lists`, `alone_counts`).
 
