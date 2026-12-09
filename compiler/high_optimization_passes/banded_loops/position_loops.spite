@@ -1,4 +1,5 @@
 # ../../../OPTIMIZATIONS.md#a-loop-over-a-lists-positions-whose-passes-write-only-what-they-alone-reach-runs-in-bands
+# ../../../OPTIMIZATIONS.md#a-walk-given-a-named-function-runs-in-bands
 
 var no_program = Model.ProgramModel()
 var program = HighIntermediaryRepresentation.HighProgram(no_program)
@@ -14,6 +15,8 @@ var places = Places()
 var built_by_key = Dictionary<String, HighIntermediaryRepresentation.HighFunction>()
 var no_high = HighIntermediaryRepresentation.HighProgram(no_program)
 var weights = HighOptimizationPasses.OverlappedWork.WorkWeights(no_high)
+var no_building = HighOptimizationPasses.FunctionBuilding(no_high)
+var passed_walks = PassedWalks(no_high, values, no_building)
 var free_names = List<String>()
 var reached_in_bands = List<String>()
 var is_collecting = false
@@ -27,10 +30,13 @@ var lightest_banded = 256
 var fewest_banded_items = 64
 var work_per_band_start = 1000000
 var chunks_per_band = 8
+var walk_shown = ""
+var answer_slot: Compiler.Value? = null
 
 func PositionLoops(
     starting_program: HighIntermediaryRepresentation.HighProgram,
     starting_values: HighIntermediaryRepresentation.Building.Values,
+    building: HighOptimizationPasses.FunctionBuilding,
 ) {
     program = starting_program
     crash starting_program.context
@@ -39,6 +45,7 @@ func PositionLoops(
     integer = context.scalar_type("Integer")
     boolean = context.boolean()
     weights = HighOptimizationPasses.OverlappedWork.WorkWeights(starting_program)
+    passed_walks = PassedWalks(starting_program, starting_values, building)
     var index = 0
     while index < starting_program.built_functions.count() {
         var built = starting_program.built_functions[index]
@@ -77,6 +84,8 @@ func band_in_block(block: HighIntermediaryRepresentation.Statements.Block?) {
             band_a_loop(block, index, statement)
         } else {
             band_inside(statement)
+            var placed = band_a_walk(block, index, statement)
+            index = index + placed
         }
         index = index + 1
     }
@@ -93,6 +102,35 @@ func band_a_loop(
         return
     }
     band_in_block(loop.body)
+}
+
+# ../../../OPTIMIZATIONS.md#a-walk-given-a-named-function-runs-in-bands
+func band_a_walk(
+    block: HighIntermediaryRepresentation.Statements.Block,
+    index: Integer,
+    statement: Compiler.Statement,
+): Integer {
+    var loop = passed_walks.written_walk(statement)
+    fallback loop
+    walk_shown = passed_walks.shown
+    answer_slot = passed_walks.answer_slot
+    var banded = banded_loop(loop)
+    walk_shown = ""
+    answer_slot = null
+    fallback banded
+    passed_walks.keep_the_needed()
+    var placed = passed_walks.before.copy()
+    placed.append(banded)
+    var first = placed.first()
+    crash first
+    block.statements[index] = first
+    var offset = 1
+    while offset < placed.count() {
+        var moved = placed[offset]
+        block.statements.insert(index + offset, moved)
+        offset = offset + 1
+    }
+    return placed.count() - 1
 }
 
 func band_inside(statement: Compiler.Statement) {
@@ -134,12 +172,12 @@ func banded_loop(
     fallback loop.condition.right.receiver and places.is_stable(loop.condition.right.receiver)
     var index_name = loop.condition.left.name
     fallback places.base_name(loop.condition.right.receiver) != index_name
-    var list_class = list_class_of(loop.condition.right.function.owner)
+    var list_class = passed_walks.walked_class_of(loop.condition.right.function.owner)
     fallback list_class
-    var element = list_class.bound_types["$element_type"]
-    fallback element and element.kind == 'object' and not element.is_nullable
+    var element = passed_walks.element_of(list_class)
+    fallback element and not element.is_nullable
     var element_class = program.model.class_named(element.name)
-    fallback element_class and not element_class.is_singleton
+    fallback walks_its_own_element(element, element_class)
     var body = loop.body
     var count = body.statements.count()
     fallback count >= 3
@@ -163,6 +201,7 @@ func banded_loop(
         return null
     }
     var proof = Owned.Writes(program, built_by_key)
+    proof.answer_slot = answer_slot
     if not proof.proves_a_loop(element.name, middle, item_name, index_name, loop.condition.right.receiver) {
         var reason = proof.why_refused()
         note_in_order(loop, list_class, reason)
@@ -184,6 +223,10 @@ func banded_loop(
         note_in_order(loop, list_class, "what its passes write cannot be walked to see each object is held once")
         return null
     }
+    if element_written and not element_class {
+        note_in_order(loop, list_class, "what its passes write cannot be walked to see each object is held once")
+        return null
+    }
     declared = names.names
     note_the_free_names(body, index_name)
     banded_count = banded_count + 1
@@ -196,7 +239,7 @@ func banded_loop(
     program.band_held_types[split_key] = proof.held_types
     proof.keep_the_set_calls()
     var held: Model.FunctionModel? = null
-    if element_written {
+    if element_written and element_class {
         held = made_held_alone(band_names, loop.condition.right.receiver, list_class, element_class, walks)
     }
     return driver(split, held, loop.condition.right.receiver, list_class, index_name, least, walks)
@@ -211,16 +254,19 @@ func note_in_order(
     var path = owner.file.path
     program.ordered_loop_paths.append(path)
     program.ordered_loop_lines.append(loop.line)
-    program.ordered_loop_texts.append("a loop over the positions of a `{list_class.shown}` runs in order: {reason}")
+    if walk_shown.is_empty() {
+        program.ordered_loop_texts.append("a loop over the positions of a `{list_class.shown}` runs in order: {reason}")
+        return
+    }
+    program.ordered_loop_texts.append("{walk_shown} runs in order: {reason}")
 }
 
-func list_class_of(class_key: String): Model.ClassModel? {
-    var model = program.model.class_named(class_key)
-    fallback model
-    var library = Mapping.LibraryFile()
-    var written = model.file.path.replace("\\", "/")
-    fallback library.holds(written) and written.ends_with("/common/spite/list.spite")
-    return model
+func walks_its_own_element(element: Model.Type, element_class: Model.ClassModel?): Boolean {
+    if element.kind == 'scalar' {
+        return true
+    }
+    fallback element.kind == 'object' and element_class
+    return not element_class.is_singleton
 }
 
 func item_read_by(statement: Compiler.Statement, place: Compiler.Value?, index_name: String): String {
@@ -231,7 +277,7 @@ func item_read_by(statement: Compiler.Statement, place: Compiler.Value?, index_n
     }
     fallback taken and taken.class == HighIntermediaryRepresentation.Values.Call
     var name = taken.function.name
-    fallback name == "get_at" or name == "_read_value"
+    fallback name == "get_at" or name == "_read_value" or name == "_value_at"
     fallback taken.arguments.count() == 1 and places.is_the_same(taken.receiver, place)
     var position = taken.arguments.first()
     fallback position and position.class == HighIntermediaryRepresentation.Values.LocalRead
