@@ -765,7 +765,9 @@ the compiler writes as text, as a generated class under the program's `.spite/bu
 rights, is only what varies: `Spite.ReloadPoint` (the build's values for the reloader,
 `high_intermediary_representation/building/reload/source.spite`) and, in a REPL build, `Spite.Session`
 (`building/reload/session.spite`: the entry's members and the session's `var`s; the typed `func`s and line go to
-`typed_lines.spite` beside it, which is checked as the program's own code).
+`typed_lines.spite` beside it, which is checked as the program's own code), and, when a file holds a tag that a
+running piece takes back, `Spite.Taking` and `Spite.Taken<T>` (`abstract_syntax_tree/markup/taking_classes.spite`,
+the same text in every program; D4352).
 
 Beside every executable the compiler writes `<name>.functions`: one line per function of the code, its start and
 end as offsets from the start of the code section and its key (`# spite functions 1`, then `start\tend\tkey` in
