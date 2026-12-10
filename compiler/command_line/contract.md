@@ -47,7 +47,7 @@ its type, and never asked of the program's `Build`. The groups are the private l
 the compiler checks (`Environment.attributes["check"].name` is a compile error for a flag that does not exist), so a
 removed or misspelled flag stops the build instead of being ignored. A flag joins a group only to say more about it:
 `_outputs` change nothing the program does, `_program_options` are the ones a program reads as `Build.x`,
-`_other_build_reads` the two more `Build` reads, `_without_a_library` the two a program with no `Build` takes, and
+`_other_build_reads` the three more `Build` reads (`final_classes`, `desugar`, `target_operating_system`), `_without_a_library` the two a program with no `Build` takes, and
 `_connection` the flags of `--connect`. `scripts/flag_is_one_line.sh` builds a copy of the compiler with one more flag and checks it is read, checked and refused.
 
 ## What it does not do yet

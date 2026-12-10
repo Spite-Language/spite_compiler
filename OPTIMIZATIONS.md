@@ -234,6 +234,10 @@ make a `Customer` and a `List<Line>` makes neither
 The trimmed defaults are decided by the high pass `high_optimization_passes/replaced_defaults`, which records them
 for the lowering.
 
+A build that swaps code (`--hot-reload`, `--repl`) leaves them out too, by the shape of the code alone: no making is
+run to its end, a singleton is never left out, and every attribute counts as read. It asks again on every reload
+([HOT_RELOAD.md](HOT_RELOAD.md#a-reload-asks-again-which-defaults-a-constructor-leaves-out), spite_compiler#802).
+
 ## A making that runs to its end on what it makes is quiet
 
 ```spite
@@ -350,8 +354,10 @@ no default that stays reads it, and a singleton it uses first is still used ther
 
 **When it does not apply:** an `if`, a loop, a `return` or a `crash` before the assignment, a statement that reads
 the local (passing it, calling it, reading any attribute of it) or assigns it, an assignment whose value reads the
-local, a singleton, a class whose layout others rely on (`Buffer`, `String`, `ForeignCallback`, `Spite.*`), and a
-making that leaves out nothing more than its constructor already does.
+local, a singleton, a class whose layout others rely on (`Buffer`, `String`, `ForeignCallback`, `Spite.*`), a
+making that leaves out nothing more than its constructor already does, and a build that swaps code (`--hot-reload`,
+`--repl`), where the making's code would rest on what its constructor's body reads; what each constructor leaves out
+still goes there ([HOT_RELOAD.md](HOT_RELOAD.md#a-reload-asks-again-which-defaults-a-constructor-leaves-out)).
 
 **What a program can observe:** fewer allocations. Each such making runs its own trimmed copy of the defaults,
 shared by every making that leaves out the same attributes.
@@ -1550,6 +1556,37 @@ lists once to count and once to keep, so it waits until the thread has asked for
 
 **What a user can observe:** only the memory (private bytes go down after such a phase) and the time of a sweep,
 which is one walk of the free lists.
+
+## A hot-reload build finds its objects in the allocator's chunks
+
+A reload that changes a default or moves a class's attributes has to reach every live object of the class
+([HOT_RELOAD.md](HOT_RELOAD.md#a-changed-default-reaches-the-objects-already-made)). A `--hot-reload` build used to
+find them on the live list a memory-counting build keeps, so every allocation and every free called the counting
+routines: 32 bytes in front of every block, one lock for the whole program and two shared counts. The compiler built
+that way spent 49% of a compile in those routines and 36.9 s on `tests/console_error`, against about 2 s for the
+optimised compiler (spite_compiler#824).
+
+A `--hot-reload` build now allocates as every other build does, with the small blocks written in place
+([above](#small-blocks-come-from-the-compilers-own-free-lists)), and finds the objects in the allocator itself:
+
+- each thread's lists list their chunks too (a chunk's bytes 96 to 111 link it to the next and the one before, so its
+  blocks start at byte 112), and a chunk given back is taken off its thread's list first;
+- a large block has 32 bytes in front of it and sits on one list of every large block, under a lock of its own;
+- the allocator's tag holds the object's class number, as in an optimised build
+  ([below](#the-allocators-tag-carries-the-class-number)), and a resize that moves a block keeps it.
+
+`_reload_settle` walks the chunks of every thread's lists, each block by its size class from byte 112 to where the
+chunk's carving has reached, and the list of large blocks, and hands each live block that holds an object to
+`_reload_settle_an_object`, which does what the walk of the live list did. A page whose blocks are all free stays with
+its chunk in such a build, so every block of a chunk can be read; a whole chunk still goes back to the system.
+
+**When it does not apply:** a build that counts memory keeps the live list: `--debug-memory`, a REPL (a typed line can
+ask `Program().live_allocations()`), a program that reads its live allocations, and a program of more than 30000
+classes. A save that first reads the live allocations is not swapped into a build that does not count them: the
+reload answers that the routines every function shares are compiled differently, and the program starts again.
+
+**What a user can observe:** only the time: a development build allocates and frees as an optimised build does, and a
+reload settles the same objects (`tests/hot_reload_settles_objects_in_every_block`).
 
 ## The allocator's tag carries the class number
 
@@ -6506,6 +6543,22 @@ func raise() {
     level = level + 1
 }
 ```
+
+## A declaration only a call reads is never made
+
+A wrapper writes each foreign function it calls into its library's `declarations`
+(`_library.declarations["move_file"] = DynamicLibrary.FunctionDeclaration("MoveFileExW", ...)`), and the compiler
+follows that declaration while compiling: a `DynamicLibrary.Call(_library.declarations["move_file"])` never reads the
+dictionary when it runs. When the library is held in a private attribute (`_library`), the declaration names its C
+function by a literal, and every read of `_library.declarations` in the class is either such a write or the entry handed
+to `DynamicLibrary.Call`, nothing reads the entry while the program runs, so the write and the declaration it would
+make are left out. The standard library's `Windows.*` and `Linux.C` singletons are this shape, so making one costs
+its library's opening and no declarations.
+
+**When it applies:** a private `DynamicLibrary` attribute whose `declarations` the class only fills with literal-named
+declarations and hands to `DynamicLibrary.Call`. A guarded read (`var declared = _library.declarations["x"]`), a
+declaration naming an `Export`, or any other read keeps every write. **What a user can observe:** the allocation
+counts of `--debug-memory`.
 
 ## A filled argument nothing changes is passed itself
 
