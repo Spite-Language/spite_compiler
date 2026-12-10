@@ -330,11 +330,13 @@ the running program's `typed_lines.spite` does not hold (`Builder.without_new_fu
 built, lowers the whole program once for the facts its shared routines rest on, listens on the first free local port
 from 47300 and writes `<port> <id>` into `<program>.compile_server`. A server that finds a program file that differs
 from the running manifest (the session's generated `session.spite` and `typed_lines.spite` included) builds nothing: it listens at once and compiles every reload in full
-([A full answer is compiled by the server](#a-full-answer-is-compiled-by-the-server)). When the program ends, the run writes the stop
-file and sends `stop`; a run that starts the program stops the server an earlier run left. However the program
-ends, killed included, the server ends with it (spite_compiler#740, D3853): the run also starts
-`<program>.compile_server_watch.ps1` (PowerShell, hidden), which waits for the program's process and, once it is gone,
-writes the stop file and stops the server's process (`--compile-server=<id>` on its command line). Each answer is logged in
+([A full answer is compiled by the server](#a-full-answer-is-compiled-by-the-server)). When the program ends, the server
+either rests for the next run of the same build or ends
+([A program started again reuses its compile server](#a-program-started-again-reuses-its-compile-server)); a run of
+another build stops the server an earlier run left. However the program ends, killed included, the server learns it
+(spite_compiler#740, D3853): the run also starts `<program>.compile_server_watch.ps1` (PowerShell, hidden), which
+waits for the program's process and, once it is gone, tells the server; a server that does not rest, or does not
+answer, gets the stop file and its process (`--compile-server=<id>` on its command line) is stopped. Each answer is logged in
 `<program>.compile_server.log` (`answered <first line> in <ms> ms`, `translated <keys>` for the functions the server
 built again and `spent` with the time of each step), which is how the spec test sees that only the changed function
 was translated.
@@ -405,7 +407,7 @@ stops it), starts it in the background and waits at that check point until it an
 (`_start_a_server_when_alone`, again whenever its server ended without answering): such a program has no one watching it, so a save it saw is taken before it goes on. That is the resident server, not a
 compile per save, and it starts again only once a started server has answered and gone (a full answer ends it). A
 server whose id `<program>.compile_server_watch.ps1` does not name writes and starts the watcher itself
-(`Launch.watch_the_program_for`), so it ends with the program as a run's server does.
+(`Launch.watch_the_program_for`), so it ends with the program (a run's server may rest instead, see [A program started again reuses its compile server](#a-program-started-again-reuses-its-compile-server)).
 
 ## A full answer is compiled by the server
 
@@ -475,6 +477,11 @@ as before. Other builds write none of this: their code is unchanged (identity).
   `the line crashed, and the program goes on:` and the report on the REPL port, and `the line crashed, and the
   program goes on` on the console under the report; the program goes on from the check point the line ran at.
   A native fault (a division by zero) is rescued the same way; its report is printed but not kept for the answer.
+  A stack overflow uses up the stack's guard page, so both resumptions call `_rearm_the_stack_guard`
+  (`StackGuardWriting`) once the stack is back where the record was armed: when the page under the committed stack
+  is neither a guard page nor committed, it marks the pages one page and the 64 KB stack guarantee below the resumed
+  frame as a guard again (`VirtualProtect`, `PAGE_READWRITE | PAGE_GUARD`), so the next overflow in the same run is
+  reported and rescued too.
 - **A swap.** The check point that ends a pass of a loop of the program's own code calls the routine
   `_rescued_check_point` instead of the check point (a resumable function's does not; `Statements.call_the_reload_check_point`
   writes `_rescued_check_point`): it ends the window of an earlier swap when it is reached at the same depth or
@@ -504,14 +511,46 @@ typed`; the server reads the session, writes `Spite.Session` from it again (`Bui
 it loads no file, it parses the new `typed_lines.spite` alone, pairs `run_line` with the kept one and translates it
 as a changed body (`QuickReload.took_the_typed_line`). The answer carries the line's `session value` as a full compile's
 does; an answer to a save or a quick call carries none, though the kept `run_line` is the last typed line's. Any other line (a `var` kept for later lines, a new typed function, a `load`) is answered `full` and compiled as
-before. A typed line is held to every rule a full compile holds it to: the server runs the checks after the swap on it
-before it answers (the rules after building see the line's own fresh walk, `QuickReload.take_a_fresh_walk`), and a
-line they refuse is answered `full`, so the server's own compiler gives the refusal a full compile gives
-(`the checks refuse the typed line`). A line that cannot be built (a name nothing declares) is gathered, not
-crashed on: the building goes on with a stand-in value and the answer is `full` (`Values.unbuilt`). A changed body
-or line that hands a class to a `type` that never held it (an enum shown through `Debuggable`, say) is answered
-`full` too: the functions that ask that type which class it holds were built without that class
-(`Context.fillers_added` moved).
+before. A typed line is held to the rules a full compile holds it to
+([below](#a-typed-line-is-checked-on-what-it-built)); a line they refuse is answered `full`, so the server's own
+compiler gives the refusal a full compile gives (`the checks refuse the typed line`). A line that cannot be built (a name nothing declares) is gathered, not
+crashed on: the building goes on with a stand-in value and the server refuses it
+([below](#a-mistake-in-a-typed-line-is-answered-by-the-server)). A changed body
+or line that hands a class to a `type` that never held it (a `String` or an enum shown through `Debuggable`, say)
+dispatches again ([below](#a-type-that-holds-a-new-class-dispatches-again)).
+
+## A mistake in a typed line is answered by the server
+
+A typed line the full compile would refuse (a name or a member nothing declares, a number too large for a Long, a
+call with the wrong arguments) is refused by the server itself, without a compile: the building goes on past the
+mistake while gathering (every builder that told a mistake stands in with `Values.unbuilt` or returns, instead of
+crashing on what the mistake left missing), and when the first mistake gathered sits on the typed line
+(`QuickReload.refuses_the_typed_line`, its `typed_line` set from the session's shown lines), the server answers
+`stopped 1` and that mistake's listing as the full compile prints it, then keeps listening
+(`refusal_of_the_typed_line`). The program shows it as it shows a refused full compile. A mistake anywhere else,
+or one only the checks after the swap find, is still answered `full`.
+
+## A typed line is checked on what it built
+
+Before it answers a typed line, the server proves what building the line recorded, not the whole program
+(`QuickReload.checked_the_line`): the recorded sites (the present values, the proven checks, the loop narrowings,
+the guards, the lost writes and the literal conversions) and the narrowed reads that this answer's building added,
+the ones past the counts taken before it built (`sites_before`, `reads_before`). A refusal there is answered `full`.
+The rules after building, which read every file's walk (the line's own fresh one included,
+`QuickReload.take_a_fresh_walk`), and the whole program's checks then run after the answer, as for a save
+([below](#the-checks-run-after-the-swap)), and a refusal they find is printed on the program's console. On Theseus
+the whole checks took 64-70% of a typed line's 11-17 s (spite_compiler#784).
+
+## A type that holds a new class dispatches again
+
+When building a changed body or a typed line hands a class to a `type` that never held it (`Context.fillers_added`
+moved: a typed `names[0]` shows a `String` through the session's `_loop.shown_value(Console.Debuggable)`), the
+functions that call through that type were lowered with a dispatch over the classes it held. The server counts each
+type's classes before it builds (`QuickReload.count_the_fillers`), and when a type grew it lowers again, beside the
+rebuilt functions, every built function whose printed code calls through it (`dispatches_again`,
+`asks_a_grown_shape`: the printed text names `<type>.<member>`); their built code is unchanged, so no study runs
+for them. A type with an attribute among its members is answered `full`, since its attributes may be laid out
+for the classes it held.
 
 ## A save of the same bytes is unchanged
 
@@ -579,7 +618,8 @@ run first looks at them (`CommandLine.CompileServer.KeptBuild`): when the execut
 flags are the same, and every program file the kept manifest lists has the digest it lists (the session's files and
 anything else the build wrote under `.spite/` aside), the run
 puts the kept manifest back as the running one and starts the executable at once, without mapping or building
-anything, and starts the compile server beside it as after a build. Any other run builds as before.
+anything, and starts the compile server beside it as after a build, or takes the one its last run left resting
+([A program started again reuses its compile server](#a-program-started-again-reuses-its-compile-server)). Any other run builds as before.
 `<program>.build_kept` says which it did, on every such run: `started the kept build`, or `built again:` and why
 (there is no kept build, the kept build has no key or no manifest, the compiler changed, the flags differ, or the
 first file that changed; `tests/hot_reload_says_why_it_built_again`). The standard
@@ -597,6 +637,33 @@ running; the next save that compiles is checked after its swap, and when those c
 `spite: the checks after the swap pass again`. A program started alone proves once its server starts (its first save
 or typed line). So a `--hot-reload` build accepts what `--check` accepts once the server has checked, without the
 start waiting for it. A reload's own compile (`full`) and `--check` prove everything before they answer.
+
+## A program started again reuses its compile server
+
+A run started again on the same build does not wait for a fresh server (D4438): the first typed line of a kept
+build on Theseus waited 75 s for a new server to build the whole program. When its program ends, the run (or the
+watcher, for a killed run) writes `<program>.compile_server_asks` (so running checks stop) and sends `ended`. A server
+that still holds the kept build, the one `<program>.build_host` and `<program>.build_key` describe, answers
+`resting <n>` and keeps listening; any other server answers `ending`, writes its stop file and ends. A server holds the
+kept build when it started on it (the running manifest was the kept one) and no answer since changed a program file
+or handed a type a class it never held (a typed line that only builds the session's line function leaves it as
+built). Resting, it forgets the text of every typed function it built (`QuickReload.forget_the_typed_lines`), so the
+next session's lines are lowered and compared with what the new program runs, never with the last session's.
+
+The next run of the same build, a kept start or a build that wrote the same manifest and key, first sends
+`take <mark>` to the server the port file names (`Launch.takes_a_resting_server`), where the mark is the digest of
+`<program>.build_host` and of `<program>.build_key`. A resting server whose own mark is the same answers `taken`, and
+the run hands the program that server's id and starts a watcher for it. Any other answer (`busy`) means another
+build: the run stops that server and starts a new one, as before. The log says `resting <n> after its program
+ended`, `taken by a run of the same build after rest <n>`, or `ended with its program: it holds other code than the
+kept build`.
+
+A resting server ends by itself after a quiet while: the watcher waits 300 seconds (`Launch._quiet_seconds`, short
+because a server holds the whole program in memory) and sends `quiet <n>`; a server still in rest `<n>` answers
+`ending` and ends (`ended after a quiet while with no program`), and one a run took since answers `busy` and stays
+with its new program. A program started alone (the spec runner's) keeps the old watcher: its server ends with it.
+`tests/hot_reload_run_again_takes_the_resting_server` and `tests/hot_reload_server_rests_after_a_killed_run` show
+it.
 
 ## The checks run after the swap
 
