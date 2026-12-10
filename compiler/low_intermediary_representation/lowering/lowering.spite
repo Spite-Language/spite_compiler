@@ -7,6 +7,7 @@ var waits: HighIntermediaryRepresentation.Waits? = null
 var assignments: HighIntermediaryRepresentation.Assignments? = null
 var trimmed_keys = List<String>()
 var counts_memory = false
+var counts_like_the_running = false
 var taken: HighIntermediaryRepresentation.Ownership.TakenParameters? = null
 var fresh_by_constructor = Dictionary<String, List<String>>()
 var calls_of = Dictionary<String, Integer>()
@@ -23,6 +24,9 @@ var _foreign_slots_size = 16
 var _check_point_room = 64
 var _rescue_room = 288
 var _thread_storage_out_of_indexes: Long = 4294967295
+var _blocks_state_room = 1152
+var _blocks_table_room = 8192
+var _most_walked_classes = 30000
 
 func Lowering(starting_high: HighIntermediaryRepresentation.HighProgram) {
     high = starting_high
@@ -98,7 +102,7 @@ func lowered(): LowIntermediaryRepresentation.LoweredProgram {
         program.fills_fresh_memory = true
         program.checks_the_singleton_counts = true
     }
-    if counts_memory or high.prompt or program.hot_reload or reads_the_live_memory() {
+    if counts_the_memory() {
         program.counts_memory = true
         program.allocation_count_label = zeroed_count()
         program.name_state(program.allocation_count_label, "memory.allocations")
@@ -108,6 +112,8 @@ func lowered(): LowIntermediaryRepresentation.LoweredProgram {
         program.name_state(program.live_list_label, "memory.live")
         program.live_bytes_label = zeroed_count()
         program.name_state(program.live_bytes_label, "memory.live_bytes")
+    } else if program.hot_reload {
+        lay_out_the_blocks_to_walk()
     }
     if high.reload_check_point {
         program.prompt_flag_label = zeroed_count()
@@ -175,6 +181,13 @@ func lowered(): LowIntermediaryRepresentation.LoweredProgram {
         lower_the_fault_handler()
         lower_the_site_texts()
     }
+    if program.rescue_line_label >= 0 {
+        var guard_writer_state = FunctionLoweringState()
+        guard_writer_state.start_from(layout, program, singleton_slots)
+        var guard_writer = FunctionLowering(guard_writer_state)
+        var guarding = StackGuardWriting(guard_writer)
+        guarding.write_the_guard()
+    }
     if program.hot_reload and high.reload_start {
         var settling_state = FunctionLoweringState()
         settling_state.start_from(layout, program, singleton_slots)
@@ -182,6 +195,7 @@ func lowered(): LowIntermediaryRepresentation.LoweredProgram {
         var settling = ReloadSettling(settling_writer)
         settling.fills = lower_the_reload_fills()
         settling.texts = lower_the_reload_texts()
+        settling.refilled = changed_reflection_fills()
         settling.write_the_settling()
     }
     note_the_steady_singletons()
@@ -321,6 +335,33 @@ func reads_the_live_memory(): Boolean {
     return false
 }
 
+# ../../../OPTIMIZATIONS.md#a-hot-reload-build-finds-its-objects-in-the-allocators-chunks
+func counts_the_memory(): Boolean {
+    if counts_memory or high.prompt or counts_like_the_running or reads_the_live_memory() {
+        return true
+    }
+    fallback program.hot_reload
+    crash high.context
+    var inspection = CommandLine.Inspection()
+    if inspection.has_a_session(high.context.build_flags) {
+        return true
+    }
+    return layout.program.order.count() > _most_walked_classes
+}
+
+# ../../../OPTIMIZATIONS.md#a-hot-reload-build-finds-its-objects-in-the-allocators-chunks
+func lay_out_the_blocks_to_walk() {
+    program.walks_the_blocks = true
+    program.blocks_state_label = zeroed_room(_blocks_state_room)
+    program.name_state(program.blocks_state_label, "blocks.state")
+    program.blocks_table_label = zeroed_room(_blocks_table_room)
+    program.name_state(program.blocks_table_label, "blocks.table")
+    program.blocks_count_label = zeroed_count()
+    program.name_state(program.blocks_count_label, "blocks.count")
+    program.blocks_large_label = zeroed_count()
+    program.name_state(program.blocks_large_label, "blocks.large")
+}
+
 func zeroed_count(): Integer {
     return zeroed_room(8)
 }
@@ -422,6 +463,34 @@ func lower_the_trimmed_defaults() {
         program.lowered_functions.append(made)
         index = index + 1
     }
+}
+
+# ../../../HOT_RELOAD.md#a-reload-refreshes-what-reflection-answers
+func changed_reflection_fills(): List<String> {
+    var changed = List<String>()
+    fallback layout.program.reload_host and high.context
+    var fill_keys = List<String>()
+    var fill_index = 0
+    while fill_index < high.context.fills.count() {
+        var fill = high.context.fills[fill_index]
+        var fill_key = fill.function.key()
+        fill_keys.append(fill_key)
+        fill_index = fill_index + 1
+    }
+    var digests = LowIntermediaryRepresentation.UnchangedFunctions(program)
+    var index = 0
+    while index < program.lowered_functions.count() {
+        var function = program.lowered_functions[index]
+        var running = layout.program.reload_host.lowered_digests[function.key]
+        if running and fill_keys.contains(function.key) {
+            digests.note_a_digest(function)
+            if program.lowered_digests[function.key] != running {
+                changed.append(function.key)
+            }
+        }
+        index = index + 1
+    }
+    return changed
 }
 
 # ../../../HOT_RELOAD.md#a-reload-moves-objects-to-new-attributes
@@ -830,6 +899,7 @@ func lower_the_start() {
         ending.end(lets_go_of_flights)
     }
     if reloader >= 0 {
+        stop_the_check_points(lowering)
         lowering_counting.release(reloader)
     }
     lowering_counting.release(object)
@@ -1411,6 +1481,16 @@ func start_the_reloader(lowering: FunctionLowering, entry_object: Integer, start
     var started = LowIntermediaryRepresentation.Instructions.StartThread(thread, "_prompt_alarm", no_block)
     lowering.emit(started)
     return reloader
+}
+
+# ../../../HOT_RELOAD.md#the-parts
+func stop_the_check_points(lowering: FunctionLowering) {
+    var objects = lowering.new_register()
+    var addressed = LowIntermediaryRepresentation.Instructions.DataAddress(objects, program.prompt_objects_label)
+    lowering.emit(addressed)
+    var nothing = lowering.constant(0)
+    var forgotten = LowIntermediaryRepresentation.Instructions.Store(objects, 24, nothing, 'bits_64', "", false)
+    lowering.emit(forgotten)
 }
 
 # ../../../../spite_documentation/repl.md#remote---repl-port
