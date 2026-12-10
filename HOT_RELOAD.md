@@ -528,7 +528,9 @@ crashing on what the mistake left missing), and when the first mistake gathered 
 (`QuickReload.the_typed_line_was_refused`, its `typed_line` set from the session's shown lines), the server answers
 `stopped 1` and that mistake's listing as the full compile prints it, then keeps listening
 (`refusal_of_the_typed_line`). The program shows it as it shows a refused full compile. A mistake anywhere else,
-or one only the checks after the swap find, is still answered `full`.
+or one only the checks after the swap find, is still answered `full`. A saved file the server reads again
+(`QuickReload.fresh_model`) goes on past its mistakes the same way: a type nothing declares stands in as `nothing`
+(`NameResolution.Types.unresolved`), the gathered mistake answers `full`, and the server keeps listening.
 
 ## A typed line is checked on what it built
 
@@ -553,6 +555,19 @@ rebuilt functions, every built function whose printed code calls through it (`di
 `asks_a_grown_shape`: the printed text names `<type>.<member>`); their built code is unchanged, so no study runs
 for them. A type with an attribute among its members is answered `full`, since its attributes may be laid out
 for the classes it held.
+
+## A reload reaches only what the running program has
+
+A quick answer swaps code into the running program, so everything that code makes or calls has to be there already
+or be written in the same reload. Building the new code can add a class the program never had: a typed `names[0]`
+shows a `String?` through `Console.Debuggable`, which adds `Spite.Absent` for the absent case. Before lowering, the
+server lays out every class of the program that has no layout yet and gives it the next class id
+(`QuickReload.lay_out_the_new_classes`, `Layout.lay_out_a_new_class`), as a full build would. After lowering, every
+call of a written function must go to a function the reload writes or the program runs
+(`WrittenFunctions.first_unwritten_call`, the check a full build crashes on). A call to a function the server built
+but the program's build left out (nothing called it) lowers that function too, and so on for what it calls
+(`QuickReload.wrote_the_reload`); a call that still goes nowhere is answered `full`, naming the function, instead of
+ending the server while it answers.
 
 ## A save of the same bytes is unchanged
 
@@ -610,7 +625,9 @@ kept (`QuickReload.changed_once_built`). The log's `lowered` line names them. An
 adds an attribute lowers every function it built again, since what a function's code holds then rests on more than
 its own text (the range a default gives an attribute nothing writes, the new layout). A save that changes one function of a
 file therefore lowers that function alone; a function whose lines moved is lowered again, so its place table stays
-right.
+right. A function the running program does not have is lowered whatever its text
+(`QuickReload.runs_in_the_program`): the server kept the text of every function it built, also of those the
+program's build left out because nothing called them (a session's `get_names` before a typed line reads `names`).
 
 ## A run starts from the kept build
 
