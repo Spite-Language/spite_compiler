@@ -355,14 +355,16 @@ The server answers a reload itself (`CommandLine.CompileServer.QuickReload`) whe
   ([A line that only calls a function](#a-line-that-only-calls-a-function): the client writes `<program>.reload_call`
   once the server answered), and the typed code is left out of the comparison,
 - a fresh parse and resolution of the program finds each class of the changed files with the attributes, function
-  signatures and enums it had when the server built it, or with private attributes or
+  signatures and enums (each enum's values, in order, with their numbers) it had when the server built it, or with private attributes or
   [private functions](#a-new-private-function-is-swapped-in) added (each function is paired
   with the one of the same signature). A changed default takes the new declaration into the kept class, builds the
   class's defaults again (the reload settles the objects already made, as a full reload does) and builds again every
   function of the program that names a changed public attribute, without the range proof (the checks after the swap
   prove them; the manifest keeps the number the running program was proven with, so a reload that puts the default
   back is proven as before). An added private attribute joins the kept class and is laid out from the
-  running layout (`Layout.lay_out_to_move`); one that does not fit in the running objects goes `full`,
+  running layout (`Layout.lay_out_to_move`); one that does not fit in the running objects goes `full`. A changed enum
+  goes `full` too, so the one rule of an enum's values (new ones only last, every number kept;
+  `Validators.CommandLine.HotReload.check_enum_values`) judges it on one path, never a copy of it here,
 - every function built from a changed file, built again in the kept program from its new declaration, either prints
   the same as before once its numbers, texts and lines are left out
   (`Printers.HighIntermediaryRepresentation.Printer.masks_constants`), or, when it calls, reads, writes or makes other
