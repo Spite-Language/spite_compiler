@@ -61,6 +61,7 @@ like "is this call ever reached" or "may this value be null" has no answer on th
 - `layout.spite`, `waits.spite`, `assignments.spite`, `singleton_forms.spite`, `coarse_loops.spite`, `quiet_values.spite`,
   `list_gets.spite` and `setup_list_walk.spite`: what the high passes record on the program for the lowering.
 - `presence_facts.spite` and `narrowed_read.spite`: what is proven present and what is narrowed; `writes.spite`: which write undoes a narrowed read, for the proofs that ask.
+- `made_once.spite`: which attributes only their own default gives a value, a new object, so a constructor's write through one is to an object its own construction made (`assignments.spite`).
 - `kept_lists.spite`: which lists only their class reaches, and which subscribers only that class's changes tell, for the narrowings (`assignments.spite`).
 - `where_function_values_are_set.spite`: where the program set an attribute to a function value, which a "may assign" error names on its path (`assignments.spite`).
 - `run_at_once.spite`: which functions may run at once with other code and which run alone, for the proofs that ask
