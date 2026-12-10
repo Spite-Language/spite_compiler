@@ -292,7 +292,8 @@ identical bytes.
 
 Every function of the program's own classes outside a generic class is built in every build, called or not, so a
 mistake in it is refused the way one in a reached function is. One that takes a member a walk hands it (as
-`check_the_unreached` says) is built per member walked, never on its own. Every build, inspectable or not
+`check_the_unreached` says) is built per member walked, never on its own, and so is a wrapper, whose answer is its
+wrapped function's (`: wrapped.returns`): it is built per function it wraps. Every build, inspectable or not
 (D3740), checks them once the reached program is built (`Builder.check_the_unreached`), in the same
 context, and then puts back everything the check made: `building/checkpoint.spite` remembers the context (the lists
 the builder only appends to are cut back to their length, a dictionary or a value is set back to a copy) and the
