@@ -1,0 +1,239 @@
+# ../../../OPTIMIZATIONS.md#a-closure-its-copy-reads-only-for-its-receiver-is-never-made
+
+var program = LowIntermediaryRepresentation.LoweredProgram()
+var operands = LowOptimizationPasses.Operands()
+var closure_regions = "Spite.FunctionValue."
+var receiver_region = "Spite.FunctionValue.receiver"
+var receiver_offset = -1
+var call_counts = Dictionary<String, Integer>()
+var call_callers = Dictionary<String, LowIntermediaryRepresentation.LowFunction>()
+var call_blocks = Dictionary<String, Integer>()
+var taken_address = 1000000
+var changed_callers = List<LowIntermediaryRepresentation.LowFunction>()
+
+func ClosureReceivers(starting_program: LowIntermediaryRepresentation.LoweredProgram) {
+    program = starting_program
+}
+
+# ../../../OPTIMIZATIONS.md#a-closure-its-copy-reads-only-for-its-receiver-is-never-made
+func hand_over(clones: List<LowIntermediaryRepresentation.LowFunction>) {
+    clones.each(note_a_clone)
+    program.lowered_functions.each(find_the_calls)
+    clones.each(hand_over_to)
+}
+
+func note_a_clone(clone: LowIntermediaryRepresentation.LowFunction) {
+    call_counts[clone.key] = 0
+}
+
+func find_the_calls(lowered: LowIntermediaryRepresentation.LowFunction) {
+    var walked_block = 0
+    while walked_block < lowered.blocks.count() {
+        var block = lowered.blocks[walked_block]
+        var index = 0
+        while index < block.instructions.count() {
+            var instruction = block.instructions[index]
+            if instruction.class == LowIntermediaryRepresentation.Instructions.Call {
+                note_a_call(instruction.function, lowered, walked_block)
+            }
+            if instruction.class == LowIntermediaryRepresentation.Instructions.FunctionAddress {
+                note_an_address(instruction.function)
+            }
+            index = index + 1
+        }
+        walked_block = walked_block + 1
+    }
+}
+
+func note_a_call(key: String, lowered: LowIntermediaryRepresentation.LowFunction, walked_block: Integer) {
+    fallback call_counts.contains(key)
+    var count = call_counts[key]
+    crash count
+    call_counts[key] = count + 1
+    call_callers[key] = lowered
+    call_blocks[key] = walked_block
+}
+
+func note_an_address(key: String) {
+    fallback call_counts.contains(key)
+    call_counts[key] = taken_address
+}
+
+func hand_over_to(clone: LowIntermediaryRepresentation.LowFunction) {
+    fallback call_counts[clone.key] == 1
+    var parameter = 0
+    while parameter < clone.parameter_count {
+        if reads_only_its_receiver(clone, parameter) {
+            hand_over_the_receiver(clone, parameter)
+        }
+        parameter = parameter + 1
+    }
+}
+
+# ../../../OPTIMIZATIONS.md#a-closure-its-copy-reads-only-for-its-receiver-is-never-made
+func reads_only_its_receiver(clone: LowIntermediaryRepresentation.LowFunction, parameter: Integer): Boolean {
+    receiver_offset = -1
+    var walked_block = 0
+    while walked_block < clone.blocks.count() {
+        var block = clone.blocks[walked_block]
+        var index = 0
+        while index < block.instructions.count() {
+            var instruction = block.instructions[index]
+            operands.read(instruction)
+            fallback not operands.defines.contains(parameter)
+            if operands.uses.contains(parameter) {
+                fallback is_a_closure_read(clone, instruction, parameter)
+            }
+            index = index + 1
+        }
+        walked_block = walked_block + 1
+    }
+    return true
+}
+
+func is_a_closure_read(
+    clone: LowIntermediaryRepresentation.LowFunction,
+    instruction: Compiler.Instruction,
+    parameter: Integer,
+): Boolean {
+    fallback instruction.class == LowIntermediaryRepresentation.Instructions.Load
+    fallback instruction.address == parameter and instruction.region.starts_with(closure_regions)
+    fallback instruction.target != parameter and not instruction.is_swapped
+    if instruction.region != receiver_region {
+        return not is_read(clone, instruction.target)
+    }
+    fallback instruction.width == 'bits_64'
+    fallback receiver_offset < 0 or receiver_offset == instruction.offset
+    receiver_offset = instruction.offset
+    return true
+}
+
+func is_read(clone: LowIntermediaryRepresentation.LowFunction, register: Integer): Boolean {
+    var walked_block = 0
+    while walked_block < clone.blocks.count() {
+        var block = clone.blocks[walked_block]
+        var index = 0
+        while index < block.instructions.count() {
+            var instruction = block.instructions[index]
+            operands.read(instruction)
+            if operands.uses.contains(register) {
+                return true
+            }
+            index = index + 1
+        }
+        walked_block = walked_block + 1
+    }
+    return false
+}
+
+# ../../../OPTIMIZATIONS.md#a-closure-its-copy-reads-only-for-its-receiver-is-never-made
+func hand_over_the_receiver(clone: LowIntermediaryRepresentation.LowFunction, parameter: Integer) {
+    var caller = call_callers[clone.key]
+    var block_index = call_blocks[clone.key]
+    crash caller
+    crash block_index
+    var block = caller.blocks[block_index]
+    crash block
+    var call_place = place_of_the_call(block, clone.key)
+    fallback call_place >= 0
+    var called = block.instructions[call_place]
+    crash called
+    fallback called.class == LowIntermediaryRepresentation.Instructions.Call
+    var closure = called.arguments[parameter]
+    crash closure
+    var receiver = operands.most_register_of(caller)
+    caller.register_count = receiver + 1
+    var reading = receiver_read_of(receiver, closure)
+    block.instructions.insert(call_place, reading)
+    var arguments = called.arguments.copy()
+    arguments[parameter] = receiver
+    called.arguments = arguments
+    forget_what_was_known_of(called, parameter)
+    if not changed_callers.contains(caller) {
+        changed_callers.append(caller)
+    }
+    read_the_receiver_as_given(clone, parameter)
+}
+
+func forget_what_was_known_of(called: LowIntermediaryRepresentation.Instructions.Call, parameter: Integer) {
+    fallback called.known_positions.contains(parameter)
+    var positions = List<Integer>()
+    var regions = List<String>()
+    var values = List<Long>()
+    var known = 0
+    while known < called.known_positions.count() {
+        var position = called.known_positions[known]
+        crash position
+        if position != parameter {
+            positions.append(position)
+            var region = called.known_regions[known]
+            crash region
+            regions.append(region)
+            var value = called.known_values[known]
+            crash value
+            values.append(value)
+        }
+        known = known + 1
+    }
+    called.known_positions = positions
+    called.known_regions = regions
+    called.known_values = values
+}
+
+func place_of_the_call(block: LowIntermediaryRepresentation.LowBlock, key: String): Integer {
+    var index = 0
+    while index < block.instructions.count() {
+        var instruction = block.instructions[index]
+        if instruction.class == LowIntermediaryRepresentation.Instructions.Call and instruction.function == key {
+            return index
+        }
+        index = index + 1
+    }
+    return -1
+}
+
+func receiver_read_of(receiver: Integer, closure: Integer): Compiler.Instruction {
+    if receiver_offset < 0 {
+        return LowIntermediaryRepresentation.Instructions.Constant(receiver, 0)
+    }
+    var reading = LowIntermediaryRepresentation.Instructions.Load(
+        receiver,
+        closure,
+        receiver_offset,
+        'bits_64',
+        true,
+        receiver_region,
+        false,
+    )
+    reading.cannot_fault = true
+    return reading
+}
+
+func read_the_receiver_as_given(clone: LowIntermediaryRepresentation.LowFunction, parameter: Integer) {
+    var walked_block = 0
+    while walked_block < clone.blocks.count() {
+        var block = clone.blocks[walked_block]
+        var kept = List<Compiler.Instruction>()
+        var index = 0
+        while index < block.instructions.count() {
+            var instruction = block.instructions[index]
+            var given = given_instead(instruction, parameter)
+            if given {
+                kept.append(given)
+            }
+            index = index + 1
+        }
+        block.instructions = kept
+        walked_block = walked_block + 1
+    }
+}
+
+func given_instead(instruction: Compiler.Instruction, parameter: Integer): Compiler.Instruction? {
+    if instruction.class == LowIntermediaryRepresentation.Instructions.Load and instruction.address == parameter {
+        if instruction.region == receiver_region {
+            return LowIntermediaryRepresentation.Instructions.Copy(instruction.target, parameter)
+        }
+        return null
+    }
+    return instruction
+}

@@ -3269,10 +3269,23 @@ run knows makes it "a number only the run knows", or "a pointer into" its object
 into an object at an unknown offset forgets every word of that object, keeping "a pointer into it" for the words
 that pointed into it; a count taken or let go changes only the count. Anything that could reach a known object
 without the compiler seeing which, so that its words could be written behind its back, makes the function forget
-every object it knows from there on: a known object passed to a call that is not run (or to a thread, or an
-atomic operation), its pointer stored into memory that is not a known object, a store or a count through a
-pointer that may point at a known object, and bytes copied out of a known object that hold pointers. A path that
-halts forgets nothing for the others.
+every object it knows from there on: a known object passed to a thread or an atomic operation, its pointer stored
+into memory that is not a known object, a store or a count through a pointer that may point at a known object, and
+bytes copied out of a known object that hold pointers. A known object passed to a call that is not run is the one
+exception, below. A path that halts forgets nothing for the others.
+
+### An unknown call forgets only what its arguments reach
+
+A call the evaluation does not run can write the known objects it is handed and every object their words point
+to, and keep them, so those are forgotten from there on, for good. Nothing else can reach a known object: one that
+was ever stored where the compiler cannot see, or handed to a thread, made the function forget everything then. So
+the other known objects keep what is known of them across the call. An argument that may point at a known object
+without saying which, or a known object one of whose words may point at one without saying which, still forgets
+every object. This is what lets the copy of a walk that fills a list keep its closure known: `list.map(shown)`
+appends each answer to the list it makes, a call the evaluation does not run, and before, that append forgot the
+closure too, so the call through it stayed a call through a pointer and no copy was kept
+([a call given a known closure gets its own copy of the callee](#a-call-given-a-known-closure-gets-its-own-copy-of-the-callee),
+spite_compiler#813).
 
 When it does not apply: a function that waits; one of more than 20 000 instructions, or whose registers times
 blocks pass 600 000; and a function whose walk passes 20 000 instructions plus 40 for each of its own is left as
@@ -3349,6 +3362,18 @@ func turn_all(points: List<Point>) {
 whose `headers.count(is_current)` gets the same treatment, 5.4 ms before, 3.5 ms after.
 
 What a user can observe: the time, and the copies, named `<function>$known<n>`, in the executable's function map.
+
+### A closure its copy reads only for its receiver is never made
+
+Once the copies are made and evaluated, a copy called from one place that reads the closure it is given only for
+the object the function is bound to (`Spite.FunctionValue.receiver`; any other word it reads, such as the
+function's address, is read by nothing any more) is given that object instead: the caller reads it out of the
+closure right before the call and passes it, and the copy uses what it is given where it read the closure. The
+closure is then only made, read and let go in its caller, so it is
+[placed](#objects-that-never-leave-their-function-live-in-registers-or-the-frame) there and never made: a walk
+written as `(0..count - 1).each(visit)` or `items.map(shown)` with a function of the program allocates no more
+than the loop it replaces (spite_compiler#813). It does not apply to a copy called from more than one place, or to
+a closure the copy hands on, stores, compares or counts. What a user can observe: one allocation less per such walk.
 
 ## A class is split where a constant attribute decides its branches
 
