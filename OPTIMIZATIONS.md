@@ -234,7 +234,8 @@ make a `Customer` and a `List<Line>` makes neither
 The trimmed defaults are decided by the high pass `high_optimization_passes/replaced_defaults`, which records them
 for the lowering.
 
-A build that swaps code (`--hot-reload`, `--repl`) leaves them out too, and asks again on every reload
+A build that swaps code (`--hot-reload`, `--repl`) leaves them out too, by the shape of the code alone: no making is
+run to its end, a singleton is never left out, and every attribute counts as read. It asks again on every reload
 ([HOT_RELOAD.md](HOT_RELOAD.md#a-reload-asks-again-which-defaults-a-constructor-leaves-out), spite_compiler#802).
 
 ## A making that runs to its end on what it makes is quiet

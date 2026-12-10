@@ -492,15 +492,22 @@ reload writes it as a function the running program lacks. A removed or retyped p
 
 ## A reload asks again which defaults a constructor leaves out
 
-A build that swaps code leaves out the defaults each constructor replaces, as the plain build does
+A build that swaps code leaves out the defaults each constructor replaces
 ([OPTIMIZATIONS.md](OPTIMIZATIONS.md#defaults-the-constructor-replaces-are-never-made)): a naive build that made them
-all made a whole resolver for each of the compiler's helper objects (spite_compiler#802). What a constructor leaves
-out rests on more than its own text (whether the defaults it leaves out are quiet, and whether anything reads them), so
-every quick answer runs `replaced_defaults` again over the kept program with the rebuilt functions in place
-(`QuickReload.keeps_the_left_out_defaults`). The defaults each constructor runs instead (`<constructor>$defaults`) are
-lowered with every answer and swapped when their code changed. When a constructor now leaves out other defaults, it is
-lowered again too if it was rebuilt; when it was not, or when the set of constructors that leave defaults out changes
-(the code that makes their objects calls the other defaults), the answer is `full`.
+all made a whole resolver for each of the compiler's helper objects (spite_compiler#802). A development build is
+instant (D4433), so it decides this by a rule on the shape of the code alone, never by a study of the whole program:
+a constructor leaves out a default it writes before anything reads its object, when the default's value is a constant
+or makes an ordinary object (no singleton, no `drop`) whose defaults and constructor, read as written, change
+nothing but that object and never stop the program, and no default that stays reads it. A making is judged by its class's own defaults, never by what another constructor leaves out, so each function's answer is asked once per build and kept, whatever order the constructors come in. The plain build goes
+further (it runs the makings to their end, counts a singleton's first use and asks which attributes anything reads);
+the program behaves the same in both.
+
+What a constructor leaves out rests on the bodies of the classes its defaults make, so every quick answer asks the
+rule again over the kept program with the rebuilt functions in place (`QuickReload.keeps_the_left_out_defaults`,
+a few milliseconds). The defaults each constructor runs instead (`<constructor>$defaults`) are lowered with every
+answer and swapped when their code changed. When a constructor now leaves out other defaults, it is lowered again
+too if it was rebuilt; when it was not, or when the set of constructors that leave defaults out changes (the code
+that makes their objects calls the other defaults), the answer is `full`.
 
 ## The studies read only the rebuilt functions again
 
