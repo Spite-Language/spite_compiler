@@ -2956,6 +2956,52 @@ the counter is set to 0 by the statement right before the loop, the loop's body 
 way round, of the item and a name the loop does not change) answering the counter, and the step by one, and the list
 is a name or an attribute of `this`.
 
+## A list used as a queue keeps where it starts
+
+A `List` the program only appends to, takes from the front, counts and peeks at keeps the place of its first item
+in a slot of its own, so `remove_first` takes the same time however long the list is. A queue drained in a loop is
+the plain form, and it costs what walking the list by an index would:
+
+```spite
+func build_the_waiting_functions() {
+    while not context.waiting.is_empty() {
+        var function = context.waiting.remove_first()
+        crash function
+        build_a_waiting_function(function)
+    }
+}
+```
+
+**When it applies:** to every list the proof [a list used only as a queue](PROOFS.md#a-list-used-only-as-a-queue)
+finds: its lists are called only through `append`, `count`, `is_empty`, `remove_first`, `first`, `get_at` and
+`clear`, they go nowhere the compiler cannot follow, no list or dictionary holds them as items, and no code run at
+once takes from them; and when the list's `_move_values` and `_shrink_to` are already built (they are, since the
+plain `remove_first` calls them through `remove_at`). The build is not inspectable.
+
+**What runs instead:** the list holds one more slot, where its first item sits, 0 at first. The items before it
+are already let go (their slots hold nothing, so freeing the list, which lets go of every slot, lets go of each
+item once). `remove_first$queue` reads the item at the start, lets go of its slot and moves the start on by one,
+with no item moved; once the start reaches the end, the list is emptied in place and starts again from its first
+slot, and once at least 32 items and at least half of the slots are behind the start, the items still held are
+moved to the front, once, so a queue that never empties holds at most twice its items. `count$queue`,
+`is_empty$queue`, `first$queue` and `get_at$queue` count and read from the start, and `clear$queue` empties the
+list and sets the start back to 0. `append` is the plain one: it writes after the last item, as before. Each
+function carries the place of the list function it stands for, so it is
+[inlined](#small-functions-are-inlined) where a written one would be.
+
+**What a program can observe:** only time and memory. The list tells no change to an observer: nothing subscribes
+to a queue, since `subscribe` is a call the proof does not know.
+
+**Not built:** a list some other call reaches (`each`, `contains`, `list[index] = `, `insert`, `remove_last`, a
+copy, a `join`, a walk) keeps moving its items on each `remove_first`.
+
+It is proven by `proofs/set_lists` and made by the high pass `high_optimization_passes/queued_lists`, which writes
+`count$queue`, `is_empty$queue`, `first$queue`, `get_at$queue`, `remove_first$queue` and `clear$queue` for each
+queued list class; they are in the function map. `tests/a_list_used_as_a_queue_takes_from_its_front` drains a
+queue of a million numbers in at most three times what ten queues of a hundred thousand take (plus 40 ms), where
+the plain list took 85 seconds for the long one, and checks that a list read by `each` or held in another list
+answers as before.
+
 ## A local list of known size lives in the frame
 
 A list literal kept in a local (`var weights = [4, 3, 2, 1]`) that the function only counts and reads by index is
