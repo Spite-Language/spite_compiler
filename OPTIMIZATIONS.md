@@ -5117,6 +5117,38 @@ once grew it past 1024 threads).
 waiting, and the start of a thread only when none is; the threads the pool started wait until the program ends.
 A thread that cannot be started stops the program, naming `CreateThread`.
 
+## The thread primitives are instructions of their own
+
+What runs at once, how work is split, the pool, the scheduler and their queues are decided once for every system
+(D4431): the high passes choose what runs in parallel, and the shared lowering writes the pool and the scheduler.
+What a system does differently is only the primitives they are made of, and each is an instruction of the low
+representation (D4432), so `--low-ir` shows where a program goes parallel and what its threads wait on:
+
+| instruction | `--low-ir` | Windows | Linux |
+|---|---|---|---|
+| `StartThread` | `r5 = a thread running _pool_worker(r3)` | `CreateThread` | `clone` on a stack of its own |
+| `JoinThread` | `join the thread r5` | `WaitForSingleObject` | a futex wait on the thread's identity |
+| `ThreadPrimitive` `lock`, `unlock` | `lock r4`, `unlock r4` | an SRW lock | a futex word |
+| `wait_on_condition` | `wait on the condition r6, giving back the lock r4 while it waits` | `SleepConditionVariableSRW` | a futex sequence |
+| `wake_one_on_condition`, `wake_all_on_condition` | `wake one thread waiting on the condition r6` | `WakeConditionVariable`, `WakeAllConditionVariable` | a futex wake |
+| `let_the_thread_go` | `let the thread r5 go` | `CloseHandle` | the thread's region is given back once it ended |
+| `clock_ticks`, `clock_frequency` | `the clock's ticks into r7` | `QueryPerformanceCounter`, `QueryPerformanceFrequency` | `clock_gettime` |
+| `processor_count` | `r8 = how many processors run threads` | `GetActiveProcessorCount` | `sched_getaffinity` |
+| `pause` | `pause this thread for r9 milliseconds` | `Sleep` | `nanosleep`, or `sched_yield` for 0 |
+
+No system's function name appears in the low representation for them; each generator writes its own system's form
+(`generators/windows_x64/system_names.spite` names Windows'; Linux answers them with system routines). The passes
+treat a primitive as a call of the system: it reads its operands, may write memory and is never moved, folded or
+removed.
+
+    var total = Parallel(sum_of_squares)
+
+shows, in `_pool_submit`, a `lock`, the queue's stores, a `wake one thread waiting on the condition` or a
+`a thread running _pool_worker`, and an `unlock`; `_pool_worker` waits with `wait on the condition`.
+
+**What a program can observe:** nothing; the same machine code is written as before (`spite_spec` test
+`thread_primitives_are_named_in_the_low_ir` reads its own `--low-ir`).
+
 ## A singleton is made on first use, by a function of its own
 
 A read of a singleton is a load of its slot and a test that it is made; making it (the claim of the slot, the wait

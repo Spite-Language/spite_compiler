@@ -2749,7 +2749,7 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
 - **Lives in**: the proof `proofs/alone_counts`, registered last among the high passes, which marks
   `HighFunction.runs_alone`; the lowering (`counting.spite`) counts plainly where `FunctionLoweringState.counts_alone`
   holds, and `lowering/alone_counts.spite` checks the calls it wrote; the copies are
-  `generators/windows_x64/alone_copies.spite`, written by the emitter after every other function.
+  `low_intermediary_representation/alone_copies.spite`, written by the emitter after every other function.
 - **Checked by**: tests/plain_counts_alone (a function only the program's thread runs lets go of a class the bands
   count without a locked count, while one the bands call too keeps its locked counts; read from the low
   representation), tests/set_searched_in_bands, tests/band_passes (the same output on every run).
