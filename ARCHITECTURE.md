@@ -294,7 +294,8 @@ identical bytes.
 
 Every function of the program's own classes outside a generic class is built in every build, called or not, so a
 mistake in it is refused the way one in a reached function is. One that takes a member a walk hands it (as
-`check_the_unreached` says) is built per member walked, never on its own. Every build, inspectable or not
+`check_the_unreached` says) is built per member walked, never on its own, and so is a wrapper, whose answer is its
+wrapped function's (`: wrapped.returns`): it is built per function it wraps. Every build, inspectable or not
 (D3740), checks them once the reached program is built (`Builder.check_the_unreached`), in the same
 context, and then puts back everything the check made: `building/checkpoint.spite` remembers the context (the lists
 the builder only appends to are cut back to their length, a dictionary or a value is set back to a copy) and the
@@ -575,6 +576,15 @@ builds the `crash`, the guard's failure, and the site and identity a crash is re
 program that prints a crash's report and the parts of the failed condition it shows. A caller outside names the entry:
 `statements.function_body_of`.
 
+### The waiting functions are built in the order they were asked for
+
+`Context.need` appends a function to `context.waiting` once; `Builder.build_the_waiting_functions` walks that list
+from the front with an index, building each in the order it was asked for (what it asks for goes on the end and is
+reached in the same walk), and clears the list once the walk reaches its end. Taking each one off the front instead
+moved every function still waiting, once per function built: on a program of 7,200 files that was 69% of a
+20-minute check (spite_compiler#812). The index walk is a hand-written form kept only until the compiler makes a
+`remove_first` loop cheap itself (spite_compiler#828); then the plain loop comes back.
+
 ### An else-if chain is built in a loop
 
 An `else if` is an else branch holding one `if`, so built by nested calls each link would deepen the stack by
@@ -759,7 +769,9 @@ the compiler writes as text, as a generated class under the program's `.spite/bu
 rights, is only what varies: `Spite.ReloadPoint` (the build's values for the reloader,
 `high_intermediary_representation/building/reload/source.spite`) and, in a REPL build, `Spite.Session`
 (`building/reload/session.spite`: the entry's members and the session's `var`s; the typed `func`s and line go to
-`typed_lines.spite` beside it, which is checked as the program's own code).
+`typed_lines.spite` beside it, which is checked as the program's own code), and, when a file holds a tag that a
+running piece takes back, `Spite.Taking` and `Spite.Taken<T>` (`abstract_syntax_tree/markup/taking_classes.spite`,
+the same text in every program; D4352).
 
 Beside every executable the compiler writes `<name>.functions`: one line per function of the code, its start and
 end as offsets from the start of the code section and its key (`# spite functions 1`, then `start\tend\tkey` in
@@ -858,7 +870,8 @@ A refusal stops the check it happened in, and the compile goes on to the other c
 
 | The check | What a refusal does | Why |
 |---|---|---|
-| a rule of `validators/abstract_syntax_tree` on a read file, a proof | `Failure` keeps the problem and returns, and the walk goes on (`gathering.goes_on`); a rule gathers every mistake it finds into its one answer | they only read a whole tree or program; the compile server's rebuild of changed functions goes on the same way, and a read the building cannot make stands in as `Values.unbuilt()`, a null of type `nothing`, since the answer is the gathered refusal |
+| a rule of `validators/abstract_syntax_tree` on a read file, a proof | `Failure` keeps the problem and returns, and the walk goes on (`gathering.goes_on`); a rule gathers every mistake it finds into its one answer | they only read a whole tree or program; the compile server's rebuild of changed functions goes on the same way, and a read the building cannot make stands in as `Values.unbuilt()`, a null of type `nothing`, and the class asked of such a value (a call on it, a hole showing it) as the class being built (`Context.class_of`), since the answer is the gathered refusal and that build is thrown away (spite_compiler#805) |
+| a rule that asks for another shape of a statement the builder builds the same either way (a `while` that is a template walk, an `if` chain that is a switch, a rest case, a returned local, a call on the same instance) when its fix cannot be written (a file holding markup) | `Context.tell_and_go_on` gathers it like a proof and the building goes on (spite_compiler#812) | the statement builds the same, so nothing is left half way; a round each cost a whole compile, which on a program of 7,000 files was 5 to 20 minutes per such line |
 | reading a file (its lexer and parser), building a function or a class's defaults | a new round: `Diagnostics.Rounds` runs the compiler again, and that run skips the failed check | a step cannot be left half way, and nothing in the language unwinds it. A fresh run has no half-built state, so it cannot echo |
 | anything else (the command line, the mapping, name resolution, the steps after the proofs) | everything found so far is told and the compile ends | nothing can go on without it |
 
