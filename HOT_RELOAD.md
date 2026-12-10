@@ -201,12 +201,13 @@ fixed. Starting `--hot-reload` from any shell therefore never depends on running
 
 ## A changed default reaches the objects already made
 
-A `--hot-reload` or REPL build keeps every allocation in the live list (`memory.live`, as `--debug-memory` does), with
-its class number in the block header. The manifest lists every literal default of a scalar or enum attribute of the
+A build that swaps code can reach every live object with its class number: a REPL build keeps every allocation in the
+live list (`memory.live`, as `--debug-memory` does), and a `--hot-reload` build finds them in the allocator's own chunks
+([OPTIMIZATIONS.md](OPTIMIZATIONS.md#a-hot-reload-build-finds-its-objects-in-the-allocators-chunks)). The manifest lists every literal default of a scalar or enum attribute of the
 program's own classes (`default <Class.attribute> <bits> <bytes>`: a whole number, a decimal's bits, a `Boolean` or
 an enum value's number) and every text literal default of a `String` attribute (`default <Class.attribute> text
 <the literal as written>`). A reload whose compile finds such a default changed writes `_reload_settle`: once per reload (it keeps
-the generation it settled in the state `reload.settled`), it walks the live list and, in every object of the class,
+the generation it settled in the state `reload.settled`), it walks every live object and, in each one of the class,
 writes the new default into the attribute when the attribute still holds the old one; a value the program wrote
 stays (D3742). A changed text default is compared by content: the reload lowers
 `<Class>._attribute_defaults$reload_texts`, which for each changed text writes the new default when the attribute
@@ -239,7 +240,7 @@ its running place too, the one several classes share (a `parent` typed by a unio
 (`Layout.running_shared_back_offset`). Only when the new
 attributes do not fit is the reload refused, naming the class (D3743). For each class whose layout changed the
 reload compiles `<Class>._attribute_defaults$reload_fill`, the class's defaults for the new attributes alone, and
-`_reload_settle` walks the live list: in every object of the class it clears the new places and calls that function
+`_reload_settle` walks every live object: in each one of the class it clears the new places and calls that function
 on it, so a new attribute holds its default and every kept one keeps its value. A removed attribute's value is not
 released. A change to the compiler's own generated attributes (the `_live_*` state of the tags of an assembly) moves
 the objects like any other change when the class assembles again
