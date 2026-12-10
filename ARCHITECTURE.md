@@ -221,7 +221,8 @@ First, `unsubscribed_observers`: each `Observer` class whose `subscribe` was not
 6. `untouched_attributes`: attributes nothing reads have no slot, and attributes nothing writes are rebuilt where
    they are read, from the walk `AttributeUses` that `ranges` ran too, run again over what passes built since. It hands each attribute of a class it shrinks, with whether it left it out, to
    `validators/high_intermediary_representation/recursive_default`, which decides whether a kept attribute of
-   `String` makes texts.
+   `String` makes texts. A `--check` and an inspectable build lay out no class, so there it shrinks only `String`,
+   whose refusal it judges, and asks no facts of the receivers' calls (D4270).
 7. `layouts_by_use`: every class's layout (offsets, sizes, packing, the shared blocks of union members, the room of
    a short text), recorded as `HighProgram.layout`.
    Right after it, `split_classes` marks each call whose receiver or argument holds one known value in an attribute
@@ -726,6 +727,12 @@ hands it over: the emitter writes `_pool_submit` as a call of the work's entry a
 (`emit_the_submit_on_this_thread`), so `_pool_join` and `_scheduler_wait_for_a_helper` find it done and no worker
 starts. What the standard library leaves to each system and a Linux build lacks (files, sockets, processes, time
 zones ...) is refused by the library's `linux` folder itself, with a `crash` on a private `Build` field that is false.
+A crash report walks its callers through the frame pointers: `RtlCaptureContext`, `RtlLookupFunctionEntry` and
+`RtlVirtualUnwind` are routines that read the `rbp` chain (every code address has an entry, a frame pointer of zero
+ends the walk), so no unwind table is written; a resumable function's frame is on the heap and ends the walk early.
+`VirtualAlloc` maps 64 KiB more and keeps the 64 KiB boundary inside, as the small block allocator finds a block's
+header by masking its address. `GetCommandLineW` rebuilds the command line from the kernel's arguments with Windows'
+quoting (a `"` escaped, backslashes before a quote or the end doubled), so the settings read it as on Windows.
 Signal handlers (a native fault's report) are not built: the kernel ends the program with its signal.
 
 ## What the compiler writes itself
