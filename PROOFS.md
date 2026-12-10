@@ -2486,6 +2486,30 @@ refuses nothing (D1781).
   band makes keeps its index, read from the high representation), tests/set_shared_between_bands (a set made
   before the loop and searched by every band keeps its plain `contains`).
 
+### A list used only as a queue
+
+- **Status**: built (spite_compiler#828).
+- **Rule**: the walk of [a list used only as a set](#a-list-used-only-as-a-set), with its families of places, also
+  notes how each family is called. A family is used only as a queue when some call takes from its front
+  (`remove_first`), when every call on its lists is `append`, `count`, `is_empty`, `remove_first`, `first`,
+  `get_at` or `clear` (any other function of `List`, `==` and the `equals` a list is given included, reads or
+  writes its items by position from the first, so it leaves the family as written), when none of its lists is
+  tainted (the same rule as for sets: a foreign call, a function value, an unfollowed call through a `type`, a
+  union or a shape, the receiver of a function taken as a value), when no list or dictionary holds its lists as
+  items (the functions of `List` and `Dictionary` are not walked, and one of them, `contains` or `equals` of the
+  outer list, would read an inner list from its first slot), and when no code that may run at once with other code
+  takes from it, clears it or appends to it (what runs at once is the set proof's; a list a band's pass made
+  itself does not count, as for sets). Reading from code run at once is left to the rule that already holds for
+  the plain list.
+- **Buys**: [a list used as a queue keeps where it starts](OPTIMIZATIONS.md#a-list-used-as-a-queue-keeps-where-it-starts):
+  it marks each `count`, `is_empty`, `remove_first`, `first`, `get_at` and `clear` of the family
+  (`Call.is_on_a_queue`). `append` is not marked: it writes past the last item, as written.
+- **Falls back**: the list as written, each `remove_first` moving every item behind it; nothing is refused.
+- **Lives in**: `proofs/set_lists` (`Places.is_a_queue`, `Proof.note_a_queue_use`), read by the high pass
+  `queued_lists` right after `indexed_lists`.
+- **Checked by**: tests/a_list_used_as_a_queue_takes_from_its_front (a million pops take linear time, a queue of
+  objects lets go of each, and a list read by `each` or held in another list answers as before).
+
 ## Threads and locks
 
 The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, for the counts,

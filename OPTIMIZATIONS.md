@@ -2993,6 +2993,64 @@ the counter is set to 0 by the statement right before the loop, the loop's body 
 way round, of the item and a name the loop does not change) answering the counter, and the step by one, and the list
 is a name or an attribute of `this`.
 
+## A list used as a queue keeps where it starts
+
+A `List` the program only appends to, takes from the front, counts and peeks at keeps the place of its first item
+in a slot of its own, so `remove_first` takes the same time however long the list is. A queue drained in a loop is
+the plain form, and it costs what walking the list by an index would:
+
+```spite
+func drained(): Integer {
+    var waiting = List<Job>()
+    waiting.append(Job(1))
+    var total = 0
+    while not waiting.is_empty() {
+        var next = waiting.remove_first()
+        crash next
+        total = total + next.size
+        if next.size < 1000 {
+            var bigger = Job(next.size * 2)
+            waiting.append(bigger)
+        }
+    }
+    return total
+}
+```
+
+**When it applies:** to every list the proof [a list used only as a queue](PROOFS.md#a-list-used-only-as-a-queue)
+finds: its lists are called only through `append`, `count`, `is_empty`, `remove_first`, `first`, `get_at` and
+`clear`, they go nowhere the compiler cannot follow, no list or dictionary holds them as items, and no code run at
+once takes from them; and when the list's `_move_values` and `_shrink_to` are already built (they are, since the
+plain `remove_first` calls them through `remove_at`). The build is not inspectable.
+
+**What runs instead:** the list holds one more slot, where its first item sits, 0 at first. The items before it
+are already let go (their slots hold nothing, so freeing the list, which lets go of every slot, lets go of each
+item once). `remove_first$queue` reads the item at the start, lets go of its slot and moves the start on by one,
+with no item moved; once the start reaches the end, the list is emptied in place and starts again from its first
+slot, and once at least 32 items and at least half of the slots are behind the start, the items still held are
+moved to the front, once, so a queue that never empties holds at most twice its items. `count$queue`,
+`is_empty$queue`, `first$queue` and `get_at$queue` count and read from the start, and `clear$queue` empties the
+list and sets the start back to 0. `append` is the plain one: it writes after the last item, as before. Each
+function carries the place of the list function it stands for, so it is
+[inlined](#small-functions-are-inlined) where a written one would be.
+
+**What a program can observe:** only time and memory. The list tells no change to an observer: nothing subscribes
+to a queue, since `subscribe` is a call the proof does not know.
+
+**Not yet:** the compiler's own `context.waiting` (the builder's waiting functions) is not found a queue in the
+compiler's build, most likely because the builder is reached from code run at once; the builder still walks it by an
+index ([the waiting functions are built in the order they were asked for](ARCHITECTURE.md#the-waiting-functions-are-built-in-the-order-they-were-asked-for)), until the proof keeps it (spite_compiler#828).
+
+**Not built:** a list some other call reaches (`each`, `contains`, `list[index] = `, `insert`, `remove_last`, a
+copy, a `join`, a walk) keeps moving its items on each `remove_first`.
+
+It is proven by `proofs/set_lists` and made by the high pass `high_optimization_passes/queued_lists`, which writes
+`count$queue`, `is_empty$queue`, `first$queue`, `get_at$queue`, `remove_first$queue` and `clear$queue` for each
+queued list class; they are in the function map. `tests/a_list_used_as_a_queue_takes_from_its_front` drains a
+queue of a million numbers in at most three times what ten queues of a hundred thousand take (plus 40 ms), where
+the plain list took 85 seconds for the long one, and checks that a list read by `each` or held in another list
+answers as before.
+
 ## A local list of known size lives in the frame
 
 A list literal kept in a local (`var weights = [4, 3, 2, 1]`) that the function only counts and reads by index is
@@ -3260,10 +3318,23 @@ run knows makes it "a number only the run knows", or "a pointer into" its object
 into an object at an unknown offset forgets every word of that object, keeping "a pointer into it" for the words
 that pointed into it; a count taken or let go changes only the count. Anything that could reach a known object
 without the compiler seeing which, so that its words could be written behind its back, makes the function forget
-every object it knows from there on: a known object passed to a call that is not run (or to a thread, or an
-atomic operation), its pointer stored into memory that is not a known object, a store or a count through a
-pointer that may point at a known object, and bytes copied out of a known object that hold pointers. A path that
-halts forgets nothing for the others.
+every object it knows from there on: a known object passed to a thread or an atomic operation, its pointer stored
+into memory that is not a known object, a store or a count through a pointer that may point at a known object, and
+bytes copied out of a known object that hold pointers. A known object passed to a call that is not run is the one
+exception, below. A path that halts forgets nothing for the others.
+
+### An unknown call forgets only what its arguments reach
+
+A call the evaluation does not run can write the known objects it is handed and every object their words point
+to, and keep them, so those are forgotten from there on, for good. Nothing else can reach a known object: one that
+was ever stored where the compiler cannot see, or handed to a thread, made the function forget everything then. So
+the other known objects keep what is known of them across the call. An argument that may point at a known object
+without saying which, or a known object one of whose words may point at one without saying which, still forgets
+every object. This is what lets the copy of a walk that fills a list keep its closure known: `list.map(shown)`
+appends each answer to the list it makes, a call the evaluation does not run, and before, that append forgot the
+closure too, so the call through it stayed a call through a pointer and no copy was kept
+([a call given a known closure gets its own copy of the callee](#a-call-given-a-known-closure-gets-its-own-copy-of-the-callee),
+spite_compiler#813).
 
 When it does not apply: a function that waits; one of more than 20 000 instructions, or whose registers times
 blocks pass 600 000; and a function whose walk passes 20 000 instructions plus 40 for each of its own is left as
@@ -3340,6 +3411,18 @@ func turn_all(points: List<Point>) {
 whose `headers.count(is_current)` gets the same treatment, 5.4 ms before, 3.5 ms after.
 
 What a user can observe: the time, and the copies, named `<function>$known<n>`, in the executable's function map.
+
+### A closure its copy reads only for its receiver is never made
+
+Once the copies are made and evaluated, a copy called from one place that reads the closure it is given only for
+the object the function is bound to (`Spite.FunctionValue.receiver`; any other word it reads, such as the
+function's address, is read by nothing any more) is given that object instead: the caller reads it out of the
+closure right before the call and passes it, and the copy uses what it is given where it read the closure. The
+closure is then only made, read and let go in its caller, so it is
+[placed](#objects-that-never-leave-their-function-live-in-registers-or-the-frame) there and never made: a walk
+written as `(0..count - 1).each(visit)` or `items.map(shown)` with a function of the program allocates no more
+than the loop it replaces (spite_compiler#813). It does not apply to a copy called from more than one place, or to
+a closure the copy hands on, stores, compares or counts. What a user can observe: one allocation less per such walk.
 
 ## A class is split where a constant attribute decides its branches
 
