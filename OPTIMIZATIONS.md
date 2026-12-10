@@ -2867,8 +2867,8 @@ an item first sits.
 Lists that can meet (through names, parameters, answers, attributes, and the items of other lists and dictionaries)
 are one family, and a family is indexed when it is searched (`contains`, `index_of`, or the loop below) and:
 
-- nothing writes its lists but `append`: no `list[index] = `, `insert`, `prepend`, `remove_at`, `remove_last`,
-  `remove_first`, `clear`, `reverse`, `swap`, `truncate`, template or function the proof does not know (comparing
+- nothing writes its lists but `append` and `truncate`: no `list[index] = `, `insert`, `prepend`, `remove_at`,
+  `remove_last`, `remove_first`, `clear`, `reverse`, `swap`, template or function the proof does not know (comparing
   two lists with `==` only reads them, so a class's given `equals` comparing a list it holds keeps it a set);
 - none of its lists goes where the compiler cannot follow it: to a foreign function, a function value or a call
   through a `type` some class fills with something other than a function the program builds, into a union or a
@@ -2893,7 +2893,10 @@ a new list outside the family.
 read. Without an index, `append` appends and `contains` reads every item, as written, adding the list's count to
 what its searches have read. Once a list of at least 16 items has been searched for 16 times as many items as it
 holds, the search indexes the items the list holds, and from then on each `append` places its item in the index
-(when it is not there yet) and `contains` and `index_of` ask the index. Building the index costs about what 16
+(when it is not there yet) and `contains` and `index_of` ask the index. A `truncate` that shortens the list drops
+its index and what its searches have read, and truncates (`truncate$set`): the next searches read the items as
+written and index them again once they have paid for it, so a list put back to an earlier count (the compiler's own
+queue of functions to build, when a build is taken back) keeps answering at once (D4271). Building the index costs about what 16
 searches of the list did, so a list searched rarely (made and dropped after a few searches, as the common
 subexpressions make theirs) never pays for one, and a list searched often pays once. A list that came from
 elsewhere (a copy, a reader) starts with no index, like a new one.
