@@ -316,11 +316,13 @@ the running program's `typed_lines.spite` does not hold (`Builder.without_new_fu
 built, lowers the whole program once for the facts its shared routines rest on, listens on the first free local port
 from 47300 and writes `<port> <id>` into `<program>.compile_server`. A server that finds a program file that differs
 from the running manifest (the session's generated `session.spite` and `typed_lines.spite` included) builds nothing: it listens at once and compiles every reload in full
-([A full answer is compiled by the server](#a-full-answer-is-compiled-by-the-server)). When the program ends, the run writes the stop
-file and sends `stop`; a run that starts the program stops the server an earlier run left. However the program
-ends, killed included, the server ends with it (spite_compiler#740, D3853): the run also starts
-`<program>.compile_server_watch.ps1` (PowerShell, hidden), which waits for the program's process and, once it is gone,
-writes the stop file and stops the server's process (`--compile-server=<id>` on its command line). Each answer is logged in
+([A full answer is compiled by the server](#a-full-answer-is-compiled-by-the-server)). When the program ends, the server
+either rests for the next run of the same build or ends
+([A program started again reuses its compile server](#a-program-started-again-reuses-its-compile-server)); a run of
+another build stops the server an earlier run left. However the program ends, killed included, the server learns it
+(spite_compiler#740, D3853): the run also starts `<program>.compile_server_watch.ps1` (PowerShell, hidden), which
+waits for the program's process and, once it is gone, tells the server; a server that does not rest, or does not
+answer, gets the stop file and its process (`--compile-server=<id>` on its command line) is stopped. Each answer is logged in
 `<program>.compile_server.log` (`answered <first line> in <ms> ms`, `translated <keys>` for the functions the server
 built again and `spent` with the time of each step), which is how the spec test sees that only the changed function
 was translated.
@@ -390,7 +392,7 @@ stops it), starts it in the background and waits at that check point until it an
 (`_start_a_server_when_alone`, again whenever its server ended without answering): such a program has no one watching it, so a save it saw is taken before it goes on. That is the resident server, not a
 compile per save, and it starts again only once a started server has answered and gone (a full answer ends it). A
 server whose id `<program>.compile_server_watch.ps1` does not name writes and starts the watcher itself
-(`Launch.watch_the_program_for`), so it ends with the program as a run's server does.
+(`Launch.watch_the_program_for`), so it ends with the program (a run's server may rest instead, see [A program started again reuses its compile server](#a-program-started-again-reuses-its-compile-server)).
 
 ## A full answer is compiled by the server
 
@@ -540,11 +542,39 @@ run first looks at them (`CommandLine.CompileServer.KeptBuild`): when the execut
 flags are the same, and every program file the kept manifest lists has the digest it lists (the session's files and
 anything else the build wrote under `.spite/` aside), the run
 puts the kept manifest back as the running one and starts the executable at once, without mapping or building
-anything, and starts the compile server beside it as after a build. Any other run builds as before.
+anything, and starts the compile server beside it as after a build, or takes the one its last run left resting
+([A program started again reuses its compile server](#a-program-started-again-reuses-its-compile-server)). Any other run builds as before.
 `<program>.build_kept` says which it did, on every such run: `started the kept build`, or `built again:` and why
 (there is no kept build, the kept build has no key or no manifest, the compiler changed, the flags differ, or the
 first file that changed; `tests/hot_reload_says_why_it_built_again`). The standard
 library is installed with the compiler, so a new compiler is the only way it changes.
+
+## A program started again reuses its compile server
+
+A run started again on the same build does not wait for a fresh server (D4438): the first typed line of a kept
+build on Theseus waited 75 s for a new server to build the whole program. When its program ends, the run (or the
+watcher, for a killed run) writes `<program>.compile_server_asks` (so running checks stop) and sends `ended`. A server
+that still holds the kept build, the one `<program>.build_host` and `<program>.build_key` describe, answers
+`resting <n>` and keeps listening; any other server answers `ending`, writes its stop file and ends. A server holds the
+kept build when it started on it (the running manifest was the kept one) and no answer since changed a program file
+or handed a type a class it never held (a typed line that only builds the session's line function leaves it as
+built). Resting, it forgets the text of every typed function it built (`QuickReload.forget_the_typed_lines`), so the
+next session's lines are lowered and compared with what the new program runs, never with the last session's.
+
+The next run of the same build, a kept start or a build that wrote the same manifest and key, first sends
+`take <mark>` to the server the port file names (`Launch.takes_a_resting_server`), where the mark is the digest of
+`<program>.build_host` and of `<program>.build_key`. A resting server whose own mark is the same answers `taken`, and
+the run hands the program that server's id and starts a watcher for it. Any other answer (`busy`) means another
+build: the run stops that server and starts a new one, as before. The log says `resting <n> after its program
+ended`, `taken by a run of the same build after rest <n>`, or `ended with its program: it holds other code than the
+kept build`.
+
+A resting server ends by itself after a quiet while: the watcher waits 300 seconds (`Launch._quiet_seconds`, short
+because a server holds the whole program in memory) and sends `quiet <n>`; a server still in rest `<n>` answers
+`ending` and ends (`ended after a quiet while with no program`), and one a run took since answers `busy` and stays
+with its new program. A program started alone (the spec runner's) keeps the old watcher: its server ends with it.
+`tests/hot_reload_run_again_takes_the_resting_server` and `tests/hot_reload_server_rests_after_a_killed_run` show
+it.
 
 ## The checks run after the swap
 
