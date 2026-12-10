@@ -67,10 +67,23 @@ func wrapped_named(name: String): Model.FunctionModel? {
     if described {
         var parts = described.split("|")
         fallback parts.count() == 2
+        fallback not walks_function_values(name)
         var walks = KnownWalks(context, values)
         return walks.described_function(described)
     }
     return context.known_declarations[name]
+}
+
+# ../../../../spite_documentation/metaprogramming.md#adding-a-wrapper
+func walks_function_values(name: String): Boolean {
+    var declaration = context.current_function.declaration
+    fallback declaration
+    var walker = context.current_class.function_named(declaration.name)
+    fallback walker
+    var parameter = walker.parameters.find_by_name(name)
+    fallback parameter
+    var walked_type = parameter.parameter_type
+    return walked_type.kind == 'object' and walked_type.name == "Spite.Function"
 }
 
 func wrapper_named_by(written: Compiler.Expression?): Model.FunctionModel? {
@@ -241,14 +254,11 @@ func copy_for(
     var walks = KnownWalks(context, values)
     var shown = walks.plain_text_of("{wrapped.owner}|{wrapped.name}")
     var name = holder.unused_function_name("{wrapper.name}_wrapping_{shown}")
-    var declared_parameter = wrapper.parameters[0]
-    var target_parameter = wrapper.parameters[1]
-    var call_parameter = wrapper.parameters[2]
-    crash declared_parameter
-    crash target_parameter
+    var wrapped_parameter = wrapper.parameters[0]
+    var call_parameter = wrapper.parameters[1]
+    crash wrapped_parameter
     crash call_parameter
     var walk_copy = Model.WalkCopy(null, "", false, null)
-    walk_copy.known_reflections[declared_parameter.name] = "{wrapped.owner}|{wrapped.name}"
     var made = Model.FunctionModel(
         name,
         holder.key,
@@ -264,9 +274,18 @@ func copy_for(
         false,
     )
     var target_type = owner.type_of_an_instance()
-    var target = Model.ParameterModel(target_parameter.name, target_type, false)
+    var target_name = "{wrapped_parameter.name}_owner"
+    var target = Model.ParameterModel(target_name, target_type, false)
     made.parameters.append(target)
-    var wrapping = Model.Wrapping(wrapped, call_parameter.name, target_parameter.name, target_type, next, next_holder)
+    var wrapping = Model.Wrapping(
+        wrapped,
+        wrapped_parameter.name,
+        call_parameter.name,
+        target_name,
+        target_type,
+        next,
+        next_holder,
+    )
     var index = 0
     while index < wrapped.parameters.count() {
         var parameter = wrapped.parameters[index]
@@ -384,12 +403,58 @@ func replaced_argument(
 }
 
 # ../../../../spite_documentation/metaprogramming.md#the-wrappers-signature
-func wrapped_declaration_read(identifier: AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression): Compiler.Value? {
+func wrapped_function_read(identifier: AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression): Compiler.Value? {
     var wrapping = context.current_function.wrapping
-    fallback wrapping
+    fallback wrapping and identifier.name == wrapping.wrapped_name
     fallback not context.scope.internal_name_of(identifier.name)
-    var walk_copy = context.current_function.walk_copy_or_empty()
-    fallback walk_copy.known_reflections.contains(identifier.name)
+    var target = target_read(wrapping)
     var reads = Reads(context, values)
-    return reads.member_declaration(wrapping.wrapped.owner, "functions", wrapping.wrapped.name)
+    return reads.bound_function_value(wrapping.wrapped, target)
+}
+
+func target_read(wrapping: Model.Wrapping): Compiler.Value {
+    var target = context.scope.internal_name_of(wrapping.target_name)
+    crash target
+    return HighIntermediaryRepresentation.Values.LocalRead(wrapping.target_type, target)
+}
+
+# ../../../../spite_documentation/metaprogramming.md#what-a-wrapped-call-does
+func wrapped_called(call: AbstractSyntaxTree.Shapes.Expressions.CallExpression, name: String): Compiler.Value? {
+    var wrapping = context.current_function.wrapping
+    fallback wrapping and name == wrapping.wrapped_name
+    fallback not context.scope.internal_name_of(name)
+    var wrapped = wrapping.wrapped
+    var parameter_types = wrapped.parameters.map_parameter_types()
+    var signature = Model.Signature(parameter_types, wrapped.answer, false)
+    var function_type = Model.Type('function', "Spite.Function")
+    function_type.signature = signature
+    var argument_count = Validators.HighIntermediaryRepresentation.ArgumentCount.Validator()
+    var argument_count_answer = argument_count.check_a_value_call(context, call, function_type)
+    if not argument_count_answer.mistakes.is_empty() {
+        context.tell(argument_count_answer)
+        return values.unbuilt()
+    }
+    var fitting = Fitting(context, values)
+    var target = target_read(wrapping)
+    var arguments = List<Compiler.Value>()
+    if not wrapping.next_holder.is_empty() {
+        arguments.append(target)
+    }
+    var index = 0
+    while index < wrapped.parameters.count() {
+        var parameter = wrapped.parameters[index]
+        var argument = call.arguments[index]
+        crash argument
+        var value = fitting.fitted_value_of(argument, parameter.parameter_type)
+        arguments.append(value)
+        index = index + 1
+    }
+    context.need(wrapping.next)
+    if wrapping.next_holder.is_empty() {
+        return HighIntermediaryRepresentation.Values.Call(wrapping.next, target, arguments, "", "")
+    }
+    var holder = context.program.class_named(wrapping.next_holder)
+    crash holder
+    var running = singleton_object(holder)
+    return HighIntermediaryRepresentation.Values.Call(wrapping.next, running, arguments, "", "")
 }
