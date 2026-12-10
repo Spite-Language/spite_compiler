@@ -222,7 +222,10 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   message names the function that writes when it is not the one called; a shrink reached through other functions
   names the shortest chain of them (`Assignments.chain_to_a_writer`, a breadth-first walk of the call graph to a
   writer of the watched key, leaving out the standard library's own functions): "'item_outer_height(...)', through 'Game.counted' and 'Game.trim', inside this loop may
-  shrink what it reads, ...".
+  shrink what it reads, ...". A step reached through a function value an attribute holds names that attribute and where
+  the program set it, when an assignment or a setter call in the built program set it to that function
+  (`WhereFunctionValuesAreSet.place_set`): "'pause(...)', through 'on_pause' (set to 'Program.close_stream' at
+  program/program.spite:6) and 'Streams.close', may assign '_stream' again, ...".
 - **Lives in**: the pass `proofs/narrowings_kept_across_calls` (its own folder), run on the high representation
   once every function is built. The builder records each narrowed read
   (`high_intermediary_representation/narrowed_read.spite`, `reads.spite`: `note_a_narrowed_read`) with the calls
