@@ -302,6 +302,24 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   conformance/function_value_reach_flows_there, conformance/function_value_handed_to_a_function_that_calls_it,
   tests/value_call_reaches_functions_taken_later.
 
+### An accessor the compiler writes is called where its attribute is written and read
+
+- **Status**: built (batch hf1, spite_compiler#769, D4185), for [A call through a function value reaches what flows
+  into it](#a-call-through-a-function-value-reaches-what-flows-into-it).
+- **Rule**: the `set_x` and `get_x` the compiler writes for an attribute run at every write and read of `x`, which
+  every flow already follows as the write and the read themselves, and nothing else calls them with what it was not
+  handed: a call by name is an ordinary call, and a run-time `call()` on a function that takes arguments stops. So
+  one the program never calls by name is not a function nobody calls. A class's `.functions` lists them, which builds
+  them; before, each one built that way counted as called from nowhere, its function-typed parameter took every
+  function value, and that poisoned the attribute it writes: in Slop, `Button.on_drag_start` then reached every
+  function taking a `Vector2<Float>`, and `Routing.follow_drag` was refused past `tell_drag_start`.
+- **Falls back**: one handed to C, a setter or getter the class writes itself and every other function nobody calls
+  keep the rules above.
+- **Lives in**: `model/program_model.spite` (`is_an_accessor_the_compiler_writes`), asked by
+  `function_value_reach.spite` (`note_unseen_callers`), `kept_lists.spite` (`escape_the_unseen`) and
+  `proofs/constant_text_holders` (`taint_an_unseen_entry`).
+- **Checked by**: tests/listed_accessors_keep_a_narrowing, Slop's checks/physics_check.
+
 ### A function value handed to a call is called only where the call calls it
 
 - **Status**: built (batch nr1, D4170), for [A call keeps a proof it cannot change](#a-call-keeps-a-proof-it-cannot-change).
