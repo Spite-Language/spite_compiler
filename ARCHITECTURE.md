@@ -579,7 +579,8 @@ program that prints a crash's report and the parts of the failed condition it sh
 from the front with an index, building each in the order it was asked for (what it asks for goes on the end and is
 reached in the same walk), and clears the list once the walk reaches its end. Taking each one off the front instead
 moved every function still waiting, once per function built: on a program of 7,200 files that was 69% of a
-20-minute check (spite_compiler#812).
+20-minute check (spite_compiler#812). The index walk is a hand-written form kept only until the compiler makes a
+`remove_first` loop cheap itself (spite_compiler#828); then the plain loop comes back.
 
 ### An else-if chain is built in a loop
 

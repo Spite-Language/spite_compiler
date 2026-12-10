@@ -534,7 +534,7 @@ or one only the checks after the swap find, is still answered `full`.
 ## A typed line is checked on what it built
 
 Before it answers a typed line, the server proves what building the line recorded, not the whole program
-(`QuickReload.checked_the_line`): the recorded sites (the present values, the proven checks, the loop narrowings,
+(`SwapChecks.checked_the_line`): the recorded sites (the present values, the proven checks, the loop narrowings,
 the guards, the lost writes and the literal conversions) and the narrowed reads that this answer's building added,
 the ones past the counts taken before it built (`sites_before`, `reads_before`). A refusal there is answered `full`.
 The rules after building, which read every file's walk (the line's own fresh one included,
@@ -547,7 +547,7 @@ the whole checks took 64-70% of a typed line's 11-17 s (spite_compiler#784).
 When building a changed body or a typed line hands a class to a `type` that never held it (`Context.fillers_added`
 moved: a typed `names[0]` shows a `String` through the session's `_loop.shown_value(Console.Debuggable)`), the
 functions that call through that type were lowered with a dispatch over the classes it held. The server counts each
-type's classes before it builds (`QuickReload.count_the_fillers`), and when a type grew it lowers again, beside the
+type's classes before it builds (`GrownTypes.count_the_fillers`), and when a type grew it lowers again, beside the
 rebuilt functions, every built function whose printed code calls through it (`dispatches_again`,
 `asks_a_grown_shape`: the printed text names `<type>.<member>`); their built code is unchanged, so no study runs
 for them. A type with an attribute among its members is answered `full`, since its attributes may be laid out
@@ -670,7 +670,7 @@ it.
 
 The server's quick answer swaps code in without proving it (decision 3 of spite_compiler#727, D3850). Right after it
 has sent the answer, the server runs every proof over the program it keeps, the rebuilt functions in place
-(`QuickReload.checked_after_the_swap`), and logs `checked after the swap in <ms> ms` with what it found. A refusal
+(`SwapChecks.checked_after_the_swap`), and logs `checked after the swap in <ms> ms` with what it found. A refusal
 (a check the proofs find, a local nothing reads, a lost write) is printed on the program's console at its next check
 point (the server appends it to `<program>.compile_server_says`, which `Spite.HotReload` prints and removes, since the
 server has a console of its own): `spite: the checks after the swap refuse the code now running`

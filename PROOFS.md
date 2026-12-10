@@ -37,7 +37,7 @@ A proof that only judges (it records no fact a later stage reads) is registered 
 `rules_after_building`, `switch_cover`, `vector_fit`, `every_attribute_is_read`, `every_preload_is_read` and
 `narrowings_fit`. `--check`, a release build, and every compile a reload runs check them all, in their order
 (`Proofs.run`). A build that starts a development program (`--hot-reload`, `--repl`, `--repl-port`, not a reload's
-own compile: `Inspection.proves_after_the_start`) runs only the others (`run_unless_judged_later`), so the program
+own compile: `Inspection.starts_a_development_program`) runs only the others (`run_unless_judged_later`), so the program
 starts without waiting for the judges. The compile server checks the judges on the program it holds, once it has
 built it (`Server.judged_at_the_start`), and what they refuse is printed on the program's console, as the checks after
 a swap are (D4439). Every other proof records something the translation reads (presence, ranges, sites, setup lists,
