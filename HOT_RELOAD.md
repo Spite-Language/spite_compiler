@@ -535,9 +535,11 @@ or one only the checks after the swap find, is still answered `full`.
 Before it answers a typed line, the server proves what building the line recorded, not the whole program
 (`SwapChecks.checked_the_line`): the recorded sites (the present values, the proven checks, the loop narrowings,
 the guards, the lost writes and the literal conversions) and the narrowed reads that this answer's building added,
-the ones past the counts taken before it built (`sites_before`, `reads_before`). A refusal there is answered `full`.
-The rules after building, which read every file's walk (the line's own fresh one included,
-`QuickReload.take_a_fresh_walk`), and the whole program's checks then run after the answer, as for a save
+the ones past the counts taken before it built (`sites_before`, `reads_before`), and the rules after building on the
+line's own fresh walk alone (`check_the_typed_walk`: a call inside an argument, a range's step, an unused name), so a
+typed line is refused as a full compile refuses it. A refusal there is answered `full`.
+The rules after building on every other file's walk (the line's fresh one is in the list,
+`QuickReload.take_a_fresh_walk`) and the whole program's checks then run after the answer, as for a save
 ([below](#the-checks-run-after-the-swap)), and a refusal they find is printed on the program's console. On Theseus
 the whole checks took 64-70% of a typed line's 11-17 s (spite_compiler#784).
 
