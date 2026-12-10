@@ -39,7 +39,7 @@ like "is this call ever reached" or "may this value be null" has no answer on th
   `building/type_tests.spite` a class test, `value.class.satisfies_type(...)` on a named value's class and the classes it fills that `type` with;
   `building/literals.spite` the literal, default, text, enum and `this` values; `building/fitting.spite` `fitted`, the
   conversions, unions, shapes and signatures; `building/collections.spite` the list, dictionary and object literals, the
-  index and the foreign call; `building/reads.spite` names, members, getters and attributes, `building/types_as_values.spite` a class or a type named as a value (`Holder`, `Holder.Measured`), `building/build_setting_reads.spite` the build settings read as constants;
+  index and the foreign call; `building/reads.spite` names, members, getters and attributes, `building/types_as_values.spite` a class or a type named as a value (`Holder`, `Holder.Measured`), `building/enum_conversions.spite` an enum read by its path from text or a number (`to_<enum path>()`), `building/build_setting_reads.spite` the build settings read as constants;
   `building/walked_lists.spite` the walks over what a class declares; `building/arguments.spite` the arguments of a call
   and their spreading; `building/calls.spite` calls, constructions, member calls, presets and function values;
   `building/templates.spite` specialising, pattern matching and the template match; `building/naming.spite` plurals and
