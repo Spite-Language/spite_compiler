@@ -548,6 +548,19 @@ anything, and starts the compile server beside it as after a build. Any other ru
 first file that changed; `tests/hot_reload_says_why_it_built_again`). The standard
 library is installed with the compiler, so a new compiler is the only way it changes.
 
+## A development build proves after the program starts
+
+The build that starts a `--hot-reload`, `--repl` or `--repl-port` program leaves out the proofs that only judge the
+program (`PROOFS.md#a-development-build-proves-after-the-program-starts`), so the program starts as soon as it is
+translated (D4439, under D4433). The compile server proves them once it has built the program it holds
+(`Server.judged_at_the_start`), and logs `proved after the start in <ms> ms` with what it found. A refusal is printed
+on the program's console at its next check point, as the checks after a swap are: `spite: the proofs after the start
+refuse the program now running (a save that fixes it clears this):` and the compiler's own listing. The program keeps
+running; the next save that compiles is checked after its swap, and when those checks pass the server prints
+`spite: the checks after the swap pass again`. A program started alone proves once its server starts (its first save
+or typed line). So a `--hot-reload` build accepts what `--check` accepts once the server has checked, without the
+start waiting for it. A reload's own compile (`full`) and `--check` prove everything before they answer.
+
 ## The checks run after the swap
 
 The server's quick answer swaps code in without proving it (decision 3 of spite_compiler#727, D3850). Right after it
@@ -578,6 +591,16 @@ D3751's cleaning of the library functions after the digests is gone with it: it 
 (4 s of 37 on Slop's hot_reload_check) for library code that runs fast enough unoptimised while a program is being
 written. The digest is of the lowered code, so a reload compares unoptimised code and leaves out every function the
 program already runs.
+
+## A development build keeps each value in its own frame slot
+
+A build that swaps code gives every value of a function its own frame slot and finds no lives
+(`Allocation.keep_each_value_in_its_slot`, set by the emitter for `program.hot_reload`), as a resumable function
+always has: no register allocation, no live sets, no shared slots (D4439, spite_compiler#810). The live sets were sets
+of register and block pairs, and an unoptimised generated body of a big program (a slice of 69 pods) grew one past
+268 million entries. Each instruction now reads its operands from the frame and writes its answer back, so
+development code runs slower than before; a release build allocates registers as it did. The frame holds one slot per
+value, so a very long function takes a big frame: the prologue still touches each page as it lowers the stack.
 
 ## Not built yet
 
