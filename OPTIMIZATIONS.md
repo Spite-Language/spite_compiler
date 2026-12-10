@@ -3000,12 +3000,20 @@ in a slot of its own, so `remove_first` takes the same time however long the lis
 the plain form, and it costs what walking the list by an index would:
 
 ```spite
-func build_the_waiting_functions() {
-    while not context.waiting.is_empty() {
-        var function = context.waiting.remove_first()
-        crash function
-        build_a_waiting_function(function)
+func drained(): Integer {
+    var waiting = List<Job>()
+    waiting.append(Job(1))
+    var total = 0
+    while not waiting.is_empty() {
+        var next = waiting.remove_first()
+        crash next
+        total = total + next.size
+        if next.size < 1000 {
+            var bigger = Job(next.size * 2)
+            waiting.append(bigger)
+        }
     }
+    return total
 }
 ```
 
@@ -3028,6 +3036,10 @@ function carries the place of the list function it stands for, so it is
 
 **What a program can observe:** only time and memory. The list tells no change to an observer: nothing subscribes
 to a queue, since `subscribe` is a call the proof does not know.
+
+**Not yet:** the compiler's own `context.waiting` (the builder's waiting functions) is not found a queue in the
+compiler's build, most likely because the builder is reached from code run at once; the builder still walks it by an
+index ([the waiting functions are built in the order they were asked for](ARCHITECTURE.md#the-waiting-functions-are-built-in-the-order-they-were-asked-for)), until the proof keeps it (spite_compiler#828).
 
 **Not built:** a list some other call reaches (`each`, `contains`, `list[index] = `, `insert`, `remove_last`, a
 copy, a `join`, a walk) keeps moving its items on each `remove_first`.
