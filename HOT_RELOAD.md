@@ -481,10 +481,9 @@ as before. Other builds write none of this: their code is unchanged (identity).
   program goes on` on the console under the report; the program goes on from the check point the line ran at.
   A native fault (a division by zero) is rescued the same way; its report is printed but not kept for the answer.
   A stack overflow uses up the stack's guard page, so both resumptions call `_rearm_the_stack_guard`
-  (`StackGuardWriting`) once the stack is back where the record was armed: when the page under the committed stack
-  is neither a guard page nor committed, it marks the pages one page and the 64 KB stack guarantee below the resumed
-  frame as a guard again (`VirtualProtect`, `PAGE_READWRITE | PAGE_GUARD`), so the next overflow in the same run is
-  reported and rescued too.
+  (`StackGuardWriting`) once the stack is back where the record was armed: it calls the C library's `_resetstkoflw`,
+  which puts the guard page back under the committed stack, above the thread's 64 KB stack guarantee, so the next
+  overflow in the same run is reported and rescued too.
 - **A swap.** The check point that ends a pass of a loop of the program's own code calls the routine
   `_rescued_check_point` instead of the check point (a resumable function's does not; `Statements.call_the_reload_check_point`
   writes `_rescued_check_point`): it ends the window of an earlier swap when it is reached at the same depth or
@@ -528,19 +527,23 @@ A typed line the full compile would refuse (a name or a member nothing declares,
 call with the wrong arguments) is refused by the server itself, without a compile: the building goes on past the
 mistake while gathering (every builder that told a mistake stands in with `Values.unbuilt` or returns, instead of
 crashing on what the mistake left missing), and when the first mistake gathered sits on the typed line
-(`QuickReload.refuses_the_typed_line`, its `typed_line` set from the session's shown lines), the server answers
+(`QuickReload.the_typed_line_was_refused`, its `typed_line` set from the session's shown lines), the server answers
 `stopped 1` and that mistake's listing as the full compile prints it, then keeps listening
 (`refusal_of_the_typed_line`). The program shows it as it shows a refused full compile. A mistake anywhere else,
-or one only the checks after the swap find, is still answered `full`.
+or one only the checks after the swap find, is still answered `full`. A saved file the server reads again
+(`QuickReload.fresh_model`) goes on past its mistakes the same way: a type nothing declares stands in as `nothing`
+(`NameResolution.Types.unresolved`), the gathered mistake answers `full`, and the server keeps listening.
 
 ## A typed line is checked on what it built
 
 Before it answers a typed line, the server proves what building the line recorded, not the whole program
 (`SwapChecks.checked_the_line`): the recorded sites (the present values, the proven checks, the loop narrowings,
 the guards, the lost writes and the literal conversions) and the narrowed reads that this answer's building added,
-the ones past the counts taken before it built (`sites_before`, `reads_before`). A refusal there is answered `full`.
-The rules after building, which read every file's walk (the line's own fresh one included,
-`QuickReload.take_a_fresh_walk`), and the whole program's checks then run after the answer, as for a save
+the ones past the counts taken before it built (`sites_before`, `reads_before`), and the rules after building on the
+line's own fresh walk alone (`check_the_typed_walk`: a call inside an argument, a range's step, an unused name), so a
+typed line is refused as a full compile refuses it. A refusal there is answered `full`.
+The rules after building on every other file's walk (the line's fresh one is in the list,
+`QuickReload.take_a_fresh_walk`) and the whole program's checks then run after the answer, as for a save
 ([below](#the-checks-run-after-the-swap)), and a refusal they find is printed on the program's console. On Theseus
 the whole checks took 64-70% of a typed line's 11-17 s (spite_compiler#784).
 
@@ -554,6 +557,19 @@ rebuilt functions, every built function whose printed code calls through it (`di
 `asks_a_grown_shape`: the printed text names `<type>.<member>`); their built code is unchanged, so no study runs
 for them. A type with an attribute among its members is answered `full`, since its attributes may be laid out
 for the classes it held.
+
+## A reload reaches only what the running program has
+
+A quick answer swaps code into the running program, so everything that code makes or calls has to be there already
+or be written in the same reload. Building the new code can add a class the program never had: a typed `names[0]`
+shows a `String?` through `Console.Debuggable`, which adds `Spite.Absent` for the absent case. Before lowering, the
+server lays out every class of the program that has no layout yet and gives it the next class id
+(`QuickReload.lay_out_the_new_classes`, `Layout.lay_out_a_new_class`), as a full build would. After lowering, every
+call of a written function must go to a function the reload writes or the program runs
+(`WrittenFunctions.first_unwritten_call`, the check a full build crashes on). A call to a function the server built
+but the program's build left out (nothing called it) lowers that function too, and so on for what it calls
+(`QuickReload.wrote_the_reload`); a call that still goes nowhere is answered `full`, naming the function, instead of
+ending the server while it answers.
 
 ## A save of the same bytes is unchanged
 
@@ -611,7 +627,9 @@ kept (`QuickReload.changed_once_built`). The log's `lowered` line names them. An
 adds an attribute lowers every function it built again, since what a function's code holds then rests on more than
 its own text (the range a default gives an attribute nothing writes, the new layout). A save that changes one function of a
 file therefore lowers that function alone; a function whose lines moved is lowered again, so its place table stays
-right.
+right. A function the running program does not have is lowered whatever its text
+(`QuickReload.runs_in_the_program`): the server kept the text of every function it built, also of those the
+program's build left out because nothing called them (a session's `get_names` before a typed line reads `names`).
 
 ## A run starts from the kept build
 
