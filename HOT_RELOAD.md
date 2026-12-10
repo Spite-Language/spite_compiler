@@ -58,7 +58,7 @@ Target: a changed function reloads in well under 0.1 s of swapping, after the co
    with a slot that ends every piece the program holds at exit (the `to_debug` guard's table, the singletons, the
    callback table). A reload that brings a piece in changes `_ends` and swaps it, so the piece is ended too
    (`tests/hot_reload_frees_a_piece_it_brings_in`), and a later reload whose program no longer has the piece still
-   ends the one the running program has (`tests/repl_line_after_a_shown_object_frees_its_guard`). Other builds end the pieces in `_start` itself.
+   ends the one the running program has (`tests/repl_line_after_a_shown_object_frees_its_guard`). Other builds end the pieces in `_start` itself. Before `_start` lets go of the reload point, it forgets it (`stop_the_check_points`), and a check point that finds no reload point calls nothing, so a `drop()` that runs while the program ends, and loops or sleeps, reaches no freed reload state (spite_compiler#804, `tests/hot_reload_ends_with_a_drop_that_waits`).
 
 ## The manifest
 
@@ -295,7 +295,8 @@ can translate a changed function alone. Every study whose answer would carry a f
 code gives its general answer instead (`HighProgram.translates_alone`): no parameter is taken without a count
 (`taken_parameters`), no object is embedded in or lent to its holder (`embedded_attributes`, `lent_attributes`),
 no list stores its items inline (`inline_items`), no chain is fused and no loop banded (`fused_chains`,
-`banded_loops`), every default is made (`replaced_defaults`), and no attribute counts as one nothing writes
+`banded_loops`), no making leaves out a default by what the code after it writes (`replaced_defaults` keeps only
+what each constructor leaves out, [asked again on every reload](#a-reload-asks-again-which-defaults-a-constructor-leaves-out)), and no attribute counts as one nothing writes
 (`numbers_nothing_writes` of the range proof stays: it decides which conversions a program may write). The passes that were already off in such a build stay off. The
 program behaves as the plain build; it only runs slower.
 
@@ -338,7 +339,8 @@ The server answers a reload itself (`CommandLine.CompileServer.QuickReload`) whe
   ([A line that only calls a function](#a-line-that-only-calls-a-function): the client writes `<program>.reload_call`
   once the server answered), and the typed code is left out of the comparison,
 - a fresh parse and resolution of the program finds each class of the changed files with the attributes, function
-  signatures and enums it had when the server built it, or with private attributes added (each function is paired
+  signatures and enums it had when the server built it, or with private attributes or
+  [private functions](#a-new-private-function-is-swapped-in) added (each function is paired
   with the one of the same signature). A changed default takes the new declaration into the kept class, builds the
   class's defaults again (the reload settles the objects already made, as a full reload does) and builds again every
   function of the program that names a changed public attribute, without the range proof (the checks after the swap
@@ -472,6 +474,34 @@ or line that hands a class to a `type` that never held it (an enum shown through
 `full` too: the functions that ask that type which class it holds were built without that class
 (`Context.fillers_added` moved).
 
+## A save of the same bytes is unchanged
+
+A reload asked when no program file differs from the digest the server kept, and no file of the program's folders
+is one the server never built (`QuickReload.adds_a_file` maps the folders again), answers `unchanged`: nothing is
+built, lowered or swapped, and no checks run after it, unless a newer question stopped the last ones. A new file
+answers `full`.
+
+## A new private function is swapped in
+
+A changed file that adds a function whose name starts with `_`, and changes nothing else of the class's shape, is
+answered quickly, as an added private attribute is: the new declaration is read into the kept class
+(`NameResolution.Reading.read_function`), and the functions that call it build it as any function they reach. It has
+no kept text, so the whole-program studies run again for it
+([The studies read only the rebuilt functions again](#the-studies-read-only-the-rebuilt-functions-again)), and the
+reload writes it as a function the running program lacks. A removed or retyped private function still goes `full`.
+
+## A reload asks again which defaults a constructor leaves out
+
+A build that swaps code leaves out the defaults each constructor replaces, as the plain build does
+([OPTIMIZATIONS.md](OPTIMIZATIONS.md#defaults-the-constructor-replaces-are-never-made)): a naive build that made them
+all made a whole resolver for each of the compiler's helper objects (spite_compiler#802). What a constructor leaves
+out rests on more than its own text (whether the defaults it leaves out are quiet, and whether anything reads them), so
+every quick answer runs `replaced_defaults` again over the kept program with the rebuilt functions in place
+(`QuickReload.keeps_the_left_out_defaults`). The defaults each constructor runs instead (`<constructor>$defaults`) are
+lowered with every answer and swapped when their code changed. When a constructor now leaves out other defaults, it is
+lowered again too if it was rebuilt; when it was not, or when the set of constructors that leave defaults out changes
+(the code that makes their objects calls the other defaults), the answer is `full`.
+
 ## The studies read only the rebuilt functions again
 
 When a rebuilt function calls, reads, writes or makes other things, the server checks that the program's
@@ -547,7 +577,7 @@ reload could change.
 What the issues list: a first build that is not the whole program (a run with changed files still builds everything
 before the port opens; the kept build only covers a run with nothing changed), the compile server answering a typed
 REPL line that keeps a `var` or adds a typed function (it is compiled in full), an edit that removes or retypes an attribute, changes a
-signature or an enum taking the server's path (it goes `full`), an object default reaching the objects already made, a reload held while a
+signature or an enum, or removes a private function, taking the server's path (it goes `full`), an object default reaching the objects already made, a reload held while a
 `Concurrent` waits inside a function it swaps, reflection that follows a reload, a REPL `var` of a `union`, a `type`
 or a function, `load` of a file outside the program's folders, the scratchpad REPL of a folder with no program, the
 studies kept for a rebuilt function that takes a function as a value (it studies which functions wait again,
