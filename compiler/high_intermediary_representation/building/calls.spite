@@ -368,7 +368,8 @@ func constructed(
     var unknown_generic_class = Validators.HighIntermediaryRepresentation.UnknownGenericClass.Validator()
     var unknown_generic_class_answer = unknown_generic_class.check(context, call, class_path)
     context.tell(unknown_generic_class_answer)
-    var inferred = inferred_type_of(call, class_path)
+    var literal_arguments = LiteralArguments(context, values)
+    var inferred = literal_arguments.inferred_type_of(call, class_path)
     var made_type = inferred
     if not made_type {
         made_type = context.resolver.types.class_type_in(
@@ -379,6 +380,9 @@ func constructed(
         )
     }
     crash made_type
+    if not inferred {
+        literal_arguments.judge_the_written_generic_arguments(call, class_path, made_type)
+    }
     var made = constructed_as(call, made_type, class_path, expected)
     CallDeclarations.Notes(context).note(call, made)
     return made
@@ -472,44 +476,6 @@ func check_a_serialized_class(class_path: List<String>, made: Model.ClassModel) 
         var serializer_answer = serializer.check(last, made)
         serializer_answer.tell()
     }
-}
-
-func inferred_type_of(
-    call: AbstractSyntaxTree.Shapes.Expressions.CallExpression,
-    class_path: List<String>,
-): Model.Type? {
-    fallback call.generic_arguments.is_empty()
-    var written = class_path.join(".")
-    var found = context.resolver.state.symbols.find(written, context.current_class.file.namespace)
-    fallback found
-    if not context.resolver.state.symbols.file_for(found.path) {
-        context.resolver.monomorphiser.read_later_class(found)
-    }
-    var file = context.resolver.state.symbols.file_for(found.path)
-    fallback file
-    fallback context.resolver.monomorphiser.is_a_template(file)
-    var argument_types = List<Model.Type>()
-    var index = 0
-    while index < call.arguments.count() {
-        var argument = call.arguments[index]
-        var argument_type = inferred_argument_type(argument)
-        argument_types.append(argument_type)
-        index = index + 1
-    }
-    return context.resolver.monomorphiser.inferred_instance(
-        class_path,
-        context.current_class,
-        context.line,
-        argument_types,
-    )
-}
-
-func inferred_argument_type(argument: Compiler.Expression?): Model.Type {
-    if argument.class == AbstractSyntaxTree.Shapes.Expressions.LiteralExpression and argument.kind == 'keyword_null' {
-        return Model.Type('nothing', "")
-    }
-    var value = values.value_of(argument, null)
-    return value.value_type
 }
 
 # ../../../../spite_documentation/functions_and_operators.md#the-same-instance
@@ -627,15 +593,39 @@ func passed_form(
     name: String,
     written: List<Compiler.Expression>,
 ): Compiler.Value? {
+    var is_a_map = name == "map" or name == "map_with_index"
+    if is_a_map and owner.file.namespace == "List" {
+        var list_forms = PassedForms(context, values)
+        return list_forms.mapped_call(receiver, owner, name, written)
+    }
+    if is_a_map and owner.file.namespace == "Range" {
+        return mapped_range(receiver, owner, name, written)
+    }
     var is_a_form = name == "count" or name == "sum_by"
     fallback is_a_form and written.count() == 1
     if name == "count" {
-        fallback owner.bound_types["$element_type"]
+        fallback owner.bound_types["$element_type"] or owner.file.namespace == "Range"
         var counting = owner.function_named("count_where")
         crash counting
         return called(counting, receiver, written)
     }
     return summed_form(receiver, owner, written[0])
+}
+
+# ../../../../spite_documentation/collections.md#a-range-of-numbers
+func mapped_range(
+    receiver: Compiler.Value,
+    owner: Model.ClassModel,
+    name: String,
+    written: List<Compiler.Expression>,
+): Compiler.Value {
+    var listing = owner.function_named("to_list")
+    crash listing
+    var no_arguments = List<Compiler.Expression>()
+    var listed = called(listing, receiver, no_arguments)
+    var list_owner = values.present_class_of(listed)
+    var range_forms = PassedForms(context, values)
+    return range_forms.mapped_call(listed, list_owner, name, written)
 }
 
 # ../../../../spite_documentation/collections.md#passing-a-function-for-each-element
@@ -1021,6 +1011,11 @@ func member_call(
         var shape_operator_call_answer = shape_operator_call.check_through_a_shape(context, callee, call, typed)
         Rewriting(context).rewrite_an_operator_call(call, callee.name, callee.target, shape_operator_call_answer)
         values.judge_a_private_member_of_a_type(receiver.value_type, callee.name)
+        var through_a_type = LiteralArguments(context, values)
+        var held_through_a_type = through_a_type.held_shape_function_call(receiver, typed, callee, call)
+        if held_through_a_type {
+            return held_through_a_type
+        }
         return shape_call(receiver, callee.name, call.arguments)
     }
     if receiver.value_type.kind == 'union' {
