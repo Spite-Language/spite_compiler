@@ -56,6 +56,7 @@ var system_call_numbers = {
     "accept4": 288
     "pipe2": 293
     "inotify_init1": 294
+    "exit_group": 231
     "getrandom": 318
     "statx": 332
 }
@@ -63,6 +64,7 @@ var carried_offsets = List<Integer>()
 var carried_name_labels = List<Integer>()
 var c_library_label = -1
 var comparing_routine = -1
+var function_entry_label = -1
 
 var _thread_block_size = "00 20 00 00"
 var _jump_if_below = 130
@@ -82,6 +84,7 @@ var _to_the_x87_stack = "48 83 EC 10 F2 0F 11 04 24 DD 04 24"
 var _from_the_x87_stack = "DD 1C 24 F2 0F 10 04 24 48 83 C4 10"
 var _two_to_the_power = "D9 C0 D9 FC DC E9 D9 C9 D9 F0 D9 E8 DE C1 D9 FD DD D9"
 var _to_double = "F3 0F 5A C0"
+var _second_to_double = "F3 0F 5A C9"
 var _to_float = "F2 0F 5A C0"
 var _threads_are_not_built = "threads are not built for the Linux target yet (spite_compiler#213)"
 
@@ -142,7 +145,7 @@ func emit_the_routines() {
 
 # ../../../ARCHITECTURE.md#the-targets
 func emit_the_carried_functions() {
-    var library_bytes = "libc.so.6".to_buffer()
+    var library_bytes = "kernel".to_buffer()
     library_bytes.append(0)
     c_library_label = text_label(library_bytes)
     var bodies = Dictionary<String, String>()
@@ -280,6 +283,8 @@ func answers(name: String): Boolean {
         "TlsAlloc"
         "lstrlenA"
         "GetCommandLineW"
+        "RtlLookupFunctionEntry"
+        "RtlVirtualUnwind"
     ]
     if written.contains(name) {
         return true
@@ -366,6 +371,10 @@ func emit_the_body(name: String) {
         emit_the_text_length()
     } else if name == "GetCommandLineW" {
         emit_the_command_line()
+    } else if name == "RtlLookupFunctionEntry" {
+        emit_the_function_entry()
+    } else if name == "RtlVirtualUnwind" {
+        emit_the_unwinding()
     } else if is_threaded(name) {
         write_and_leave(_threads_are_not_built)
     } else {
@@ -384,14 +393,13 @@ func simple_body(name: String): String? {
     bodies["SetEvent"] = _answer_one
     bodies["CreateEventA"] = _answer_one
     bodies["SetThreadStackGuarantee"] = _answer_one
+    bodies["_resetstkoflw"] = _answer_one
     bodies["AddVectoredExceptionHandler"] = _answer_one
     bodies["GetActiveProcessorCount"] = _answer_one
     bodies["SetUnhandledExceptionFilter"] = _answer_zero
     bodies["GetLastError"] = _answer_zero
     bodies["SetLastError"] = _answer_zero
-    bodies["RtlLookupFunctionEntry"] = _answer_zero
-    bodies["RtlVirtualUnwind"] = _answer_zero
-    bodies["RtlCaptureContext"] = _answer_zero
+    bodies["RtlCaptureContext"] = "48 8B 44 24 40 48 89 81 F8 00 00 00 48 8D 44 24 48 48 89 81 98 00 00 00 48 89 A9 A0 00 00 00 {_answer_zero}"
     bodies["CreateWaitableTimerExW"] = _answer_zero
     bodies["SetWaitableTimer"] = _answer_zero
     bodies["AcquireSRWLockExclusive"] = _answer_zero
@@ -471,12 +479,26 @@ func emit_the_heap_resizing() {
     land(done)
 }
 
+# ../../../ARCHITECTURE.md#the-linux-target
 func emit_the_page_reserving() {
-    code("48 89 D6 31 FF BA 03 00 00 00 41 BA 22 00 00 00 49 C7 C0 FF FF FF FF 45 31 C9 B8 09 00 00 00 0F 05")
+    code("52 48 8D B2 00 00 01 00")
+    code(_map_anonymous_pages)
+    code("5A")
     code(_is_a_failed_call)
-    var mapped = encoder.jump_if(_jump_if_below_or_equal)
+    var failed = encoder.jump_if(_jump_if_above)
+    code("49 89 C0 4C 8D 88 FF FF 00 00 49 81 E1 00 00 FF FF 4C 89 CE 4C 29 C6")
+    var no_head = encoder.jump_if(_jump_if_equal)
+    code("4C 89 C7 52 B8 0B 00 00 00 0F 05 5A")
+    land(no_head)
+    code("49 8D 3C 11 49 8D B0 00 00 01 00 4C 29 CE")
+    var no_tail = encoder.jump_if(_jump_if_equal)
+    code("B8 0B 00 00 00 0F 05")
+    land(no_tail)
+    code("4C 89 C8")
+    var done = encoder.jump()
+    land(failed)
     code(_answer_zero)
-    land(mapped)
+    land(done)
 }
 
 func emit_the_page_freeing() {
@@ -522,7 +544,7 @@ func emit_the_command_line() {
     var each_byte = encoder.position()
     code("80 3F 00")
     var argument_measured = encoder.jump_if(_jump_if_equal)
-    code("48 83 C2 02 48 FF C7")
+    code("48 83 C2 04 48 FF C7")
     back(each_byte)
     land(argument_measured)
     code("48 83 C2 06 49 FF C1")
@@ -546,8 +568,16 @@ func emit_the_command_line() {
     var copying = encoder.position()
     code("0F B6 06 85 C0")
     var copied = encoder.jump_if(_jump_if_equal)
+    code("3C 5C")
+    var backslashes = encoder.jump_if(_jump_if_equal)
+    code("3C 22")
+    var plain = encoder.jump_if(_jump_if_not_equal)
+    code("66 C7 07 5C 00 48 83 C7 02")
+    land(plain)
     code("66 89 07 48 83 C7 02 48 FF C6")
     back(copying)
+    land(backslashes)
+    write_the_backslashes(copying)
     land(copied)
     code("66 C7 07 22 00 48 83 C7 02 49 FF C1")
     back(writing)
@@ -561,6 +591,65 @@ func emit_the_command_line() {
     land(made)
 }
 
+# ../../../ARCHITECTURE.md#the-linux-target
+func emit_the_function_entry() {
+    if function_entry_label < 0 {
+        function_entry_label = zeroed_label(16)
+        state.program.name_state(function_entry_label, "unwind.function_entry")
+    }
+    code("48 81 F9 00 10 40 00")
+    var below = encoder.jump_if(_jump_if_below)
+    code("48 81 F9 FF FF FF 7F")
+    var above = encoder.jump_if(_jump_if_above)
+    at_label("48 8D 05", function_entry_label)
+    code("C6 40 0C 19 4C 8D 50 0C 49 81 EA 00 00 40 00 44 89 50 08 48 C7 02 00 00 40 00")
+    var done = encoder.jump()
+    land(below)
+    land(above)
+    code(_answer_zero)
+    land(done)
+}
+
+# ../../../ARCHITECTURE.md#the-linux-target
+func emit_the_unwinding() {
+    code("48 8B 4C 24 68 48 8B 81 A0 00 00 00 48 85 C0")
+    var ended = encoder.jump_if(_jump_if_equal)
+    code("48 8B 50 08 48 89 91 F8 00 00 00 48 8D 50 10 48 89 91 98 00 00 00 48 8B 10 48 89 91 A0 00 00 00")
+    var done = encoder.jump()
+    land(ended)
+    code("48 C7 81 F8 00 00 00 00 00 00 00")
+    land(done)
+    code(_answer_zero)
+}
+
+# ../../../ARCHITECTURE.md#the-linux-target
+func write_the_backslashes(copying: Integer) {
+    code("49 89 F2")
+    var counting = encoder.position()
+    code("41 80 3A 5C")
+    var counted = encoder.jump_if(_jump_if_not_equal)
+    code("49 FF C2")
+    back(counting)
+    land(counted)
+    code("4D 89 D3 49 29 F3 41 0F B6 02 85 C0")
+    var at_the_end = encoder.jump_if(_jump_if_equal)
+    code("3C 22")
+    var before_a_quote = encoder.jump_if(_jump_if_equal)
+    var as_they_are = encoder.jump()
+    land(at_the_end)
+    land(before_a_quote)
+    code("4D 01 DB")
+    land(as_they_are)
+    var writing = encoder.position()
+    code("4D 85 DB")
+    var wrote = encoder.jump_if(_jump_if_equal)
+    code("66 C7 07 5C 00 48 83 C7 02 49 FF CB")
+    back(writing)
+    land(wrote)
+    code("4C 89 D6")
+    back(copying)
+}
+
 func emit_the_maths(name: String) {
     var double_name = name
     var is_float = name.ends_with("f")
@@ -570,6 +659,10 @@ func emit_the_maths(name: String) {
         crash shortened
         double_name = shortened
         code(_to_double)
+        var two_operands = ["fmod", "atan2", "pow"]
+        if two_operands.contains(double_name) {
+            code(_second_to_double)
+        }
     }
     emit_the_double_maths(name, double_name)
     if is_float {
