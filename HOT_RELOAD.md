@@ -215,6 +215,19 @@ equals the old text, and `_reload_settle` calls it on every live object of the c
 hears of the reload, through the library's body-less `_settle_the_reload()`, which the lowering turns into a call of
 `_reload_settle` in a build that swaps code and into nothing in any other. A build or a reload that changes no default writes it empty.
 
+## A reload refreshes what reflection answers
+
+A reflection object (`Psd` as a `Spite.Class`, its `call_declarations`, a `Spite.Enum`) is made the first time the
+program asks for it, by its fill function `<kind>._fill_<described>`, and kept in the named state
+`singleton.<kind>:<described>` (spite_compiler#806). A reload whose compile lowers a fill whose digest differs from the
+running one has `_reload_settle` fill that object again in place, once, when its slot holds a made object: the
+constructor runs again on it, so every reference the program holds answers the new source. An object the program
+never asked for is made from the new fill when it first asks. The compile server does the same for a changed body: it
+forgets the constructions the rebuilt functions wrote (`CallDeclarations.Notes.forget_the_calls_of`), notes them again
+as it builds them, fills again every reflection object of a class of a changed file or whose constructions changed,
+and swaps in each fill whose built code changed; a new fill that asks reflection of anything the running program
+never described goes `full`.
+
 ## A reload moves objects to new attributes
 
 In a build that swaps code every object of a program class is made with room to spare: its size is what its
@@ -414,6 +427,32 @@ when none listens (a program alone starts one again) and asks again. The next se
 file and answers that question in full with its own compiler (`Server.ended_answering`), which takes or refuses it
 as a full compile does, so a question that breaks the quick path still gets the full compile's answer.
 
+## A hot-reload build says how far it is
+
+The first build of a `--hot-reload`, `--repl` or `--repl-port` run (and of such a `--build`) prints one line on the
+error stream as it enters each phase, with the seconds since the compile started: `spite --hot-reload: reading the
+program (0 s)`, then `resolving names`, `building`, `proving`, `cleaning the built code`, `lowering`, `noting what a
+reload compares` and `writing the executable` (`Diagnostics.Progress`, spite_compiler#803). A big program's first build
+takes minutes, and without these lines it looks stalled. A `--check`, a plain build, the compile server and the compile
+it runs for a reload print none: a check answers in one report, and a reload's answer is the program's to show.
+On a terminal every line is printed; redirected to a file or a pipe, only the phases entered after the first 5
+seconds are, so a small program's build (and a test that prints the compiler's errors) reads the same each time.
+
+## A failing answer never ends or restarts the server
+
+A compile stops at its first mistake outside a check, runs itself again for a fix it wrote (D1833) and runs a round per
+failing check (`Diagnostics.Rounds`); each of those starts the same command line again. In the server that command
+line is the server's own, so a second server would start and the first would wait on it forever with the program's
+question unanswered (spite_compiler#805). The server therefore never does either: it goes on after a fix like any
+build that swaps code (`Fixes.go_on_after_a_fix`), a failure while it builds the program ends it as a plain mistake
+does (`Gathering.serves`, no rounds; the batch file starts it again), and a failure while it answers a question is
+gathered (`Gathering.answers_a_question`, as `goes_on` gathers) so the answer goes `full`: the compile the server
+runs for it writes the fix and answers the compiler's words, which the program hands to a waiting REPL line as
+`{"ok":false,...}`. A typed line the server never answers is refused with words too
+(`the compile server did not answer, so the line was not compiled`), never left waiting. A fix the server would write
+into a file edited since it read it is not written (`Fixes.leave_a_changed_file_to_the_next_reload`, spite_compiler#807):
+the file keeps the newer save, which reloads like any other, instead of the server reading the program again.
+
 ## A crash in a line or a swap leaves the program running
 
 A REPL line that crashes, and a reload whose new code crashes right after the swap, are reported and the program goes
@@ -546,6 +585,19 @@ anything, and starts the compile server beside it as after a build. Any other ru
 first file that changed; `tests/hot_reload_says_why_it_built_again`). The standard
 library is installed with the compiler, so a new compiler is the only way it changes.
 
+## A development build proves after the program starts
+
+The build that starts a `--hot-reload`, `--repl` or `--repl-port` program leaves out the proofs that only judge the
+program (`PROOFS.md#a-development-build-proves-after-the-program-starts`), so the program starts as soon as it is
+translated (D4439, under D4433). The compile server proves them once it has built the program it holds
+(`Server.judged_at_the_start`), and logs `proved after the start in <ms> ms` with what it found. A refusal is printed
+on the program's console at its next check point, as the checks after a swap are: `spite: the proofs after the start
+refuse the program now running (a save that fixes it clears this):` and the compiler's own listing. The program keeps
+running; the next save that compiles is checked after its swap, and when those checks pass the server prints
+`spite: the checks after the swap pass again`. A program started alone proves once its server starts (its first save
+or typed line). So a `--hot-reload` build accepts what `--check` accepts once the server has checked, without the
+start waiting for it. A reload's own compile (`full`) and `--check` prove everything before they answer.
+
 ## The checks run after the swap
 
 The server's quick answer swaps code in without proving it (decision 3 of spite_compiler#727, D3850). Right after it
@@ -568,16 +620,24 @@ already holds takes that site's answer, since the kept program's bodies have bee
 evaluator would give up on them; a new pair is evaluated, and the log's `spent` line counts the new ones it could not
 evaluate. So the checks after the swap accept what the plain build accepts.
 
-## The standard library is optimised once
+## A development build runs no optimisation pass
 
-A build that swaps code runs no low pass over the program's code (D3746), but it runs the placement and the cleaning
-(`LowOptimizationPasses.clean_the_library`, the passes `register_the_placement` and `register_the_cleaning` list,
-which change one function at a time) over the functions of the standard library, after the digests are taken and the
-running functions are left out (D3751). The digest is of the lowered code before the passes, so a reload compares
-unoptimised code, leaves out every library function the program already runs, and cleans only the library
-functions it writes again. The passes that reach across functions (inlining, specialised calls, direct calls,
-identical functions, singletons made at the start) do not run, so no optimised function holds code of another that a
-reload could change.
+A build that swaps code runs no low pass over any function, the standard library's included (D3746, D4433: a
+development build is a plain translation and answers at once; only a release build takes the time to optimise).
+D3751's cleaning of the library functions after the digests is gone with it: it cost about a tenth of a first build
+(4 s of 37 on Slop's hot_reload_check) for library code that runs fast enough unoptimised while a program is being
+written. The digest is of the lowered code, so a reload compares unoptimised code and leaves out every function the
+program already runs.
+
+## A development build keeps each value in its own frame slot
+
+A build that swaps code gives every value of a function its own frame slot and finds no lives
+(`Allocation.keep_each_value_in_its_slot`, set by the emitter for `program.hot_reload`), as a resumable function
+always has: no register allocation, no live sets, no shared slots (D4439, spite_compiler#810). The live sets were sets
+of register and block pairs, and an unoptimised generated body of a big program (a slice of 69 pods) grew one past
+268 million entries. Each instruction now reads its operands from the frame and writes its answer back, so
+development code runs slower than before; a release build allocates registers as it did. The frame holds one slot per
+value, so a very long function takes a big frame: the prologue still touches each page as it lowers the stack.
 
 ## Not built yet
 
@@ -585,7 +645,7 @@ What the issues list: a first build that is not the whole program (a run with ch
 before the port opens; the kept build only covers a run with nothing changed), the compile server answering a typed
 REPL line that keeps a `var` or adds a typed function (it is compiled in full), an edit that removes or retypes an attribute, changes a
 signature or an enum, or removes a private function, taking the server's path (it goes `full`), an object default reaching the objects already made, a reload held while a
-`Concurrent` waits inside a function it swaps, reflection that follows a reload, a REPL `var` of a `union`, a `type`
+`Concurrent` waits inside a function it swaps, a REPL `var` of a `union`, a `type`
 or a function, `load` of a file outside the program's folders, the scratchpad REPL of a folder with no program, the
 studies kept for a rebuilt function that takes a function as a value (it studies which functions wait again,
 about 2.4 s on Theseus), and the lowering of an answer (about 0.9 s on Theseus, mostly the routines the lowering
