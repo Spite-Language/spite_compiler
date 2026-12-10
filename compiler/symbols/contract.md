@@ -9,6 +9,7 @@ The classes of the program, read a class at a time as names ask for them.
 - `preloads.spite`, `preloaded_volume.spite` and `volume_table.spite`: the volumes the program's `preload` lines make, and their files as the sorted table the lowering lays out.
 - `desugaring.spite`: hands a class just read to its desugar, with the tags whose class declares `set_children` (their children are made where a brace places them, spite_compiler#707), after marking the attributes that hold a singleton.
 - `singleton_attributes.spite`: marks each attribute whose class is a singleton (its declared type, else the class its default makes), which the file order groups first (spite_compiler#765).
+- `files_on_disk.spite`: the folder name as the disk spells it, and whether a listed file is still on disk when its class is read, so a file another process moved or removed after the listing is left out instead of stopping the compile (spite_compiler#814); `SPITE_MOVE_BEFORE_READING` names a file the compile moves away just before reading it, standing in for that process in spite_spec's test `a_file_moved_during_the_compile_is_left_out`.
 - `live_watches.spite`: after every class is read, the watcher lists of spite_compiler#675 (D2755): the classes whose attributes a live piece reads get a hidden `Observer<String>` their setters tell, and each piece its watching functions.
 - `repetition.spite` and `repeated_declarations.spite`: the unions and types two classes declare alike.
 
