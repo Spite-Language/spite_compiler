@@ -19,6 +19,9 @@ The program's folders: which class file each name reaches.
   spite_compiler#718) and a loaded root's own `spite/` folder to it, so a file there named like `String` reopens it
   while a root file named like a library class is the root's own class (spite_compiler#706); and `join_an_earlier_roots_reopenings` gives a loaded root's folder named like
   a root loaded before it that root's name, so a mod's folder named like the program reopens its classes (D2678).
+  Each folder joined to a root that way, from either side, is noted as a `root_namesake.spite` (the name its path
+  spells, `Framework.Projectile`, and the root it joined), so `validators/name_resolution/unknown_type` gives D420's
+  hiding error for a name written through it (spite_compiler#830).
 - `names.spite`: the last segment of a path, and the one right spelling of a name.
 - `misnamed.spite`: a file or folder of the program not named in snake_case that has one right spelling; the map
   notes it instead of refusing it and names its classes by the right spelling, and `fixes/symbols/misnamed_path` renames it.
