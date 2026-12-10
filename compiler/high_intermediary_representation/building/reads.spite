@@ -4,28 +4,37 @@ var no_table = Symbols.SymbolTable(no_folders)
 var no_resolver = NameResolution.Resolver(no_table)
 var context = Context(no_program, no_resolver)
 var values = Values(context)
+var types_as_values = TypesAsValues(context, values)
 
 func Reads(starting_context: Context, starting_values: Values) {
     context = starting_context
     values = starting_values
+    types_as_values = TypesAsValues(starting_context, starting_values)
 }
 
 func named_or_described(
     identifier: AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression,
     expected: Model.Type?,
 ): Compiler.Value {
+    if context.current_function.wrapping {
+        var wrappings = Wrappings(context, values)
+        var wrapped = wrappings.wrapped_function_read(identifier)
+        if wrapped {
+            return wrapped
+        }
+    }
     var takes_a_type = expected and identifier.is_a_class_name and takes_the_reflection(expected, "Spite.Type")
     if takes_a_type {
-        var named_type = type_named_as_a_value(identifier)
+        var named_type = types_as_values.type_named_as_a_value(identifier)
         if named_type {
             return named_type
         }
     }
     if expected and identifier.is_a_class_name and takes_the_reflection(expected, "Spite.Class") {
-        return class_named_as_a_value(identifier)
+        return types_as_values.class_named_as_a_value(identifier)
     }
     if expected and identifier.is_a_class_name and expected.is_the_declared_answer() {
-        return answer_named_as_a_value(identifier, expected)
+        return types_as_values.answer_named_as_a_value(identifier, expected)
     }
     return name_value(identifier)
 }
@@ -50,63 +59,10 @@ func takes_the_reflection(expected: Model.Type?, reflected: String): Boolean {
     return false
 }
 
-# ../../../../spite_documentation/reflection.md#spitefunctiondeclaration
-func answer_named_as_a_value(
-    identifier: AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression,
-    expected: Model.Type,
-): Compiler.Value {
-    var fitting = Fitting(context, values)
-    var path = List<String>()
-    path.append(identifier.name)
-    var described = context.resolver.types.class_type_in(
-        path,
-        identifier.generic_arguments,
-        context.current_class,
-        context.line,
-    )
-    var reflection = Reflection(context, values)
-    var answer = reflection.class_objects.answer_object(described)
-    return fitting.fitted(answer, expected)
-}
-
-func class_named_as_a_value(identifier: AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression): Compiler.Value {
-    var path = List<String>()
-    path.append(identifier.name)
-    var described = context.resolver.types.class_type_in(
-        path,
-        identifier.generic_arguments,
-        context.current_class,
-        context.line,
-    )
-    var reflection = Reflection(context, values)
-    if described.kind == 'nothing' {
-        return reflection.class_objects.class_object("Nothing")
-    }
-    return reflection.class_objects.class_object(described.name)
-}
-
-# ../../../../spite_documentation/reflection.md#a-type-is-a-value-of-spitetype
-func type_named_as_a_value(written: Compiler.Expression?): Compiler.Value? {
-    var class_path = values.tested_class_path_of(written)
-    fallback not class_path.is_empty()
-    var joined = class_path.join(".")
-    fallback joined.starts_with("$") or is_the_name_of_a_type(class_path)
-    var type_arguments = values.type_arguments_of(written)
-    var described = context.resolver.types.class_type_in(
-        class_path,
-        type_arguments,
-        context.current_class,
-        context.line,
-    )
-    fallback described.kind == 'shape'
-    var reflection = Reflection(context, values)
-    return reflection.class_objects.declared_object("Spite.Type", described.name)
-}
-
 # ../../../../spite_documentation/metaprogramming.md#walking-a-types-members
 func attributes_of_a_type(member: AbstractSyntaxTree.Shapes.Expressions.MemberExpression): Compiler.Value? {
     fallback member.name == "attributes"
-    var described = type_named_as_a_value(member.target)
+    var described = types_as_values.type_named_as_a_value(member.target)
     fallback described
     var model = context.class_of(described.value_type)
     var getter = model.function_named("get_attributes")
@@ -114,21 +70,6 @@ func attributes_of_a_type(member: AbstractSyntaxTree.Shapes.Expressions.MemberEx
     var printer = Printers.Spite.ExpressionPrinter(member)
     var path = printer.text()
     return getter_read(getter, described, path)
-}
-
-func is_the_name_of_a_type(class_path: List<String>): Boolean {
-    var simple = class_path.last()
-    fallback simple
-    var keys = context.program.shapes.keys()
-    var index = 0
-    while index < keys.count() {
-        var key = keys[index]
-        if key.ends_with(".{simple}") {
-            return true
-        }
-        index = index + 1
-    }
-    return false
 }
 
 func name_value(identifier: AbstractSyntaxTree.Shapes.Expressions.IdentifierExpression): Compiler.Value {
@@ -203,7 +144,9 @@ func name_value(identifier: AbstractSyntaxTree.Shapes.Expressions.IdentifierExpr
         var undeclared_generic = Validators.HighIntermediaryRepresentation.UndeclaredGeneric.Validator()
         var undeclared_generic_answer = undeclared_generic.check(context, bound, identifier.name)
         context.tell(undeclared_generic_answer)
-        crash bound
+        if not bound {
+            return values.unbuilt()
+        }
         return reflection.class_objects.class_object(bound.name)
     }
     var getter_names = Model.AccessorNames()
@@ -213,7 +156,7 @@ func name_value(identifier: AbstractSyntaxTree.Shapes.Expressions.IdentifierExpr
         return own_getter_read(getter)
     }
     if identifier.is_a_class_name {
-        var named_type = type_named_as_a_value(identifier)
+        var named_type = types_as_values.type_named_as_a_value(identifier)
         if named_type {
             return named_type
         }
@@ -650,9 +593,13 @@ func member_value(member: AbstractSyntaxTree.Shapes.Expressions.MemberExpression
     var templates = Templates(context, values)
     var walker_written = context.walker_of_the_listing
     context.walker_of_the_listing = null
-    var dotted = dotted_class(member)
+    var dotted = types_as_values.dotted_class(member)
     if dotted {
         return dotted
+    }
+    var dotted_type = types_as_values.type_named_as_a_value(member)
+    if dotted_type {
+        return dotted_type
     }
     var described_member = bound_parameter_member(member)
     if described_member {
@@ -818,28 +765,13 @@ func member_value(member: AbstractSyntaxTree.Shapes.Expressions.MemberExpression
             return bound_function_value(named_function, target)
         }
     }
-    if not attribute and owner.key == "DynamicLibrary" {
-        var described = DescribedLibraries(context, values)
-        var filler = described.filler_object(target)
-        if filler {
-            var filler_model = context.class_of(filler.value_type)
-            var named_member = filler_model.function_named(member.name)
-            if named_member {
-                return bound_function_value(named_member, filler)
-            }
-        }
-        var foreign_member = Validators.HighIntermediaryRepresentation.ForeignMember.Validator()
-        var type_name_answer = foreign_member.check_a_type_name(context, member.name)
-        context.tell(type_name_answer)
-        var value_read_answer = foreign_member.check_a_value_read(context, member.name, attribute)
-        context.tell(value_read_answer)
-        return values.unbuilt()
-    }
     var receiver_type = context.receiver_type_of(member.target, target.value_type)
     var unknown_member = Validators.HighIntermediaryRepresentation.UnknownMember.Validator()
     var unknown_member_answer = unknown_member.check_an_attribute(context, attribute, receiver_type, member.name)
     context.tell(unknown_member_answer)
-    crash attribute
+    if not attribute {
+        return values.unbuilt()
+    }
     if target.value_type.kind == 'scalar' {
         return scalar_attribute(target, attribute)
     }
@@ -1455,7 +1387,9 @@ func bound_attribute_object(index: AbstractSyntaxTree.Shapes.Expressions.IndexEx
     var rule = Validators.HighIntermediaryRepresentation.DeclarationIndex.Validator()
     var rule_answer = rule.check_a_bound_member(context, model, instance, declaration, binding.member)
     context.tell(rule_answer)
-    crash model
+    if not model {
+        return values.unbuilt()
+    }
     var attribute = model.attribute_named(binding.member)
     crash attribute
     var templates = Templates(context, values)
@@ -1550,7 +1484,9 @@ func handle_member(handle: Compiler.Value, name: String): Compiler.Value {
     var unknown_member = Validators.HighIntermediaryRepresentation.UnknownMember.Validator()
     var unknown_member_answer = unknown_member.check_a_function(context, getter, shown, name)
     context.tell(unknown_member_answer)
-    crash getter
+    if not getter {
+        return values.unbuilt()
+    }
     return calls.called(getter, result, no_written)
 }
 
@@ -1624,22 +1560,6 @@ func through_the_shape(
     return made
 }
 
-func dotted_class(member: AbstractSyntaxTree.Shapes.Expressions.MemberExpression): Compiler.Value? {
-    var path = values.class_path_of(member)
-    fallback path.count() > 1
-    var written = path.join(".")
-    fallback context.resolver.state.symbols.find(written, context.current_class.file.namespace)
-    var described = context.resolver.types.class_type_in(
-        path,
-        member.generic_arguments,
-        context.current_class,
-        context.line,
-    )
-    fallback described.kind == 'object'
-    var reflection = Reflection(context, values)
-    return reflection.class_objects.class_object(described.name)
-}
-
 func asked_of_a_function_values_declaration(
     member: AbstractSyntaxTree.Shapes.Expressions.MemberExpression,
 ): Compiler.Value? {
@@ -1671,7 +1591,9 @@ func function_value_member(
     var unnamed_function_value = Validators.HighIntermediaryRepresentation.UnnamedFunctionValue.Validator()
     var unnamed_function_value_answer = unnamed_function_value.check(context, known, member.name)
     context.tell(unnamed_function_value_answer)
-    crash known
+    if not known {
+        return values.unbuilt()
+    }
     if member.name == "owner" {
         return owner_of_a_function_value(target, known)
     }
@@ -1697,7 +1619,9 @@ func owner_of_a_function_value(given: Compiler.Value, known: Model.FunctionModel
     var unnamed_function_value_answer = unnamed_function_value.check_an_owner(context, known)
     context.tell(unnamed_function_value_answer)
     var owner = context.program.class_named(known.owner)
-    crash owner
+    if not owner {
+        return values.unbuilt()
+    }
     var owner_type = owner.type_of_an_instance()
     var receiver = Model.AttributeModel("owner", "Spite.FunctionValue", owner_type, null, false)
     return HighIntermediaryRepresentation.Values.AttributeRead(target, receiver)
