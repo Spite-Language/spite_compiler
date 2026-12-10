@@ -573,6 +573,14 @@ builds the `crash`, the guard's failure, and the site and identity a crash is re
 program that prints a crash's report and the parts of the failed condition it shows. A caller outside names the entry:
 `statements.function_body_of`.
 
+### The waiting functions are built in the order they were asked for
+
+`Context.need` appends a function to `context.waiting` once; `Builder.build_the_waiting_functions` walks that list
+from the front with an index, building each in the order it was asked for (what it asks for goes on the end and is
+reached in the same walk), and clears the list once the walk reaches its end. Taking each one off the front instead
+moved every function still waiting, once per function built: on a program of 7,200 files that was 69% of a
+20-minute check (spite_compiler#812).
+
 ### An else-if chain is built in a loop
 
 An `else if` is an else branch holding one `if`, so built by nested calls each link would deepen the stack by
