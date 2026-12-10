@@ -1,11 +1,19 @@
 # ../../../HOT_RELOAD.md#a-compile-server-translates-a-changed-body-alone
 
-var command_line = CommandLine()
 var gathering = Diagnostics.Gathering()
+var fixes = Fixes()
 var clock = Clock()
 var program = Program()
+
+var command_line = CommandLine()
 var holds_the_program = false
 var listening_port_now = 0
+var refused_at_the_start = ""
+var proved_at_the_start_in: Long = 0
+var kept_build_mark = ""
+var resting = false
+var rests = 0
+
 var _first_port = 47300
 var _ports_tried = 40
 
@@ -24,6 +32,9 @@ func serve() {
     var launch = Launch(command_line)
     fallback not launch.is_stopped(id)
     launch.watch_the_program_for(id)
+    gathering.serves = true
+    fixes.go_on_after_a_fix()
+    fixes.leave_a_changed_file_to_the_next_reload()
     command_line.flags["reload_at"] = "0"
     command_line.reloads = true
     var outputs = Outputs(command_line)
@@ -36,12 +47,15 @@ func serve() {
         var lowering = LowIntermediaryRepresentation(kept, counts_memory)
         var whole = lowering.run()
         quick.keep_the_routines(whole)
+        var kept_build = KeptBuild(command_line)
+        kept_build_mark = kept_build.mark_of_the_running_build()
     }
     var server = Tcp.Server()
     var port = listening_port(server)
     fallback port > 0
     listening_port_now = port
     launch.write_the_port(port, id)
+    tell_what_was_proved_at_the_start(quick, launch)
     var keeps_serving = true
     while keeps_serving and not launch.is_stopped(id) {
         var connection = server.accept()
@@ -51,6 +65,43 @@ func serve() {
     }
     server.close()
     launch.forget_the_port(id)
+}
+
+# ../../../HOT_RELOAD.md#a-development-build-proves-after-the-program-starts
+func judged_at_the_start(proofs: Proofs, high: HighIntermediaryRepresentation.HighProgram, quick: QuickReload): String {
+    var started = clock.now()
+    gathering.goes_on = true
+    proofs.run_the_judges(high)
+    gathering.goes_on = false
+    fixes.run()
+    var found = gathering.problems.filter(is_a_refusal)
+    var text = quick.checks.listed_and_forgotten(found)
+    var finished = clock.now()
+    var spent = finished - started
+    proved_at_the_start_in = spent.total('milliseconds')
+    return text
+}
+
+func is_a_refusal(problem: Diagnostics.Problem): Boolean {
+    return not problem.is_note and not problem.is_fix
+}
+
+# ../../../HOT_RELOAD.md#a-development-build-proves-after-the-program-starts
+func tell_what_was_proved_at_the_start(quick: QuickReload, launch: Launch) {
+    fallback holds_the_program
+    var log_path = command_line.beside_the_executable("compile_server.log")
+    if refused_at_the_start.is_empty() {
+        launch.append_a_line(log_path, "proved after the start in {proved_at_the_start_in} ms: nothing refused")
+        return
+    }
+    launch.append_a_line(
+        log_path,
+        "proved after the start in {proved_at_the_start_in} ms: refused\n{refused_at_the_start}",
+    )
+    quick.refusals_after_the_swap = refused_at_the_start
+    launch.tell_the_console(
+        "spite: the proofs after the start refuse the program now running (a save that fixes it clears this):\n{refused_at_the_start}",
+    )
 }
 
 func listening_port(server: Tcp.Server): Integer {
@@ -92,9 +143,10 @@ func kept_program(outputs: Outputs, quick: QuickReload): HighIntermediaryReprese
     var built = building.run()
     quick.keep(built)
     gathering.goes_on = true
-    var proven = proofs.run(built)
+    var proven = proofs.run_what_the_translation_reads(built)
     gathering.goes_on = false
     fallback not gathering.has_found_something()
+    refused_at_the_start = judged_at_the_start(proofs, proven, quick)
     var high_passes = HighOptimizationPasses()
     return high_passes.run(proven)
 }
@@ -115,9 +167,12 @@ func answers(connection: Tcp.Connection, quick: QuickReload): Boolean {
         write_every_line(connection, elsewhere)
         return true
     }
+    var asking = words[0]
+    if asking == "ended" or asking == "quiet" or asking == "take" {
+        return answered_about_its_rest(connection, quick, words)
+    }
     var address = words[1]
     crash address
-    var asking = words[0]
     var marker = command_line.beside_the_executable("compile_server_answering")
     if asking == "program" and ended_answering(marker, address) {
         launch.remove_a_file(marker)
@@ -125,9 +180,65 @@ func answers(connection: Tcp.Connection, quick: QuickReload): Boolean {
     }
     launch.write_a_file(marker, address)
     quick.takes_the_line = words.count() > 2 and words[2] == "typed"
+    gathering.answers_a_question = true
     var goes_on = answered_the_question(connection, quick, words, address)
+    gathering.answers_a_question = false
     launch.remove_a_file(marker)
     return goes_on
+}
+
+# ../../../HOT_RELOAD.md#a-program-started-again-reuses-its-compile-server
+func answered_about_its_rest(connection: Tcp.Connection, quick: QuickReload, words: List<String>): Boolean {
+    var launch = Launch(command_line)
+    var log_path = command_line.beside_the_executable("compile_server.log")
+    var asking = words[0]
+    var keeps_the_build = holds_the_program and quick.keeps_the_build and not kept_build_mark.is_empty()
+    if asking == "ended" {
+        if not resting and not keeps_the_build {
+            launch.append_a_line(log_path, "ended with its program: it holds other code than the kept build")
+            return ends(connection, launch)
+        }
+        if not resting {
+            resting = true
+            rests = rests + 1
+            quick.forget_the_typed_lines()
+            launch.append_a_line(
+                log_path,
+                "resting {rests} after its program ended: the next run of the same build takes it",
+            )
+        }
+        var told_rest = ["resting {rests}"]
+        write_every_line(connection, told_rest)
+        return true
+    }
+    var said = ""
+    if words.count() > 1 {
+        said = words[1]
+    }
+    if asking == "quiet" and resting and said == rests.to_string() {
+        launch.append_a_line(log_path, "ended after a quiet while with no program (rest {rests})")
+        return ends(connection, launch)
+    }
+    if asking == "take" and resting and keeps_the_build and said == kept_build_mark {
+        resting = false
+        launch.append_a_line(log_path, "taken by a run of the same build after rest {rests}")
+        var taken = ["taken"]
+        write_every_line(connection, taken)
+        return true
+    }
+    var busy = ["busy"]
+    write_every_line(connection, busy)
+    return true
+}
+
+func ends(connection: Tcp.Connection, launch: Launch): Boolean {
+    var id = command_line.flags["compile_server"]
+    crash id
+    var stop_path = launch.stop_path_of(id)
+    launch.write_a_file(stop_path, id)
+    var ending = ["ending"]
+    write_every_line(connection, ending)
+    return false
 }
 
 # ../../../HOT_RELOAD.md#a-question-that-ends-the-server-is-answered-in-full
@@ -179,6 +290,7 @@ func answered_the_question(
     }
     var started = clock.now()
     var told = quick.answered(address)
+    quick.note_what_the_answer_changed()
     var finished = clock.now()
     var spent = finished - started
     var took = spent.total('milliseconds')
@@ -189,6 +301,11 @@ func answered_the_question(
     var said = told.join(" | ")
     var log_path = command_line.beside_the_executable("compile_server.log")
     launch.append_a_line(log_path, "answered {first} in {took} ms at {address} for the {asking}: {said}")
+    if quick.stops_the_answer(told) {
+        told.append("end")
+        write_every_line(connection, told)
+        return true
+    }
     if not quick.answers_in_full(told) {
         var translated = quick.rebuilt_keys.join(", ")
         launch.append_a_line(log_path, "translated {translated}")
@@ -208,7 +325,7 @@ func answered_the_question(
         return answered_in_full(connection, address, reason)
     }
     var checks_the_line = asking == "program" and quick.takes_the_line
-    if checks_the_line and not quick.checked_after_the_swap().is_empty() {
+    if checks_the_line and not quick.checks.checked_the_line(quick.high, quick.typed_path).is_empty() {
         return answered_in_full(connection, address, "the checks refuse the typed line")
     }
     if asking == "program" and goes_on and not quick_call.answer.is_empty() {
@@ -224,7 +341,8 @@ func answered_the_question(
         index = index + 1
     }
     connection.close()
-    if goes_on and not checks_the_line {
+    var checks_wait = not quick.answered_unchanged or quick.checks.checks_were_stopped
+    if goes_on and checks_wait {
         tell_the_checks_after_the_swap(quick, launch, log_path)
     }
     return goes_on
@@ -307,11 +425,11 @@ func write_every_line(connection: Tcp.Connection, lines: List<String>) {
 # ../../../HOT_RELOAD.md#the-checks-run-after-the-swap
 func tell_the_checks_after_the_swap(quick: QuickReload, launch: Launch, log_path: String) {
     var started = clock.now()
-    var refusals = quick.checked_after_the_swap()
+    var refusals = quick.checks.checked_after_the_swap(quick.high)
     var finished = clock.now()
     var spent = finished - started
     var took = spent.total('milliseconds')
-    if quick.checks_were_stopped {
+    if quick.checks.checks_were_stopped {
         launch.append_a_line(
             log_path,
             "checks after the swap stopped after {took} ms for a newer answer; they run again after it",
@@ -319,7 +437,10 @@ func tell_the_checks_after_the_swap(quick: QuickReload, launch: Launch, log_path
         return
     }
     if refusals.is_empty() {
-        launch.append_a_line(log_path, "checked after the swap in {took} ms ({quick.checks_spent}): nothing refused")
+        launch.append_a_line(
+            log_path,
+            "checked after the swap in {took} ms ({quick.checks.checks_spent}): nothing refused",
+        )
         if not quick.refusals_after_the_swap.is_empty() {
             quick.refusals_after_the_swap = ""
             launch.tell_the_console("spite: the checks after the swap pass again")

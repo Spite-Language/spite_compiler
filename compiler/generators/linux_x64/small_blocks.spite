@@ -22,9 +22,18 @@ var thread_slots = "78 14 00 00"
 var freed_mark = "5B 5B 5B 5B 5B 5B 5B 5B"
 var live_tag = 1527775232
 var table_lock_label = -1
+var walks = false
+var large_label = -1
+var large_lock_label = -1
+var chunk_header = "60"
+var large_header = "10"
 var tracked_allocating = -1
 var tracked_freeing = -1
 var filling_routine = -1
+var data_fixups: List<Generators.X64.Fixup>
+var import_fixups: List<Generators.X64.Fixup>
+var unwind: UnwindTables
+
 var _largest_inlined_size: Long = 120
 var _largest_tagged_class = 65535
 var _jump_if_below_opcode = 130
@@ -40,9 +49,8 @@ var _call_room = 40
 var _kept_room = 56
 var _sweeping_room = 120
 var _breakpoint = 204
-var data_fixups: List<Generators.X64.Fixup>
-var import_fixups: List<Generators.X64.Fixup>
-var unwind: UnwindTables
+var _walked_chunk_header = "70"
+var _walked_large_header = "20"
 
 func SmallBlocks(
     starting_encoder: Generators.X64.Encoder,
@@ -61,6 +69,11 @@ func SmallBlocks(
 func emit_the_routines(starting_stop_routine: Integer) {
     stop_routine = starting_stop_routine
     threaded = program.uses_threads
+    walks = program.walks_the_blocks
+    if walks {
+        chunk_header = _walked_chunk_header
+        large_header = _walked_large_header
+    }
     program.lowered_functions.each(note_a_function)
     if allocates {
         lay_out_the_state()
@@ -147,7 +160,7 @@ func name_the_allocation(class_id: Integer) {
         encoder.dword(class_id)
         return
     }
-    fallback program.tags_classes
+    fallback program.tags_classes or walks
     crash class_id <= _largest_tagged_class
     code("66 C7 40 FE")
     encoder.byte(class_id % 256)
@@ -183,21 +196,40 @@ func call_routine(routine: Integer) {
 }
 
 func lay_out_the_state() {
+    if walks {
+        lay_out_the_walked_state()
+    }
     if threaded {
         slot_label = zeroed_label(8)
         program.name_state(slot_label, "blocks.slot")
-        table_label = zeroed_label(8 * most_states)
-        program.name_state(table_label, "blocks.table")
-        count_label = zeroed_label(8)
-        program.name_state(count_label, "blocks.count")
+        if not walks {
+            table_label = zeroed_label(8 * most_states)
+            program.name_state(table_label, "blocks.table")
+            count_label = zeroed_label(8)
+            program.name_state(count_label, "blocks.count")
+        }
         pool_label = zeroed_label(8)
         program.name_state(pool_label, "blocks.pool")
         lock_label = zeroed_label(8)
         program.name_state(lock_label, "blocks.lock")
-    } else {
+    } else if not walks {
         state_label = zeroed_label(state_size)
         program.name_state(state_label, "blocks.state")
     }
+}
+
+# ../../../OPTIMIZATIONS.md#a-hot-reload-build-finds-its-objects-in-the-allocators-chunks
+func lay_out_the_walked_state() {
+    state_label = program.blocks_state_label
+    table_label = program.blocks_table_label
+    count_label = program.blocks_count_label
+    large_label = program.blocks_large_label
+    var state_room = program.data[state_label]
+    var table_room = program.data[table_label]
+    crash state_room and table_room
+    crash state_room.count() == state_size and table_room.count() == 8 * most_states
+    large_lock_label = zeroed_label(8)
+    program.name_state(large_lock_label, "blocks.large_lock")
 }
 
 func zeroed_label(size: Integer): Integer {
@@ -303,19 +335,11 @@ func find_the_state() {
 }
 
 func take_the_lock() {
-    var spinning = encoder.position()
-    code("B8 01 00 00 00")
-    at_label("48 87 05", lock_label)
-    code("48 85 C0")
-    var taken = encoder.jump_if(_jump_if_equal_opcode)
-    code("F3 90")
-    back(spinning)
-    land(taken)
+    take_a_lock(lock_label)
 }
 
 func give_the_lock_back() {
-    code("31 C0")
-    at_label("48 89 05", lock_label)
+    give_a_lock_back(lock_label)
 }
 
 func emit_the_making_routine() {
@@ -413,18 +437,27 @@ func emit_the_allocating_routine() {
     call_import("VirtualAlloc")
     code("48 8B 54 24 28 4C 8B 5C 24 30 48 85 C0")
     var no_chunk = encoder.jump_if(_jump_if_equal_opcode)
-    code("4C 8D 40 60 4D 89 43 08 4C 8D 80 00 00 01 00 4D 89 43 10")
+    if walks {
+        list_the_new_chunk()
+    }
+    code("4C 8D 40 {chunk_header} 4D 89 43 08 4C 8D 80 00 00 01 00 4D 89 43 10")
     code("49 81 43 28 00 00 01 00 49 81 43 30 00 00 01 00")
     back(carving)
     land(large)
     sweep_before_a_large_block("48 81 F9 00 00 10 00", "48 89 C8")
     code("48 89 4C 24 20")
     call_import("GetProcessHeap")
-    code("48 89 C1 BA 08 00 00 00 4C 8B 44 24 20 49 83 C0 10")
+    code("48 89 C1 BA 08 00 00 00 4C 8B 44 24 20 49 83 C0 {large_header}")
     call_import("HeapAlloc")
     code("48 85 C0")
     var no_large = encoder.jump_if(_jump_if_equal_opcode)
-    code("C7 40 08 00 00 30 5B 48 83 C0 10")
+    if walks {
+        list_the_new_large_block()
+        code("C7 40 18 00 00 30 5B")
+    } else {
+        code("C7 40 08 00 00 30 5B")
+    }
+    code("48 83 C0 {large_header}")
     leave()
     land(too_large)
     land(no_chunk)
@@ -436,6 +469,67 @@ func emit_the_allocating_routine() {
         stop("the program wrote memory after freeing it")
     }
     described_from(allocating_routine, _kept_room)
+}
+
+# ../../../OPTIMIZATIONS.md#a-hot-reload-build-finds-its-objects-in-the-allocators-chunks
+func list_the_new_chunk() {
+    code("4D 8B 83 48 04 00 00 4C 89 40 60 4D 85 C0 74 04 49 89 40 68 49 89 83 48 04 00 00")
+}
+
+# ../../../OPTIMIZATIONS.md#a-hot-reload-build-finds-its-objects-in-the-allocators-chunks
+func list_the_new_large_block() {
+    code("48 89 44 24 28")
+    take_a_lock(large_lock_label)
+    code("48 8B 44 24 28")
+    at_label("48 8B 15", large_label)
+    code("48 89 10 48 C7 40 08 00 00 00 00 48 85 D2 74 04 48 89 42 08")
+    at_label("48 89 05", large_label)
+    give_a_lock_back(large_lock_label)
+    code("48 8B 44 24 28")
+}
+
+# ../../../OPTIMIZATIONS.md#a-hot-reload-build-finds-its-objects-in-the-allocators-chunks
+func unlist_a_large_block() {
+    code("48 89 4C 24 20")
+    take_a_lock(large_lock_label)
+    code("48 8B 4C 24 20 48 8B 51 E0 4C 8B 41 E8 4D 85 C0")
+    var has_previous = encoder.jump_if(_jump_if_not_equal_opcode)
+    at_label("48 89 15", large_label)
+    var linked = encoder.jump()
+    land(has_previous)
+    code("49 89 10")
+    land(linked)
+    code("48 85 D2 74 04 4C 89 42 08")
+    give_a_lock_back(large_lock_label)
+    code("48 8B 4C 24 20")
+}
+
+# ../../../OPTIMIZATIONS.md#a-hot-reload-build-finds-its-objects-in-the-allocators-chunks
+func unlist_a_given_back_chunk() {
+    code("48 8B 51 60 4C 8B 41 68 4D 85 C0")
+    var has_previous = encoder.jump_if(_jump_if_not_equal_opcode)
+    code("49 89 93 48 04 00 00")
+    var linked = encoder.jump()
+    land(has_previous)
+    code("49 89 50 60")
+    land(linked)
+    code("48 85 D2 74 04 4C 89 42 68")
+}
+
+func take_a_lock(label: Integer) {
+    var spinning = encoder.position()
+    code("B8 01 00 00 00")
+    at_label("48 87 05", label)
+    code("48 85 C0")
+    var taken = encoder.jump_if(_jump_if_equal_opcode)
+    code("F3 90")
+    back(spinning)
+    land(taken)
+}
+
+func give_a_lock_back(label: Integer) {
+    code("31 C0")
+    at_label("48 89 05", label)
 }
 
 # ../../../OPTIMIZATIONS.md#a-block-written-after-its-free-stops-a-memory-counting-build
@@ -539,13 +633,17 @@ func keep_the_blocks_of_chunks_in_use() {
     var class_done = encoder.jump_if(_jump_if_equal_opcode)
     code("48 89 44 24 60 48 8B 10 48 89 54 24 70 48 8D 48 F8 48 81 E1 00 00 FF FF 4C 8B 01 49 83 F8 FF")
     var released = encoder.jump_if(_jump_if_equal_opcode)
-    code("4C 8B 49 08 49 29 C9 49 83 E9 60 4C 03 41 10 4D 39 C8")
+    code("4C 8B 49 08 49 29 C9 49 83 E9 {chunk_header} 4C 03 41 10 4D 39 C8")
     var stays = encoder.jump_if(_jump_if_not_equal_opcode)
     code("48 3B 4C 24 28")
     var carving_here = encoder.jump_if(_jump_if_equal_opcode)
     code("48 C7 01 FF FF FF FF 4C 8B 44 24 20 4C 89 41 08 48 89 4C 24 20")
     var marked = encoder.jump()
     land(stays)
+    var keeps_its_pages = -1
+    if walks {
+        keeps_its_pages = encoder.jump()
+    }
     code("48 3B 4C 24 28")
     var current = encoder.jump_if(_jump_if_equal_opcode)
     code("48 8B 54 24 60 48 83 EA 08 48 C1 EA 0C 48 83 E2 0F 48 85 D2")
@@ -560,6 +658,9 @@ func keep_the_blocks_of_chunks_in_use() {
     land(last_is_first)
     land(carving_here)
     land(current)
+    if keeps_its_pages >= 0 {
+        land(keeps_its_pages)
+    }
     code("48 8B 44 24 60 48 8B 4C 24 68 48 89 01 48 89 44 24 68 48 8B 44 24 70")
     back(each_block)
     land(first_free)
@@ -625,7 +726,11 @@ func give_back_the_chunks_all_free() {
     var each_chunk = encoder.position()
     code("48 85 C0")
     var all_given = encoder.jump_if(_jump_if_equal_opcode)
-    code("48 89 C1 48 8B 50 08 48 89 54 24 20 31 D2 41 B8 00 80 00 00")
+    code("48 89 C1 48 8B 50 08 48 89 54 24 20")
+    if walks {
+        unlist_a_given_back_chunk()
+    }
+    code("31 D2 41 B8 00 80 00 00")
     call_import("VirtualFree")
     code("4C 8B 5C 24 40 49 81 6B 30 00 00 01 00 48 8B 44 24 20")
     back(each_chunk)
@@ -659,19 +764,11 @@ func fill_the_fresh_bytes(zeroed_bytes: Integer) {
 }
 
 func take_the_table_lock() {
-    var spinning = encoder.position()
-    code("B8 01 00 00 00")
-    at_label("48 87 05", table_lock_label)
-    code("48 85 C0")
-    var taken = encoder.jump_if(_jump_if_equal_opcode)
-    code("F3 90")
-    back(spinning)
-    land(taken)
+    take_a_lock(table_lock_label)
 }
 
 func give_the_table_lock_back() {
-    code("31 C0")
-    at_label("48 89 05", table_lock_label)
+    give_a_lock_back(table_lock_label)
 }
 
 func emit_the_tracked_allocating_routine() {
@@ -844,9 +941,13 @@ func emit_the_freeing_routine() {
     var not_large = encoder.jump_if(_jump_if_not_equal_opcode)
     code("31 C0")
     call_routine(sweeping_routine)
-    code("C7 41 F8 00 00 40 5B 48 89 4C 24 20")
+    code("C7 41 F8 00 00 40 5B")
+    if walks {
+        unlist_a_large_block()
+    }
+    code("48 89 4C 24 20")
     call_import("GetProcessHeap")
-    code("48 89 C1 31 D2 4C 8B 44 24 20 49 83 E8 10")
+    code("48 89 C1 31 D2 4C 8B 44 24 20 49 83 E8 {large_header}")
     call_import("HeapFree")
     back(done)
     land(not_large)
@@ -890,6 +991,9 @@ func emit_the_resizing_routine() {
     call_routine(allocating_routine)
     code("48 85 C0")
     var no_room = encoder.jump_if(_jump_if_equal_opcode)
+    if walks {
+        code("48 8B 4C 24 20 0F B7 51 FE 66 89 50 FE")
+    }
     code("48 8B 4C 24 20 4C 8B 44 24 28 45 31 C9")
     var copying = encoder.position()
     code("4E 8B 14 09 4E 89 14 08 49 83 C1 08 4D 39 C1")
@@ -901,12 +1005,18 @@ func emit_the_resizing_routine() {
     land(large)
     sweep_before_a_large_block("48 81 FA 00 00 10 00", "48 89 D0")
     code("48 89 4C 24 20 48 89 54 24 28")
+    if walks {
+        take_a_lock(large_lock_label)
+    }
     call_import("GetProcessHeap")
-    code("48 89 C1 BA 08 00 00 00 4C 8B 44 24 20 49 83 E8 10 4C 8B 4C 24 28 49 83 C1 10")
+    code("48 89 C1 BA 08 00 00 00 4C 8B 44 24 20 49 83 E8 {large_header} 4C 8B 4C 24 28 49 83 C1 {large_header}")
     call_import("HeapReAlloc")
+    if walks {
+        list_the_moved_large_block()
+    }
     code("48 85 C0")
     var no_large = encoder.jump_if(_jump_if_equal_opcode)
-    code("48 83 C0 10")
+    code("48 83 C0 {large_header}")
     leave()
     land(too_large)
     land(no_room)
@@ -916,6 +1026,24 @@ func emit_the_resizing_routine() {
     land(not_held)
     stop("the program resized memory it freed or never allocated")
     described_from(kept, _kept_room)
+}
+
+# ../../../OPTIMIZATIONS.md#a-hot-reload-build-finds-its-objects-in-the-allocators-chunks
+func list_the_moved_large_block() {
+    code("48 85 C0")
+    var failed = encoder.jump_if(_jump_if_equal_opcode)
+    code("48 8B 10 4C 8B 40 08 4D 85 C0")
+    var has_previous = encoder.jump_if(_jump_if_not_equal_opcode)
+    at_label("48 89 05", large_label)
+    var linked = encoder.jump()
+    land(has_previous)
+    code("49 89 00")
+    land(linked)
+    code("48 85 D2 74 04 48 89 42 08")
+    land(failed)
+    code("48 89 44 24 30")
+    give_a_lock_back(large_lock_label)
+    code("48 8B 44 24 30")
 }
 
 func emit_the_releasing_routine() {
@@ -992,7 +1120,7 @@ func find_the_state_inline(no_state: List<Integer>) {
 
 # ../../../OPTIMIZATIONS.md#the-allocators-tag-carries-the-class-number
 func forget_the_class() {
-    fallback program.tags_classes
+    fallback program.tags_classes or walks
     code("66 C7 41 FE 00 00")
 }
 

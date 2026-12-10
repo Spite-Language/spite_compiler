@@ -31,6 +31,19 @@ Of the 92 proofs the old compiler made, 41 are built, 31 are partly built and 20
 2026-10-24, with what was built since). Where a proof is partly built and what is missing could let a wrong program through, the section says
 **fails silently**: that is a D244 bug and its issue is labelled `urgency: silent` and comes first.
 
+## A development build proves after the program starts
+
+A proof that only judges (it records no fact a later stage reads) is registered with `Proofs.register_a_judge`:
+`rules_after_building`, `switch_cover`, `vector_fit`, `every_attribute_is_read`, `every_preload_is_read` and
+`narrowings_fit`. `--check`, a release build, and every compile a reload runs check them all, in their order
+(`Proofs.run`). A build that starts a development program (`--hot-reload`, `--repl`, `--repl-port`, not a reload's
+own compile: `Inspection.starts_a_development_program`) runs only the others (`run_unless_judged_later`), so the program
+starts without waiting for the judges. The compile server checks the judges on the program it holds, once it has
+built it (`Server.judged_at_the_start`), and what they refuse is printed on the program's console, as the checks after
+a swap are (D4439). Every other proof records something the translation reads (presence, ranges, sites, setup lists,
+lists in the frame, compile-time facts, literal dictionaries, folded crashes, what a reload changed), so it stays
+in the build.
+
 ## What the builder records for the proofs
 
 The builder decides what each piece of code is (the type of every read, which branch of a decided condition is
@@ -443,7 +456,11 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   own model of objects; it stops, and the value stays the run-time `T?` it is declared, at anything only a run can do:
   a foreign call other than `strtod`/`strtof` of `ucrtbase.dll`, a singleton, a write through a `this` it did not
   make, a function value, a reflected class, a `stop`, an arithmetic that would halt or overflow, a read past a
-  buffer, or more than 1 000 000 steps for one literal (20 000 000 for the program). A local holding a literal is not
+  buffer, or more than 1 000 000 steps for one literal (20 000 000 for all the literals in the program's own
+  classes). A literal in a library class, the standard library's own or one the compiler writes there (a reflected
+  class's `source_files` and `source_directories` paths, in `Spite.Class._fill`), counts only its own 1 000 000, so
+  how many literals the program has and how long its folder's paths are never leave one unproven, which no program
+  could narrow (spite_compiler#798). A local holding a literal is not
   a literal, an interpolated text is not one, and neither is text joined with `+`. A check of one such value is the
   "already narrowed" error of the next section.
 - **Lives in**: `proofs/literal_conversions` (run first of all by `proven_present`, so its facts feed the rest;
@@ -1866,6 +1883,26 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   tests/back_reference_made_together_other_way, tests/back_reference_made_together_leaving,
   tests/back_reference_made_together_linked_elsewhere, tests/back_reference_constructor_keeps_this.
 
+### The back-reference study finds a store by its ends
+
+- **Status**: built (D4240 to confirm).
+- **Rule**: the back-reference study above gives the same facts however many stores a function gathers; finding the
+  stores that answer one store costs about what those answers cost, not a pass over every store the function holds.
+- **How**: three questions of that study pair one store with others: the stores that link back to it (`x.a = y`
+  beside `y.f = x`, `link_back`), the earlier stores that close a pair through one attribute
+  (`note_the_closing_slots`), and whether a summary or a reading's folded stores already hold a store
+  (`is_new_in`). Each was a pass over every store of the function for every store, so a function whose calls
+  expand into many stores paid their square: the compiler's own source spent about 35 s there, which a `--check`
+  pays once anything asks whether an attribute holds no count while building (a deep copy through a table does,
+  spite_compiler#653's `--desugar`), and every `--build` pays at layout. Each question now looks its stores up by
+  their ends: a function's stores by holder and value, the earlier stores by holder, attribute and value, a
+  summary's and a reading's folded stores by holder, attribute and value. Every store found is checked with the
+  same comparison as before, and each list keeps the order its stores were written in, so the links, closing slots
+  and summaries come out the same and in the same order.
+- **Why it is the same answer**: a store the lookup leaves out has other ends than the ones asked for, so the old
+  comparison was false for it; a store it finds is compared as before; and the stores of one key are visited in the
+  order the old pass met them, so every link, slot and summary entry is noted in the same order.
+
 ### Children that never outlive their owner point back without a count
 
 - **Status**: built (#26, Mortaro 2026-11-18, D2598; reach D2601 to D2604 to confirm).
@@ -2373,12 +2410,15 @@ refuses nothing (D1781).
   another list or a dictionary and reading it back join two places into one family, and the items of joined lists
   are joined too. A family is used only as a set when it is searched (`contains`, `index_of`, or a
   [search loop](OPTIMIZATIONS.md#a-search-loop-over-such-a-list-is-one-lookup)), when no call writes it but `append`
-  (any other function of `List` that writes, and any the proof does not name, marks the family written; `==`, the
+  and `truncate` (any other function of `List` that writes, and any the proof does not name, marks the family written; `==`, the
   `equals` a list or a dictionary is given, only reads both), when none
-  of its lists reaches code the proof does not follow (a foreign call, a function value, a call through a `type`, a
-  conversion into a union or a shape, an answer one of those hands back, or the receiver of a function taken as a
-  value: each taints the family, and the items of a tainted list are tainted too), and when its items are `String`s
-  or whole numbers. The functions of `List` and `Dictionary` themselves are not walked: a call of one is judged by its
+  of its lists reaches code the proof does not follow (a foreign call, a function value, a call through a `type` that
+  some class fills with something other than a function the program builds, a conversion into a union or a shape,
+  an answer one of those hands back, or the receiver of a function taken as a value: each taints the family, and the
+  items of a tainted list are tainted too), and when its items are `String`s or whole numbers. A call through a
+  `type` whose every filler is a class with that member as a function the program builds is followed like a call of
+  each of them: its arguments join each filler's parameters and its answer joins their answers (the compiler's own
+  `Outputs.Generator`, filled by both generators, hands the reload its declared keys this way). The functions of `List` and `Dictionary` themselves are not walked: a call of one is judged by its
   name. Where a list was made does not matter: a list made elsewhere holds no index yet and is searched item by item
   until its searches index it.
   A family is never a set when code that may run at once with other code searches it, appends to it or walks it
@@ -2404,8 +2444,9 @@ refuses nothing (D1781).
   work, a frame loop, a band of `list.each_f()`, a starter until its join, a `drop`, a function value, and what a
   band reaches only through a block that ends the program, which its proof does not study.
 - **Buys**: [a list used as a set keeps a hash index](OPTIMIZATIONS.md#a-list-used-as-a-set-keeps-a-hash-index): it
-  marks each `contains`, `index_of` and `append` of the family (`Call.is_on_a_set`) and each search loop over it
-  (`While.searches_a_set`).
+  marks each `contains`, `index_of`, `append` and `truncate` of the family (`Call.is_on_a_set`) and each search loop
+  over it (`While.searches_a_set`). A `truncate` writes the index like a search does, so code run at once that
+  truncates the family keeps it plain too (D4271).
 - **Falls back**: the list as written, searched item by item; nothing is refused.
 - **Lives in**: the proof `proofs/set_lists`, registered among the high passes through `HighOptimizationPasses.Proving`
   right before `indexed_lists`, which acts on its marks; a search loop's shape is
@@ -2416,7 +2457,10 @@ refuses nothing (D1781).
   `append` it studied by the lists it saw there (`Call.receiver_made_in_a_band`, `Call.receiver_not_made_in_a_band`,
   `Owned.Writes.keep_the_set_calls`) once the loop is banded.
 - **Checked by**: tests/lists_used_as_sets (a 100,000-item set answers `contains` about as fast as a 1,000-item one,
-  and a list that stops being a set keeps its answers), tests/set_searched_in_bands (a set every band searches
+  and a list that stops being a set keeps its answers), tests/a_list_handed_through_a_type_keeps_its_index (a list handed
+  through a `type` two classes fill is searched as fast as one handed straight to a class),
+  tests/a_shortened_list_keeps_its_index (a set that is truncated is searched as fast as a small one, and answers
+  the same after the truncate), tests/set_searched_in_bands (a set every band searches
   keeps its plain `contains` and answers the same every run), tests/set_private_to_a_band (a set each pass of a
   band makes keeps its index, read from the high representation), tests/set_shared_between_bands (a set made
   before the loop and searched by every band keeps its plain `contains`).
@@ -3009,7 +3053,8 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
 - **Rule**: following every attribute of every singleton through the objects those attributes make, a path back to
   the start is refused when a class on its circle reads, while it is made, an attribute that closes the circle
   ([classes_and_files.md](../spite_documentation/classes_and_files.md#singletons)). An attribute whose default
-  constructs its class links to it: "binds" for a singleton, "makes" for an ordinary object. The links are grouped
+  constructs its class links to it, and so does a literal its class is made from (`var place: Path = "home"`, a text,
+  number, list or dictionary literal): "binds" for a singleton, "makes" for an ordinary object. The links are grouped
   into circles (`model/binding_circles.spite`, the strongly connected classes of `CallCycles`); a class reads a link
   when its name (or `this.` name) is written in a default, a constructor, or a function of the class they reach by
   name, a local of the same name counted too. A refused circle has a singleton on it, told from the last singleton
@@ -3025,7 +3070,8 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
 - **Lives in**: `validators/name_resolution/singleton_circle`, `model/binding_circles.spite`,
   `low_intermediary_representation/lowering/singletons.spite`.
 - **Checked by**: conformance/singleton_circle, conformance/singleton_circle_through_an_object;
-  tests/singleton_circle, tests/singletons_bind_each_other.
+  tests/singleton_circle, tests/singletons_bind_each_other,
+  tests/a_singleton_made_through_a_literal_conversion_binds_in_a_circle.
 
 ### Objects that make each other in a circle are an error
 

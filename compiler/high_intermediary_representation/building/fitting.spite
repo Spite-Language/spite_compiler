@@ -116,14 +116,6 @@ func fitted(value: Compiler.Value, wanted: Model.Type): Compiler.Value {
         var function_object = function_object_of(value)
         return fitted(function_object, wanted)
     }
-    var is_a_library = given.kind == 'object' and given.name == "DynamicLibrary" and not given.is_nullable
-    if wanted.kind == 'shape' and is_a_library {
-        var described = DescribedLibraries(context, values)
-        var filler = described.filler_object(value)
-        if filler {
-            return fitted(filler, wanted)
-        }
-    }
     if wanted.kind == 'shape' and given.kind != 'shape' {
         var null_meets_a_present_shape = given.is_nullable and not wanted.is_nullable
         if null_meets_a_present_shape {
@@ -209,7 +201,21 @@ func can_be_converted(given: Model.Type, wanted: Model.Type): Boolean {
     var shown_wanted = context.shown(wanted)
     var is_generic = shown_given.contains("<") or shown_wanted.contains("<")
     var is_internal = given.name.starts_with("Spite.") or wanted.name.starts_with("Spite.")
+    if is_generic and not given.is_nullable and declares_a_generic_conversion(given, wanted) {
+        return true
+    }
     return given_kind and wanted_kind and not given.is_nullable and not is_generic and not is_internal
+}
+
+func declares_a_generic_conversion(given: Model.Type, wanted: Model.Type): Boolean {
+    fallback wanted.kind == 'object'
+    var wanted_present = wanted.present()
+    var target = context.class_of(wanted_present)
+    var conversion = target.conversion_from(given)
+    if conversion {
+        return true
+    }
+    return false
 }
 
 # ../../../../spite_documentation/values_and_types.md#numeric-types-and-the-casting-rule
@@ -270,6 +276,14 @@ func converted_by_a_conversion(value: Compiler.Value, wanted: Model.Type): Compi
     given.append(value)
     var called_conversion = HighIntermediaryRepresentation.Values.Call(conversion, receiver, given, "", "")
     note_a_literal_conversion(value, called_conversion, wanted)
+    var crossing = ForeignCrossing(context, values)
+    var source_class = crossing.c_class_of(value.value_type)
+    var target_class = crossing.c_class_of(target_type)
+    var crosses_a_c_class = source_class or target_class
+    if crosses_a_c_class and not wanted.is_nullable {
+        var present = HighIntermediaryRepresentation.Values.Conversion(target_type, 'proven', called_conversion, "")
+        return fitted(present, wanted)
+    }
     return fitted(called_conversion, wanted)
 }
 
@@ -648,17 +662,70 @@ func fits_as_a_class(shape: Model.ShapeModel, given: Model.Type, shown: String) 
     while index < shape.members.count() {
         var member = shape.members[index]
         if member.is_an_attribute {
-            var attribute = filler.attribute_named(member.name)
-            rule_answer = rule.check_an_attribute(context, shown, shape.name, member.name, attribute)
-            context.tell(rule_answer)
-            crash attribute
-            judge_an_attribute_type(attribute, member, shape, shown)
+            meet_an_attribute_member(filler, member, shape, shown)
         } else {
             need_a_filling_function(filler, member, shown, shape)
         }
         index = index + 1
     }
+    need_the_type_walks(filler, shape)
     judging_ends()
+}
+
+# ../../../../spite_documentation/values_and_types.md#what-fits-a-type
+func meet_an_attribute_member(
+    filler: Model.ClassModel,
+    member: Model.FunctionModel,
+    shape: Model.ShapeModel,
+    shown: String,
+) {
+    var attribute = filler.attribute_named(member.name)
+    var getter = getter_meeting(filler, member, attribute)
+    if getter {
+        meet_with_a_getter(getter, member, shape, shown)
+        return
+    }
+    var rule = Validators.HighIntermediaryRepresentation.ShapeFit.Validator()
+    var rule_answer = rule.check_an_attribute(context, shown, shape.name, member.name, attribute)
+    context.tell(rule_answer)
+    if not attribute {
+        values.go_on_past_a_mistake()
+        return
+    }
+    judge_an_attribute_type(attribute, member, shape, shown)
+}
+
+# ../../../../spite_documentation/values_and_types.md#what-fits-a-type
+func getter_meeting(
+    filler: Model.ClassModel,
+    member: Model.FunctionModel,
+    attribute: Model.AttributeModel?,
+): Model.FunctionModel? {
+    fallback not attribute
+    var names = Model.AccessorNames()
+    var getter_name = names.getter_of(member.name)
+    var getter = filler.function_named(getter_name)
+    fallback getter and getter.parameters.is_empty() and getter.answer
+    return getter
+}
+
+# ../../../../spite_documentation/values_and_types.md#what-fits-a-type
+func meet_with_a_getter(
+    getter: Model.FunctionModel,
+    member: Model.FunctionModel,
+    shape: Model.ShapeModel,
+    shown: String,
+) {
+    context.need(getter)
+    fallback is_a_written_member(member)
+    var wanted = type_the_member_holds(member)
+    fallback wanted
+    crash getter.answer
+    var answered: Model.Type = getter.answer
+    var rule = Validators.HighIntermediaryRepresentation.ShapeFit.Validator()
+    var rule_answer = rule.check_a_getter_type(context, shown, shape.name, getter.name, answered, wanted, this)
+    context.tell(rule_answer)
+    fill_a_held_type(answered, wanted)
 }
 
 # ../../../PROOFS.md#a-value-fits-a-type
@@ -695,6 +762,20 @@ func written_as_json_when_asked(filler: Model.ClassModel, shape: Model.ShapeMode
     }
 }
 
+# ../../../../spite_documentation/metaprogramming.md#a-walk-over-a-value-held-as-a-type
+func need_the_type_walks(filler: Model.ClassModel, shape: Model.ShapeModel) {
+    var walks = context.type_walks[shape.key]
+    fallback walks
+    var walking = WalkedLists(context, values)
+    var index = 0
+    while index < walks.count() {
+        var walk = walks[index]
+        var function = walking.type_walk_of(filler, walk.name)
+        context.need(function)
+        index = index + 1
+    }
+}
+
 func need_a_filling_function(
     filler: Model.ClassModel,
     member: Model.FunctionModel,
@@ -721,7 +802,10 @@ func need_a_filling_function(
     var rule = Validators.HighIntermediaryRepresentation.ShapeFit.Validator()
     var rule_answer = rule.check_a_function(context, shown, shape.name, member.name, function)
     context.tell(rule_answer)
-    crash function
+    if not function {
+        values.go_on_past_a_mistake()
+        return
+    }
     judge_the_function_types(function, filler.key, member, shape, shown)
     context.need(function)
 }
@@ -830,6 +914,23 @@ func judge_the_assigned_members(shape: Model.ShapeModel, given: Model.Type, show
         if member.is_a_function_member {
             var rule_answer = rule.check_an_assigned_member(context, shown, shape.name, assigned, attribute)
             context.tell(rule_answer)
+        }
+        if member.is_an_attribute and context.has_a_class(given) {
+            var filler = context.class_of(given)
+            var names = Model.AccessorNames()
+            var getter_name = names.getter_of(assigned)
+            var setter_name = names.setter_of(assigned)
+            var getter = filler.function_named(getter_name)
+            var getter_answer = rule.check_a_write_beside_a_getter(
+                context,
+                shown,
+                shape.name,
+                assigned,
+                attribute,
+                getter,
+                setter_name,
+            )
+            context.tell(getter_answer)
         }
         if attribute {
             judge_an_assigned_attribute_type(attribute, member, shape, shown)
