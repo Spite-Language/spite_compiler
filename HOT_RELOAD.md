@@ -433,6 +433,8 @@ program (0 s)`, then `resolving names`, `building`, `proving`, `cleaning the bui
 reload compares` and `writing the executable` (`Diagnostics.Progress`, spite_compiler#803). A big program's first build
 takes minutes, and without these lines it looks stalled. A `--check`, a plain build, the compile server and the compile
 it runs for a reload print none: a check answers in one report, and a reload's answer is the program's to show.
+On a terminal every line is printed; redirected to a file or a pipe, only the phases entered after the first 5
+seconds are, so a small program's build (and a test that prints the compiler's errors) reads the same each time.
 
 ## A failing answer never ends or restarts the server
 
