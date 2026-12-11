@@ -11,6 +11,11 @@ var _most_callers = 64
 var _most_frames = 257
 var _steps_per_caller = 4
 var _caller_record_size = 16
+var _newest_reload_offset = 8
+var _older_reload_offset = 8
+var _reload_start_offset = 16
+var _reload_end_offset = 24
+var _deepest_frame = 16777216
 var _unwind_information_offset = 8
 var _exception_handler_flag = 8
 var _consolidation_code: Long = 2147483689
@@ -78,9 +83,6 @@ func original_record(record: Integer): Integer {
 
 # ../../../ARCHITECTURE.md#the-unwind-tables
 func callers_of(context: Integer): Integer {
-    if machine.program.hot_reload {
-        return machine.loaded(context, _context_frame_pointer_offset)
-    }
     var chain_size = _most_callers * _caller_record_size
     var chain = machine.room(chain_size)
     var walked = copied_context(context)
@@ -89,12 +91,6 @@ func callers_of(context: Integer): Integer {
 
 # ../../../ARCHITECTURE.md#the-unwind-tables
 func callers_here(): Integer {
-    if machine.program.hot_reload {
-        var frame = machine.writing.new_register()
-        var found = LowIntermediaryRepresentation.Instructions.FrameAddress(frame)
-        machine.writing.emit(found)
-        return frame
-    }
     var chain_size = _most_frames * _caller_record_size
     var chain = machine.allocated(chain_size)
     var walked = captured_context()
@@ -136,12 +132,75 @@ func walked_callers(walked: Integer, chain: Integer, most_callers: Integer): Int
     unwinding.append(nothing)
     machine.call_imported("RtlVirtualUnwind", unwinding)
     machine.closed(described)
-    var leaf = machine.opened_when(unknown)
+    var swapped = is_swapped_in(instruction)
+    var reloaded = machine.both(unknown, swapped)
+    var stepping_out = machine.opened_when(reloaded)
+    step_out_of_swapped_in_code(walked, chain, count, steps, instruction)
+    machine.closed(stepping_out)
+    var in_the_image = machine.is_zero(swapped)
+    var a_leaf = machine.both(unknown, in_the_image)
+    var leaf = machine.opened_when(a_leaf)
     step_out_of_a_leaf(walked, steps)
     machine.closed(leaf)
     machine.step_by(steps, 1)
     machine.loop_back(top, done)
     return chain_of(chain, count)
+}
+
+# ../../../ARCHITECTURE.md#the-unwind-tables
+func is_swapped_in(instruction: Integer): Integer {
+    var swapped = machine.variable(0)
+    var table = machine.data_at(machine.program.place_table)
+    var newest = machine.loaded(table, _newest_reload_offset)
+    var record = machine.kept(newest)
+    var top = machine.loop_top()
+    var more = machine.compared_to('not_equal', record, 0)
+    var done = machine.loop_while(more)
+    var start = machine.loaded(record, _reload_start_offset)
+    var end = machine.loaded(record, _reload_end_offset)
+    var from_the_start = machine.compared('greater_or_equal', instruction, start)
+    var before_the_end = machine.compared('less', instruction, end)
+    var inside = machine.both(from_the_start, before_the_end)
+    var found = machine.opened_when(inside)
+    var yes = machine.constant_of(1)
+    machine.copied(swapped, yes)
+    machine.closed(found)
+    var older = machine.loaded(record, _older_reload_offset)
+    machine.copied(record, older)
+    machine.loop_back(top, done)
+    return swapped
+}
+
+# ../../../ARCHITECTURE.md#the-unwind-tables
+func step_out_of_swapped_in_code(
+    walked: Integer,
+    chain: Integer,
+    count: Integer,
+    steps: Integer,
+    instruction: Integer,
+) {
+    var past_the_fault = machine.compared_to('greater', steps, 0)
+    var recording = machine.opened_when(past_the_fault)
+    record_a_caller(chain, count, instruction)
+    machine.closed(recording)
+    var frame = machine.loaded(walked, _context_frame_pointer_offset)
+    var top = machine.loaded(walked, _context_stack_pointer_offset)
+    var above = machine.compared('greater_or_equal', frame, top)
+    var depth = machine.difference_of(frame, top)
+    var near = machine.compared_to('less', depth, _deepest_frame)
+    var on_the_stack = machine.both(above, near)
+    var stepping = machine.opened_when(on_the_stack)
+    var returned = machine.loaded(frame, 8)
+    var outer_frame = machine.loaded(frame, 0)
+    var popped = machine.plus_number(frame, 16)
+    machine.stored(walked, _context_instruction_pointer_offset, returned)
+    machine.stored(walked, _context_stack_pointer_offset, popped)
+    machine.stored(walked, _context_frame_pointer_offset, outer_frame)
+    machine.closed(stepping)
+    var off_the_stack = machine.is_zero(on_the_stack)
+    var ending = machine.opened_when(off_the_stack)
+    machine.stored_number(walked, _context_instruction_pointer_offset, 0)
+    machine.closed(ending)
 }
 
 func copied_context(context: Integer): Integer {
