@@ -16,7 +16,8 @@ second run, NEW becomes OLD before the third, and so on, so each run restarts af
 is put back as it was at the end. Every process it stops has FOLDER on its command line or is
 one the run started.
 Settings in the environment: TIMEOUT (seconds a run may take, default 900), SETTLE (seconds it keeps sampling once the
-program has answered, so the server's peak is seen, default 10), RUNS (default 2).
+program has answered, so the server's peak is seen, default 10), RUNS (default 2), MEMORY_LIMIT (MB the run's
+processes may hold together before it is stopped; default none). A run also stops when under 3 GB is available.
 """
 import os
 import socket
@@ -34,6 +35,7 @@ typed_lines = [line for line in lines_text.split('\n') if line.strip()]
 timeout = float(os.environ.get('TIMEOUT', '900'))
 settle = float(os.environ.get('SETTLE', '10'))
 runs = int(os.environ.get('RUNS', '2'))
+memory_limit = float(os.environ.get('MEMORY_LIMIT', '0')) * 1024 * 1024
 compiler_path = os.path.normcase(os.path.abspath(compiler))
 build_folder = os.path.normcase(os.path.join(folder, '.spite', 'build'))
 folder_key = os.path.normcase(folder).replace('\\', '/')
@@ -176,12 +178,15 @@ def one_run(number):
     while True:
         now = time.time() - started
         program_alive = False
+        private_now = 0
         for process in ours(root):
             kind = kind_of(process)
             if kind is None:
                 continue
             try:
                 peaks[kind] = max(peaks[kind], peak_of(process))
+                memory = process.memory_info()
+                private_now += getattr(memory, 'private', memory.rss)
             except psutil.Error:
                 continue
             if kind == 'program':
@@ -199,6 +204,9 @@ def one_run(number):
             elif compiler_end is not None and not program_alive and (program_at is not None or 'check' in ' '.join(flags)):
                 first_line = now
                 first_line_text = '(nothing printed: the program or the check ended)'
+            elif port is not None and program_alive and listens(port):
+                first_line = now
+                first_line_text = '(nothing printed: the program listens for typed lines)'
         if first_line is not None and answered_at is None:
             if port is not None and typed_lines and not line_times:
                 waited = 0
@@ -221,7 +229,11 @@ def one_run(number):
         available = psutil.virtual_memory().available
         low = low + 1 if available < 3 * 1024 * megabyte else 0
         if low >= 2:
-            stopped = 'stopped: under 3 GB available'
+            stopped = 'stopped after {:.0f} s: under 3 GB available'.format(now)
+            break
+        if memory_limit and private_now > memory_limit:
+            stopped = 'stopped after {:.0f} s at {:.1f} GB private, over MEMORY_LIMIT'.format(
+                now, private_now / 1024 / megabyte)
             break
         time.sleep(0.1)
     end_the_run(root, run)
