@@ -234,8 +234,8 @@ make a `Customer` and a `List<Line>` makes neither
 The trimmed defaults are decided by the high pass `high_optimization_passes/replaced_defaults`, which records them
 for the lowering.
 
-A build that swaps code (`--hot-reload`, `--repl`) leaves them out too, by the shape of the code alone: no making is
-run to its end, a singleton is never left out, and every attribute counts as read. It asks again on every reload
+A build that swaps code (`--hot-reload`, `--repl`) leaves them out the same way, except that no making leaves out a
+default by what the code after it writes. It asks again on every reload
 ([HOT_RELOAD.md](HOT_RELOAD.md#a-reload-asks-again-which-defaults-a-constructor-leaves-out), spite_compiler#802).
 
 ## A making that runs to its end on what it makes is quiet
@@ -311,7 +311,8 @@ it in 12% less time than before the split, and builds it in 3% less.
 **When it applies:** to an attribute no built function reads or writes, other than the defaults of its own class
 reading it through `this`, whose default is quiet by the rules above and reads only what is left out with it, when
 every default that reads it is left out by that constructor. Its slot stays and holds null, which nothing reads and
-letting go of the object skips.
+letting go of the object skips. A build that swaps code leaves it out too, and a reload that starts
+reading it makes it in every live object first ([HOT_RELOAD.md](HOT_RELOAD.md#a-reload-makes-a-default-it-reads-again)).
 
 **When it does not apply:**
 
@@ -319,7 +320,6 @@ letting go of the object skips.
   included, or a default that stays reading it (for that constructor: another constructor may make it);
 - it is the name of a member of any shape, since a read through a shape or a struct handed to a foreign call does not
   name the class;
-- a build that can be inspected or reloaded, which can read any attribute later;
 - the classes whose layout others rely on (`Buffer`, `String`, `ForeignCallback`, `Spite.*`) and the attributes the
   lowering reads by name.
 

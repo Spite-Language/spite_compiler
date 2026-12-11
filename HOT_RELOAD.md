@@ -437,7 +437,10 @@ as a full compile does, so a question that breaks the quick path still gets the 
 The first build of a `--hot-reload`, `--repl` or `--repl-port` run (and of such a `--build`) prints one line on the
 error stream as it enters each phase, with the seconds since the compile started: `spite --hot-reload: reading the
 program (0 s)`, then `resolving names`, `building`, `proving`, `cleaning the built code`, `lowering`, `noting what a
-reload compares` and `writing the executable` (`Diagnostics.Progress`, spite_compiler#803). A big program's first build
+reload compares` and `writing the executable` (`Diagnostics.Progress`, spite_compiler#803). While it builds, a line
+at most every 10 seconds says how many functions are built, how many wait and the last one built
+(`spite --hot-reload: building, 5120 functions built, 312 waiting, last Game.Hero.update (95 s)`), so a stuck build
+can be told from a slow one, and a build that keeps making new functions shows which (spite_compiler#857). A big program's first build
 takes minutes, and without these lines it looks stalled. A `--check`, a plain build, the compile server and the compile
 it runs for a reload print none: a check answers in one report, and a reload's answer is the program's to show.
 On a terminal every line is printed; redirected to a file or a pipe, only the phases entered after the first 5
@@ -592,12 +595,19 @@ reload writes it as a function the running program lacks. A removed or retyped p
 A build that swaps code leaves out the defaults each constructor replaces
 ([OPTIMIZATIONS.md](OPTIMIZATIONS.md#defaults-the-constructor-replaces-are-never-made)): a naive build that made them
 all made a whole resolver for each of the compiler's helper objects (spite_compiler#802). A development build is
-instant (D4433), so it decides this by a rule on the shape of the code alone, never by a study of the whole program:
-a constructor leaves out a default it writes before anything reads its object, when the default's value is a constant
-or makes an ordinary object (no singleton, no `drop`) whose defaults and constructor, read as written, change
-nothing but that object and never stop the program, and no default that stays reads it. A making is judged by its class's own defaults, never by what another constructor leaves out, so each function's answer is asked once per build and kept, whatever order the constructors come in. The plain build goes
-further (it runs the makings to their end, counts a singleton's first use and asks which attributes anything reads);
-the program behaves the same in both.
+instant (D4433), and a naive program that makes what it never reads is not: it decides this as the plain build does,
+a default only left-out defaults read included ([below](#a-reload-makes-a-default-it-reads-again)). A constructor leaves out a default it writes before anything reads
+its object, when the default's value is a constant or makes an ordinary object (no singleton, no `drop`) whose
+defaults and constructor change nothing but that object and never stop the program, and no default that stays reads
+it. A making that reading as written cannot judge (a list literal appends to the list it makes,
+`var names = ["common", "windows"]`, and the append tells the list's observer) is run to its end on what it makes
+([OPTIMIZATIONS.md](OPTIMIZATIONS.md#a-making-that-runs-to-its-end-on-what-it-makes-is-quiet)); a singleton it
+reaches is never left out, its first use is kept where the default was; and the rounds go on until no constructor
+leaves out more, since a helper's `Context(no_program, no_resolver)` is quiet only once `Context` itself leaves its
+resolver out. Option (b) of D4433, the shape of the code alone in one round, left all three out: `Program()` or a
+list literal in a helper's defaults kept every object that holds the helper whole, and the naive compiler made a whole
+`Context` and resolver for each variable it built, taking over 170 s for a test it had built in 37 (spite_compiler#854).
+The program behaves the same in both builds.
 
 What a constructor leaves out rests on the bodies of the classes its defaults make, so every quick answer asks the
 rule again over the kept program with the rebuilt functions in place (`QuickReload.keeps_the_left_out_defaults`,
@@ -605,6 +615,22 @@ a few milliseconds). The defaults each constructor runs instead (`<constructor>$
 answer and swapped when their code changed. When a constructor now leaves out other defaults, it is lowered again
 too if it was rebuilt; when it was not, or when the set of constructors that leave defaults out changes (the code
 that makes their objects calls the other defaults), the answer is `full`.
+
+## A reload makes a default it reads again
+
+A build that swaps code also leaves out a default only left-out defaults read
+([OPTIMIZATIONS.md](OPTIMIZATIONS.md#a-default-only-left-out-defaults-read-is-never-made)): a helper's
+`var no_program = Model.ProgramModel()`, read only by the `Context(no_program, no_resolver)` its constructor replaces,
+is never made, and its slot holds null. Without it the naive compiler made a `ProgramModel` and a resolver for each
+helper it made and compiled console_error in 67-72 s where hr9's took 34 s; with it, 35 s (spite_compiler#854). Which attributes
+anything reads is studied once over the whole program (`HighProgram.read_attributes`); a quick answer adds what its
+rebuilt functions read and asks the rule again, so a reload costs what it rebuilds.
+
+The manifest lists each attribute left out this way (`unread <Class.attribute>`). When a reload or a typed line reads
+one of them, it is no longer left out: the reload lowers `<Class>._attribute_defaults$reload_fill` with that
+attribute's default, as for [a new attribute](#a-reload-moves-objects-to-new-attributes), and `_reload_settle` makes
+it in every live object of the class before the new code runs, so the code that now reads it finds what the plain
+build would have made.
 
 ## The studies read only the rebuilt functions again
 
