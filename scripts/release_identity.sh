@@ -31,6 +31,7 @@ done
 here=$(cd "$(dirname "$0")/.." && pwd)
 spec=$(cd "$here/../spite_spec" && pwd) || exit 2
 library=$(cd "$here/../spite_standard_library" && pwd) || exit 2
+documentation=$(cd "$here/../spite_documentation" && pwd) || exit 2
 old=$(cd "$(dirname "$old")" && pwd)/$(basename "$old")
 new=$(cd "$(dirname "$new")" && pwd)/$(basename "$new")
 folder=${RELEASE_IDENTITY_FOLDER:-$here/.spite/release_identity}
@@ -38,11 +39,11 @@ rm -rf "${folder:?}"
 mkdir -p "$folder/copies" "$folder/built" "$folder/results"
 export old new library folder
 
-# copy_fresh SOURCE COPY: COPY becomes SOURCE without its .spite folders
+# copy_fresh SOURCE COPY: COPY becomes SOURCE without its .spite and .git folders
 copy_fresh() {
     rm -rf "${2:?}"
     mkdir -p "$2"
-    tar -C "$1" --exclude=.spite -cf - . | tar -C "$2" -xf -
+    tar -C "$1" --exclude=.spite --exclude=.git -cf - . | tar -C "$2" -xf -
 }
 
 # build_with WHICH NAME PROJECT FLAGS...: builds PROJECT with compiler WHICH (old or new), keeps .spite/build in built/WHICH/NAME
@@ -130,11 +131,12 @@ export spec
 if [ "$with_compiler" = 1 ]; then
     echo "building the compiler with both"
     statuses=""
-    # the compiler preloads ../../spite_standard_library, so the copy keeps the repositories side by side
+    # the compiler preloads ../../spite_standard_library and its comments link to this repository's pages and to
+    # ../spite_documentation, so the copy keeps the repositories side by side
     for which in old new; do
-        copy_fresh "$here/compiler" "$folder/copies/repositories/spite_compiler/compiler"
-        copy_fresh "$here/spite" "$folder/copies/repositories/spite_compiler/spite"
+        copy_fresh "$here" "$folder/copies/repositories/spite_compiler"
         copy_fresh "$library" "$folder/copies/repositories/spite_standard_library"
+        copy_fresh "$documentation" "$folder/copies/repositories/spite_documentation"
         build_with "$which" compiler "$folder/copies/repositories/spite_compiler/compiler" --build \
             "--standard-library-path=$folder/copies/repositories/spite_standard_library"
         statuses="$statuses $?"
