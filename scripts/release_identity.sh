@@ -6,7 +6,8 @@
 # and how many are identical; leaves 1 when any differs.
 #
 # - Each program is built in a fresh copy of its folder, the same folder for both compilers, so paths written into a
-#   build are the same. The copy holds the test's flags.txt flags plus --build, and the library is
+#   build are the same, inside a copy of the repositories as they sit side by side (spite_spec/tests/<name>, the
+#   library, spite_documentation), so the links in comments resolve. The copy holds the test's flags.txt flags plus --build, and the library is
 #   ../spite_standard_library (unless the flags name their own).
 # - A test whose flags say --check builds nothing and is left out. One that neither compiler builds is counted apart.
 # - --tests=<prefix>,... keeps the tests whose folder name starts with one of the prefixes; --no-compiler leaves the
@@ -36,8 +37,10 @@ old=$(cd "$(dirname "$old")" && pwd)/$(basename "$old")
 new=$(cd "$(dirname "$new")" && pwd)/$(basename "$new")
 folder=${RELEASE_IDENTITY_FOLDER:-$here/.spite/release_identity}
 rm -rf "${folder:?}"
-mkdir -p "$folder/copies" "$folder/built" "$folder/results"
-export old new library folder
+# every copy sits where the runner's would, beside the library and spite_documentation its comments link to
+repositories=$folder/repositories
+mkdir -p "$repositories/spite_spec/tests" "$folder/built" "$folder/results"
+export old new folder repositories
 
 # copy_fresh SOURCE COPY: COPY becomes SOURCE without its .spite and .git folders
 copy_fresh() {
@@ -97,7 +100,7 @@ compare() {
 one_test() {
     local name=$1
     local source=$spec/tests/$name
-    local copy=$folder/copies/$name
+    local copy=$repositories/spite_spec/tests/$name
     local flags=""
     if [ -f "$source/flags.txt" ]; then
         flags=$(tr -d '\r' < "$source/flags.txt")
@@ -105,7 +108,7 @@ one_test() {
     case " $flags " in
         *" --check"*) echo "left out: --check" > "$folder/results/$name"; return ;;
     esac
-    local library_flag="--standard-library-path=$library"
+    local library_flag="--standard-library-path=$repositories/spite_standard_library"
     case " $flags " in
         *"--standard-library-path"*) library_flag="" ;;
     esac
@@ -127,21 +130,21 @@ one_test() {
 }
 export -f copy_fresh build_with compare one_test
 export spec
+copy_fresh "$library" "$repositories/spite_standard_library"
+copy_fresh "$documentation" "$repositories/spite_documentation"
 
 if [ "$with_compiler" = 1 ]; then
     echo "building the compiler with both"
     statuses=""
     # the compiler preloads ../../spite_standard_library and its comments link to this repository's pages and to
-    # ../spite_documentation, so the copy keeps the repositories side by side
+    # ../spite_documentation
     for which in old new; do
-        copy_fresh "$here" "$folder/copies/repositories/spite_compiler"
-        copy_fresh "$library" "$folder/copies/repositories/spite_standard_library"
-        copy_fresh "$documentation" "$folder/copies/repositories/spite_documentation"
-        build_with "$which" compiler "$folder/copies/repositories/spite_compiler/compiler" --build \
-            "--standard-library-path=$folder/copies/repositories/spite_standard_library"
+        copy_fresh "$here" "$repositories/spite_compiler"
+        build_with "$which" compiler "$repositories/spite_compiler/compiler" --build \
+            "--standard-library-path=$repositories/spite_standard_library"
         statuses="$statuses $?"
     done
-    rm -rf "${folder:?}/copies/repositories"
+    rm -rf "${repositories:?}/spite_compiler"
     # shellcheck disable=SC2086
     compare compiler compiler $statuses
     mv "$folder/results/compiler" "$folder/compiler_result"
