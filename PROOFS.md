@@ -121,6 +121,21 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   conformance/while_and_item_written_in_the_body, conformance/while_and_call_in_the_body,
   conformance/while_and_write_through_another_object.
 
+### A chain of `or` reads each left side once
+
+- **Status**: built (batch bq1, spite_compiler#850), for [Every side of an `and` narrows](#every-side-of-an-and-narrows).
+- **Rule**: the right side of each link of `a or b or c ...` sees the opposite of everything to its left, and those
+  facts are the facts of the link below plus the opposite of that link's own right side. The builder remembers the
+  facts it read for the last left side (`Context.negated_reading`) and a link whose left side is that one takes them
+  instead of reading the whole chain again, so a chain of n links is read in n steps, not n squared: the 32768-link
+  `or` of tests/a_function_of_more_than_32768_blocks_is_built read its left sides again at every link.
+- **Falls back**: read again from the source when anything could differ: the facts were read into a state that
+  already held some, the scope's innermost narrowings changed, or a path was rechecked since.
+- **Lives in**: `building/negated_reading.spite`, `statements.spite` (`read_the_negated_left`,
+  `remember_a_negated_reading`), `operators.spite` (`right_condition_of`).
+- **Checked by**: tests/a_function_of_more_than_32768_blocks_is_built (its time), tests/leaving_or_narrows,
+  conformance/while_or_proves_nothing.
+
 ### An `if` that leaves proves the rest
 
 - **Status**: built.
