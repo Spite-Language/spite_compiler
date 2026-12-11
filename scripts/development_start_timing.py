@@ -9,7 +9,7 @@ Starts `COMPILER FLAGS...` in FOLDER twice (RUNS, default 2) and prints, for eac
   server (a process with --compile-server on its command line) and of the program (a process run from FOLDER's
   .spite/build);
 - with LINES (lines joined by a newline, or empty), the seconds each typed line took to be answered: the run then has
-  --repl-port=<a free port> added, and the lines are sent once the port listens.
+  --repl-port=<a free port, the same in every run> added, and the lines are sent once the port listens.
 CHANGE says what happens before every run after the first: empty (nothing), `touch<TAB>FILE` (FILE's modified time
 is set to now, its bytes unchanged) or `edit<TAB>FILE<TAB>OLD<TAB>NEW` (the first OLD in FILE becomes NEW before the
 second run, NEW becomes OLD before the third, and so on, so each run restarts after a one-file edit); an edited file
@@ -90,6 +90,8 @@ def ours(root):
     return list(found.values())
 
 
+# one port for every run: a kept build is kept only for the same flags
+repl_port = free_port()
 this_and_its_callers = {os.getpid()} | {parent.pid for parent in psutil.Process().parents()}
 
 
@@ -156,7 +158,7 @@ def one_run(number):
     run_flags = list(flags)
     port = None
     if typed_lines:
-        port = free_port()
+        port = repl_port
         run_flags.append('--repl-port={}'.format(port))
     output_path = os.path.join(folder, '.spite', 'timing_run_{}.out'.format(number))
     errors_path = os.path.join(folder, '.spite', 'timing_run_{}.err'.format(number))
