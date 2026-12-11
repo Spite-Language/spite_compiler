@@ -262,11 +262,11 @@ Each target has a script that measures it, so a step can show its number. Times 
 | a new small program on a warm Slop cache: entry running | 37 s (Slop hot_reload_check) | under 3 s, under 1 GB | `scripts/development_start_timing.sh` on a fresh copy of a small Slop program, time to the program's first output line |
 | the 7,000-file game, first start, warm engine and library cache | never finishes (15 GB guard) | under 60 s, under 6 GB | the same script on a KalForever copy, `play_narootuh --hot-reload` |
 | the same game, second start, nothing changed | (kept build) | under 5 s, under 3 GB | the same, run twice |
-| restart after a one-file edit (one body) | a full build | under 5 s on the game, under 2 s on Theseus | the script with one file touched between runs |
-| a typed line | 6-8 s; 110 s after a rest (#855) | under 0.5 s | the REPL harness (`hloop.sh`), `1 + 1` and a call of a program function |
-| `--check`, unchanged program | 12 s on Slop; 45+ min on the game (#853) | under 2 s on the game | `--check` twice |
-| `--check` after a one-file edit | as above | under 3 s on the game | `--check`, touch a body, `--check` |
-| errors after a typed line with a mistake | (full compile) | under 0.3 s | the REPL harness with a wrong line |
+| restart after a one-file edit (one body) | a full build | under 5 s on the game, under 2 s on Theseus | the script with `edit <file> <old> <new>` (one body changed between runs) |
+| a typed line | 6-8 s; 110 s after a rest (#855) | under 0.5 s | the script with `line <text>`: `1 + 1` and a call of a program function |
+| `--check`, unchanged program | 12 s on Slop; 45+ min on the game (#853) | under 2 s on the game | the script with `-- --check` (two runs) |
+| `--check` after a one-file edit | as above | under 3 s on the game | the script with `edit ...` and `-- --check` |
+| errors after a typed line with a mistake | (full compile) | under 0.3 s | the script with a wrong `line` |
 | a release build | unchanged | unchanged bytes; time lower by the front end's share when the cache is warm | the identity check (section 9) |
 
 The game's cold first start is the one target the cache alone cannot meet: about 300k reached functions at 0.4 ms
@@ -424,14 +424,17 @@ The read also found inconsistencies the plan removes by construction: `split_cla
 ### What a reviewer checks after each step
 
 1. **Release identity.** The installed compiler and the step's compiler build the compiler itself and every suite
-   program with `--build`; the executables are compared byte for byte (`scripts/release_identity.sh`). A step that
+   program with `--build`; the executables and their `.functions` are compared byte for byte
+   (`scripts/release_identity.sh <old> <new>`). A step that
    must change names (step 5) says so and compares behaviour instead, once.
 2. **Same answers in both builds.** A suite list of programs that print reflection, `Class.instances`, walks,
    singletons and their making order, crash reports, and refusals is run in a release build and a development
-   build; the outputs must be equal (`runner --both`).
+   build; the outputs must be equal (`runner --both`, whose list is `spite_spec/runner/same_in_both_builds.txt`).
 3. **No stage names the mode.** `scripts/no_mode_in_stages.sh` counts tests of `Inspection.`, `hot_reload`, `repl`,
-   `development`, `swaps`, `holds`, `translates_alone` outside `build_plan/` and `command_line/`. The count may only
-   go down; it starts at 228 and ends at 0.
+   `development`, `swaps`, `holds`, `translates_alone` and the names the stages hold the mode in, outside
+   `build_plan/` and `command_line/` (its header has the rule). The count may only go down; by the script's rule it
+   starts at 260 (the appendix's 228 plus the predicates wrapping `Inspection` and lines the read missed) and ends
+   at 0.
 4. **Cache on equals cache off.** Each check above runs once with an empty cache and once with a warm one.
 
 ## 10. Steps
@@ -442,8 +445,8 @@ that delivers each is named here. Issue texts for filing are in work/batch_dc1_e
 
 | step | what | needs | parallel with | timing check | delivers |
 |---|---|---|---|---|---|
-| 1 | Guard rails: `release_identity.sh`, `runner --both` with its first programs, `no_mode_in_stages.sh` (228), `development_start_timing.sh`, per-stage timings and function counts | - | 2a, 3 | baseline numbers for every target in section 6 | the checks every later step uses |
-| 2a | `build_plan/`: the plan decides once; pass and proof lists per plan; groups A and B's pass and proof skips leave the passes | 1 | 3, 4 | none slower | count 228 down by about 60 |
+| 1 | Guard rails: `release_identity.sh`, `runner --both` with its first programs, `no_mode_in_stages.sh` (260), `development_start_timing.sh`, per-stage timings and function counts | - | 2a, 3 | baseline numbers for every target in section 6 | the checks every later step uses |
+| 2a | `build_plan/`: the plan decides once; pass and proof lists per plan; groups A and B's pass and proof skips leave the passes | 1 | 3, 4 | none slower | count 260 down by about 60 |
 | 2b | layout, emitter and allocation implementations behind contracts (`packed`/`movable`, `direct`/`slotted`, `registers`/`frame_slots`) | 2a | 2c, 3, 5 | none slower | count down by about 50 |
 | 2c | `development/`: session wiring, live hooks out of the desugarer, reloader setup, reload plan's outputs and proofs | 2a | 2b, 3, 5 | none slower | count to 0 with 2b |
 | 3 | `cache/` store and the file entry (parse plus per-file desugar), used by every plan | 1 | 2a-2c, 4 | reading time of Slop and of the game, cold and warm | part of #693 (cache passes between builds), #695 begun (proven equal: check 4) |
