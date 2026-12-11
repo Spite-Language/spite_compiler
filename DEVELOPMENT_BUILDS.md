@@ -200,7 +200,8 @@ errors and fixes are told the same way. `--build`, `--check`, Linux and release 
 calls, function addresses and thread starts the lowering found:
 
 - the compiler's own functions (names starting with `_`, which the routines call and which run while the program
-  ends), the fault reports (`Spite.Fault.`), the first-call answer, the deferred and freeing functions and what runs
+  ends), the fault reports (`Spite.Fault.`), the reloader (`Spite.ReloadPoint`, `Spite.HotReload`) and its check
+  point, the first-call answer, the deferred and freeing functions and what runs
   before the entry;
 - what `_start` calls before it starts the reload point, since no first call can be answered before then;
 - the last session's start profile (`<program>/.spite/start_profile`: the functions first-called in the first

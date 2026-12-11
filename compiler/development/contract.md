@@ -7,7 +7,7 @@ code any build of the same plan writes.
 
 - `link.spite`: `Development.Link(low)` notes, for every lowered function, what it calls, takes the address of and
   starts a thread on (`callees`). `run(profile, reloader_start, buildable)` writes whole the compiler's own functions,
-  the fault reports, the first-call answer, what runs before the entry and what `_start` calls before the reload
+  the fault reports, the reloader (`Spite.ReloadPoint`, `Spite.HotReload`) with its check point, the first-call answer, what runs before the entry and what `_start` calls before the reload
   point starts, with the start profile's functions and everything they reach; every other function the server can
   build again is listed in `compiled_on_first_call`.
 
