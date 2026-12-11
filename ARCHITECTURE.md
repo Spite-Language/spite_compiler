@@ -985,10 +985,14 @@ uses as root (the standard library, a loaded package or folder, anything outside
 beside it), and `SymbolTable.is_never_rewritten` holds for it, so nothing is fixed, formatted or renamed there and what
 has one fix stays the validator's error, as in the library. A file other programs may load too (`FolderMap.is_shared`,
 the `spite/` beside the program included) is also never judged by this program's reach (#711):
-`KeptCopies.may_change_under` counts a call between the narrowing and the read that reaches code another program
-supplies (`Assignments.may_reach_another_programs_code`: a call through a function value, a foreign call, a wait, each
-marked as calling the node `$another_program`), and `proves_a_check_of_a_proven_value` asks no presence fact (they are
-this program's), so the copy and the check stay with no error.
+`KeptCopies.may_change_under` counts every call between the narrowing and the read, and a read through a getter, since
+what a call reaches (the classes a `type` hands it, a function value, a drop) depends on the program loading the file
+(#809), and `proves_a_check_of_a_proven_value` asks no presence fact (they are this program's), so the copy and the
+check stay with no error and a shared file is judged the same whoever loads it.
+
+A `load` nothing names is removed (`validators/mapping/unneeded_load`) by the mentions in `SymbolTable.mentioned_from`;
+`Symbols.LoadedMentions` scans every file of every loaded folder nothing read yet before the fix runs, so a name in a
+file the program never reaches keeps the load `--check` needs for it (#808).
 
 A bare name resolves in the file's own namespace, then `Spite`, then the other roots (#720, `SymbolTable.files_named`);
 the program's root is reached only from its own files (`may_reach_into`), so a package's `Function` is never the

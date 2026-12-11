@@ -13,6 +13,7 @@ The classes of the program, read a class at a time as names ask for them.
 - `live_watches.spite`: after every class is read, the watcher lists of spite_compiler#675 (D2755): the classes whose attributes a live piece reads get a hidden `Observer<String>` their setters tell, and each piece its watching functions.
 - `live_holds.spite`: for `live_watches.spite`, the pieces that read through a local (roots starting with `%`, D4500): the call after each line giving the local a value that listens to what it holds while the piece runs, the letting go at the start of each run, and the hearing that runs the piece again.
 - `repetition.spite` and `repeated_declarations.spite`: the unions and types two classes declare alike.
+- `loaded_mentions.spite`: before the unneeded-load fix, scans every file of every loaded folder nothing read yet for the names it writes, so a `load` stays while any file `--check` checks names it (spite_compiler#808).
 
 `SymbolTable.read_the_standard_library()` adds the folder of the system compiled for, from the library
 `command_line` chose (`Mapping.StandardLibrary`), as the first root after the program's, before the entry is read.
