@@ -17,8 +17,9 @@ The step from a file's text to its tree, once per class file.
   (`is_markup`). `StandingBraces` marks, right after parsing, a one-line `{value}` at the top of a constructor that
   writes tags (`is_a_brace`), which the printer keeps and the desugar attaches; `SourceLines` tells
   `Diagnostics.GeneratedLines` the source line of each generated line of a live piece, where an error is shown.
-  `TakenSites` writes what a tag outside a constructor does to take back its last object while a piece runs, and
-  `TakingClasses` the text of the two classes it asks (`Spite.Taking`, `Spite.Taken<T>`). `HeldReads` keeps, while
+  `TakenSites` writes what a tag outside a constructor does to take back its last object while a piece runs; the two
+  classes it asks, `Spite.Taking` and `Spite.Taken<T>`, are library code (`spite_standard_library/common/spite/`),
+  named as the formatter writes them (`taking_class`, `taken_class`, chosen by `Symbols.Desugaring`). `HeldReads` keeps, while
   `LivePieces` reads a called function, its parameters and the locals it makes itself, so a member of any other local
   is followed by what the local holds (root `%<function>:<name>`, D4500); `ReloadMembers` writes the members a hot
   reload build listens and reassembles with.
