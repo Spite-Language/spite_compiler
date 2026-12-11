@@ -130,13 +130,16 @@ export spec
 if [ "$with_compiler" = 1 ]; then
     echo "building the compiler with both"
     statuses=""
+    # the compiler preloads ../../spite_standard_library, so the copy keeps the repositories side by side
     for which in old new; do
-        copy_fresh "$here/compiler" "$folder/copies/compiler/compiler"
-        copy_fresh "$here/spite" "$folder/copies/compiler/spite"
-        build_with "$which" compiler "$folder/copies/compiler/compiler" --build "--standard-library-path=$library"
+        copy_fresh "$here/compiler" "$folder/copies/repositories/spite_compiler/compiler"
+        copy_fresh "$here/spite" "$folder/copies/repositories/spite_compiler/spite"
+        copy_fresh "$library" "$folder/copies/repositories/spite_standard_library"
+        build_with "$which" compiler "$folder/copies/repositories/spite_compiler/compiler" --build \
+            "--standard-library-path=$folder/copies/repositories/spite_standard_library"
         statuses="$statuses $?"
     done
-    rm -rf "${folder:?}/copies/compiler"
+    rm -rf "${folder:?}/copies/repositories"
     # shellcheck disable=SC2086
     compare compiler compiler $statuses
     mv "$folder/results/compiler" "$folder/compiler_result"
