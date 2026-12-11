@@ -556,8 +556,8 @@ When building a changed body or a typed line hands a class to a `type` that neve
 moved: a typed `names[0]` shows a `String` through the session's `_loop.shown_value(Console.Debuggable)`), the
 functions that call through that type were lowered with a dispatch over the classes it held. The server counts each
 type's classes before it builds (`GrownTypes.count_the_fillers`), and when a type grew it lowers again, beside the
-rebuilt functions, every built function whose printed code calls through it (`dispatches_again`,
-`asks_a_grown_shape`: the printed text names `<type>.<member>`); their built code is unchanged, so no study runs
+rebuilt functions, every built function that calls through it (`dispatches_again`, `asks_a_grown_shape`: a
+`ShapeCall` on that type among its values, read from the representation, spite_compiler#842); their built code is unchanged, so no study runs
 for them. A type with an attribute among its members is answered `full`, since its attributes may be laid out
 for the classes it held.
 
