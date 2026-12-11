@@ -594,7 +594,7 @@ A build that swaps code leaves out the defaults each constructor replaces
 ([OPTIMIZATIONS.md](OPTIMIZATIONS.md#defaults-the-constructor-replaces-are-never-made)): a naive build that made them
 all made a whole resolver for each of the compiler's helper objects (spite_compiler#802). A development build is
 instant (D4433), and a naive program that makes what it never reads is not: it decides this as the plain build does,
-with no study of which attributes anything reads. A constructor leaves out a default it writes before anything reads
+a default only left-out defaults read included ([below](#a-reload-makes-a-default-it-reads-again)). A constructor leaves out a default it writes before anything reads
 its object, when the default's value is a constant or makes an ordinary object (no singleton, no `drop`) whose
 defaults and constructor change nothing but that object and never stop the program, and no default that stays reads
 it. A making that reading as written cannot judge (a list literal appends to the list it makes,
@@ -613,6 +613,22 @@ a few milliseconds). The defaults each constructor runs instead (`<constructor>$
 answer and swapped when their code changed. When a constructor now leaves out other defaults, it is lowered again
 too if it was rebuilt; when it was not, or when the set of constructors that leave defaults out changes (the code
 that makes their objects calls the other defaults), the answer is `full`.
+
+## A reload makes a default it reads again
+
+A build that swaps code also leaves out a default only left-out defaults read
+([OPTIMIZATIONS.md](OPTIMIZATIONS.md#a-default-only-left-out-defaults-read-is-never-made)): a helper's
+`var no_program = Model.ProgramModel()`, read only by the `Context(no_program, no_resolver)` its constructor replaces,
+is never made, and its slot holds null. Without it the naive compiler made a `ProgramModel` and a resolver for each
+helper it made and compiled console_error in 67-72 s where hr9's took 34 s; with it, 35 s (spite_compiler#854). Which attributes
+anything reads is studied once over the whole program (`HighProgram.read_attributes`); a quick answer adds what its
+rebuilt functions read and asks the rule again, so a reload costs what it rebuilds.
+
+The manifest lists each attribute left out this way (`unread <Class.attribute>`). When a reload or a typed line reads
+one of them, it is no longer left out: the reload lowers `<Class>._attribute_defaults$reload_fill` with that
+attribute's default, as for [a new attribute](#a-reload-moves-objects-to-new-attributes), and `_reload_settle` makes
+it in every live object of the class before the new code runs, so the code that now reads it finds what the plain
+build would have made.
 
 ## The studies read only the rebuilt functions again
 

@@ -7,13 +7,13 @@
 #   bash scripts/naive_compiler_is_quick.sh
 #
 # COMPILER names the compiler that builds the naive one (default .spite/spite.exe), LIMIT the most seconds
-# console_error may take (default 90: over 170 s before #854, 70 s after it on a loaded machine, where hr9's naive compiler took 34 s). Exits 1 when a check fails.
+# console_error may take (default 50: over 170 s before #854, 35 s after it on a loaded machine, where hr9's naive compiler took 34 s). Exits 1 when a check fails.
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
 parent="$(cd "$here/.." && pwd)"
 compiler="${COMPILER:-$here/.spite/spite.exe}"
-limit="${LIMIT:-90}"
+limit="${LIMIT:-50}"
 work="$here/.spite/naive_check"
 library="$(cygpath -m "$parent/spite_standard_library")"
 failed=0
