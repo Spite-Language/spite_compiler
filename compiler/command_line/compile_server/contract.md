@@ -12,4 +12,6 @@ A development start goes through the server (`../../../DEVELOPMENT_BUILDS.md#how
 starts the batch whose first line runs the server with `--writes-the-start` and waits for `<name>.development_start`
 or `<name>.development_start_ended`; `server.spite` then writes the executable with most bodies left to their first
 call, and `first_calls.spite` answers a function's first call (`first <room> <start> id=<id>`) with a reload library
-holding it and what it calls, and keeps the start profile.
+holding it and what it calls, and keeps the start profile. It keeps each library by the room address it was asked
+for, and answers `behind` with that library to a process that asks from an address already written (another
+process of the same executable).

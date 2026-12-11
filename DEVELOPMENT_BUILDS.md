@@ -221,6 +221,26 @@ and keeps its manifest. Another thread waits on the lock and then finds the func
 answers `compiled`); the same thread asking again while it holds the lock stops the program. The stub checks the
 slot was written, gives the lock back, puts every register back and jumps to the function's new body.
 
+A program run on its own, not by `spite --hot-reload`, finds no compile server at its first call. It stops at once
+and says it runs only beside its compile server, instead of waiting for one.
+
+### A second process takes the code the first one took
+
+A program can start itself again: the test runner runs each test in a new process of the same executable. That
+process starts with every slot on its stub, while the server's manifest already counts the code the first process
+took as written. Every library lands at a fixed place in the reload room, so the server keeps each library it wrote
+by the room address it was asked for. A question from an address that already holds a library is answered `behind`
+with that library. The process swaps it in without keeping its manifest, since the manifest on disk is already
+newer, and asks again from its next address. In the end, it has taken every library the first process took, in
+the same order. Then it asks like any other process.
+
+### A reload leaves a waiting function waiting
+
+A reload compares lowered code to choose what it writes, and then compares machine code. A waiting function has
+only its stub's machine code, so every waiting function that the reload lowers would look changed. A reload of a
+save or a typed line therefore leaves every waiting function waiting. Its first call takes the code of that moment.
+The `rebuilt` list names only the classes whose running code changed.
+
 ### The kept build is written whole
 
 While the server has answered only first calls, it holds the start's lowering, and writes a first call's functions
