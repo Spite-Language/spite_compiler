@@ -759,17 +759,23 @@ handle writes none of it, and a program that never starts calls in a row has no 
 
 The rest is Spite code. What does not vary with the program is library code: the fault and crash reports
 `Spite.Fault`, the program's settings check `Spite.Settings`, the fallback ring `Spite.Asserts` and the deep copy
-table `Spite.CopyTable` (`spite_standard_library/common/spite/`), read like any library class the first time a program needs one, so a program that never needs one reads none of it. These four are `Symbols.MachineryNames`: a program that names one, reopens one from a `spite/` folder of
+table `Spite.CopyTable` (`spite_standard_library/common/spite/`), read like any library class the first time a program needs one, so a program that never needs one reads none of it. These four and `Spite.Tree` are `Symbols.MachineryNames`: a program that names one, reopens one from a `spite/` folder of
 its own, or names any `Spite.Internal` name is refused, a crash inside one names no values, and the `Spite`
 class's reflected `nested_classes` leave them out. The reloader
-`Spite.HotReload` and the REPL's console `Spite.ReadEvaluatePrintLoop` are library code too (HOT_RELOAD.md). What
-the compiler writes as text, as a generated class under the program's `.spite/build/spite/` with the library's
-rights, is only what varies: `Spite.ReloadPoint` (the build's values for the reloader,
-`high_intermediary_representation/building/reload/source.spite`) and, in a REPL build, `Spite.Session`
-(`building/reload/session.spite`: the entry's members and the session's `var`s; the typed `func`s and line go to
-`typed_lines.spite` beside it, which is checked as the program's own code), and, when a file holds a tag that a
-running piece takes back, `Spite.Taking` and `Spite.Taken<T>` (`abstract_syntax_tree/markup/taking_classes.spite`,
-the same text in every program; D4352).
+`Spite.HotReload` and the REPL's console `Spite.ReadEvaluatePrintLoop` are library code too (HOT_RELOAD.md), and so
+are the classes markup needs: `Spite.Tree` (the type `Placed` of a program's tree), `Spite.Taking` and `Spite.Taken<T>`
+(a tag a running piece takes back) and `Node.remove_children` (how a live block takes its last run's tags out). What
+the compiler writes as text is only what varies with the program (D4445): as a generated class under the program's
+`.spite/build/spite/` with the library's rights, `Spite.ReloadPoint` (the build's values for the reloader,
+`high_intermediary_representation/building/reload/source.spite`, with its value slots `kept_values.spite`) and, in a
+REPL build, `Spite.Session` (`building/reload/session.spite`: the entry's members and the session's `var`s; the typed
+`func`s and line go to `typed_lines.spite` beside it, which is checked as the program's own code); and, inside a
+component's own class, the members markup desugaring adds, named and typed after its pieces. Even there a body that
+is the same for every component calls the library instead of being written out (a watched object's
+`jsx_watch_writes` only subscribes to its `Observer<String>`). A generated attribute holding a singleton (`_taking`,
+`_live_reload`) is marked by the same rule as a written one (`Symbols.SingletonAttributes`, run again after
+desugaring) and placed among the variables holding singletons, so `--final-classes` prints it where and as the
+formatter writes it.
 
 Beside every executable the compiler writes `<name>.functions`: one line per function of the code, its start and
 end as offsets from the start of the code section and its key (`# spite functions 1`, then `start\tend\tkey` in

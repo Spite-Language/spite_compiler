@@ -17,8 +17,9 @@ The step from a file's text to its tree, once per class file.
   (`is_markup`). `StandingBraces` marks, right after parsing, a one-line `{value}` at the top of a constructor that
   writes tags (`is_a_brace`), which the printer keeps and the desugar attaches; `SourceLines` tells
   `Diagnostics.GeneratedLines` the source line of each generated line of a live piece, where an error is shown.
-  `TakenSites` writes what a tag outside a constructor does to take back its last object while a piece runs, and
-  `TakingClasses` the text of the two classes it asks (`Spite.Taking`, `Spite.Taken<T>`).
+  `TakenSites` writes what a tag outside a constructor does to take back its last object while a piece runs; the two
+  classes it asks, `Spite.Taking` and `Spite.Taken<T>`, are library code (`spite_standard_library/common/spite/`),
+  named as the formatter writes them (`taking_class`, `taken_class`, chosen by `Symbols.Desugaring`).
 - `default_guard`, `names`, `unused_names`: what a rule of `validators/abstract_syntax_tree` and its fix, or that rule alone, read in a tree; a rule's folder holds only the rule.
 
 The tree holds what was written and where; it decides no error (the rules of `validators/abstract_syntax_tree` do,
