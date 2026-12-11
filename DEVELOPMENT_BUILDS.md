@@ -220,6 +220,14 @@ and keeps its manifest. Another thread waits on the lock and then finds the func
 answers `compiled`); the same thread asking again while it holds the lock stops the program. The stub checks the
 slot was written, gives the lock back, puts every register back and jumps to the function's new body.
 
+### The kept build is written whole
+
+While the server has answered only first calls, it holds the start's lowering, and writes a first call's functions
+from it instead of lowering them again. When the program ends and the server rests, it writes the whole executable
+from that lowering, every function with its machine code, with its manifest and kept build: the next start of the
+same build runs it at once, as a kept build did before, and asks for nothing. A save or a typed line forgets the
+start's lowering; then a first call lowers its functions again as a save does, and the kept build stays as it is.
+
 ### What waits for the first call
 
 - **Machine code.** Every function starts with `jmp [slot]` already (HOT_RELOAD.md, "The parts"). At start a slot

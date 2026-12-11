@@ -124,6 +124,12 @@ address in no record and past the executable's code names no place instead of th
 the place names them), since `<program>.functions` knows only the executable's code, and `at=` gives
 `reload+0x<offset>` from the start of that record's code.
 
+A record also holds, after where its code ends, the address of its own call table (zero when the program keeps
+none), in the executable's call table's layout with offsets from the record's code: one entry for each call the
+copied functions make. A crash report's `spite.frame` lines read the executable's call table for a return address in
+the executable and the record's for one in a reload library, so a report through code a reload or a first call wrote
+names every frame, as the release build's does (spite_compiler#866).
+
 ## Lines typed at the REPL
 
 A `--repl` build carries the parts above without the watcher (`--repl --hot-reload` adds it): `Spite.ReloadPoint`
@@ -191,6 +197,11 @@ program, then leaves out of the emission every function whose digest equals the 
 runs that code, so only the rest is allocated, emitted and compared. A call into a function left out is resolved
 through the manifest like any call into the running program (`Fixups.fix_a_call` leaves it to the reload library),
 and a function written again whose `$alone` copy the program runs gets that copy written again too.
+
+A development start (DEVELOPMENT_BUILDS.md, "How a start runs today") digests every function too, also those it
+leaves to their first call, and the manifest marks those `waiting <key>`. A reload leaves out a waiting function
+whose digest is unchanged, so it keeps its stub; a first call writes a waiting function whatever its digest
+(`UnchangedFunctions.writes_the_waiting`). A function a reload library writes is no longer waiting.
 
 ## A fix in a build that swaps code goes on in the same run
 
