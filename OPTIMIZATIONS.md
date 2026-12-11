@@ -5711,6 +5711,8 @@ driver first calls `<function>$band<n>$held_alone(start, end, ...)`, which walks
 reachable from it along attributes and list items that can lead to what is written, and asks that each object is
 held exactly once (`_item_held_once`, `_is_held_once`, one load each). Any object held twice runs the whole loop in
 order. Only what can lead to a write is walked: a pass that writes only its blocks never walks the instructions.
+Every class that walk would visit is read before any walk is built, so a loop whose walk would have to follow an
+attribute it cannot walk (a union or a function value) runs in order instead.
 
 **What a program can observe:** the time, and the same output and bytes. A pass that crashes reports its band's
 frames; when several would crash, the one reported may be another than the first in the list's order. Not in
