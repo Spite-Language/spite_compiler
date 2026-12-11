@@ -19,7 +19,7 @@
 # 6c1c2d8e: the design's hand count (228, its appendix) plus the bodies of the predicates that wrap Inspection
 # (is_inspected, is_interactive, flag-presence tests) and lines it missed in the files it names.
 # --list prints every counted line (file:line: text) before the count.
-most=260
+most=190
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 cd "$here/compiler" || exit 2
