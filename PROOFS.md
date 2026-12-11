@@ -2720,7 +2720,10 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
   through a shape, a wait or a handle, recursion, and a function the compiler supplies outside that list. A block
   that only ends the program (a `crash` and its report) is not studied: the pass may halt (D1747).
   A `contains` of a shared list stays a read: [a list used only as a set](#a-list-used-only-as-a-set) keeps no
-  index for a list that code run at once searches, unless the pass made that list itself.
+  index for a list that code run at once searches, unless the pass made that list itself. In a loop over a list's
+  positions the pass may also write its own slot of the walked list, and, for a [walk given a named
+  function](OPTIMIZATIONS.md#a-walk-given-a-named-function-runs-in-bands) that is a `map`, its own slot of the
+  answer list the compiler made just before the loop (`set_at` at the counter): no other code holds that list yet.
 - **Buys**: [bands](OPTIMIZATIONS.md#a-loop-whose-passes-write-only-their-own-item-runs-in-bands) for a pass that
   makes objects, lists and texts per element and writes any attribute of its element.
 - **Missing** (spite_compiler#411): writes through objects the element alone reaches (a run-time walk that every

@@ -5720,6 +5720,46 @@ frames; when several would crash, the one reported may be another than the first
 (`` a loop over the positions of a `List<Shape>` runs in order: it writes into a `List<Integer>` it does not own (in
 `List_of_Integer._reserve`, reached from `Worker.tallied`) ``). Only loops of this shape that weigh enough for bands are listed.
 
+## A walk given a named function runs in bands
+
+`particles.each(settle)`, `particles.each_with_index(place)`, `var energies = particles.map(measured)`,
+`map_with_index`, and the same four on a `Range` (`(0..count - 1).each(show)`) run in bands when the compiler can
+prove the calls independent, by the proof a [loop over a list's positions](#a-loop-over-a-lists-positions-whose-passes-write-only-what-they-alone-reach-runs-in-bands)
+uses. There is no parallel form to write and nothing to declare: the program writes the walk, and when the proof
+fails it runs in order, as written (D184, D1758; spite_compiler#777, #778).
+
+```spite
+var energies = particles.map(measured)
+particles.each(settle)
+```
+
+**What has to hold.** The function passed is named where the walk is written (`measured`, `simulator.measure`),
+not a local holding a function value, and it takes exactly the element (and the index, for the `_with_index`
+forms) and answers exactly what the list collects. The walked list is a library `List` whose elements are a class
+of the program or a number, or a `Range`. Each call of the function is then a pass of a loop over the positions,
+and the whole position-loop rule applies to it: it writes only what it alone reaches, reads anything nothing in
+the walk writes, takes no `fallback`, and weighs enough for bands.
+
+**What the compiler writes** (`high_optimization_passes/banded_loops/passed_walks.spite`). The walk is written out
+as that loop, in the high representation only: the list and the function's receiver are read once into names of
+their own (`walk$list1`, `walk$receiver1`), as the call read them once, and each position reads its element
+(`_read_value`, or for a range `_value_at`, `from + position * step`, a function the compiler writes on `Range`)
+and calls the function directly. A `map` makes its answer list first and fills it to the walk's count with the
+first element's answer, computed in order; each later position then writes its answer into its own slot
+(`set_at`), the only write outside the pass the proof allows besides the walked list's own slot. That loop is
+handed to the position-loop banding, and only when it bands does it replace the call; otherwise the call to the
+library's `each` or the compiler's `_map_to_` stays exactly as it was.
+
+**When it pays.** As for any loop over positions: the function must weigh 256 or more, and the walk runs in bands
+only from the count at which the work per band reaches a million (and never under 64 elements). Below it the driver
+runs the positions in order.
+
+**What a program can observe:** the time, and the same output and the same list. A crash reports its band's frames,
+and of two calls that would crash either may be the one reported. When it does not band, `--optimization-report`
+lists the walk under "Loops run in order" with what refused it (`` a `map` over a `List<Shape>` runs in order: it
+writes into a `List<Integer>` it does not own (in `List_of_Integer._reserve`, reached from `Worker.tallied`) ``).
+Not in `--hot-reload`, `--repl` or `--development` builds, and not in the standard library.
+
 ## A fixed-point loop revisits only the passes whose inputs changed
 
 Built in production builds (spite_compiler#421); a build that can be inspected (`--development`, `--hot-reload`,
