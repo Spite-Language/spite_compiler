@@ -480,11 +480,13 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   own model of objects; it stops, and the value stays the run-time `T?` it is declared, at anything only a run can do:
   a foreign call other than `strtod`/`strtof` of `ucrtbase.dll`, a singleton, a write through a `this` it did not
   make, a function value, a reflected class, a `stop`, an arithmetic that would halt or overflow, a read past a
-  buffer, or more than 1 000 000 steps for one literal (20 000 000 for all the literals in the program's own
-  classes). A literal in a library class, the standard library's own or one the compiler writes there (a reflected
-  class's `source_files` and `source_directories` paths, in `Spite.Class._fill`), counts only its own 1 000 000, so
-  how many literals the program has and how long its folder's paths are never leave one unproven, which no program
-  could narrow (spite_compiler#798). A local holding a literal is not
+  buffer, or more than 1 000 000 steps for one literal (20 000 000 for all the literals written in the program's own
+  classes). A literal in a library class counts only its own 1 000 000 (spite_compiler#798). A literal the compiler
+  makes up (a reflected class's `source_files` and `source_directories` paths) counts no steps at all, in any class:
+  its text is where the program's folder sits, so no budget may depend on it (spite_compiler#801). The program's
+  20 000 000 are spent only by text the program wrote, so its literals are proven the same wherever its folder sits.
+  A literal is remembered by its conversion, its text and the budget it ran under, so a program literal past the
+  program's budget never leaves the compiler's path with the same text unproven. A local holding a literal is not
   a literal, an interpolated text is not one, and neither is text joined with `+`. A check of one such value is the
   "already narrowed" error of the next section.
 - **Lives in**: `proofs/literal_conversions` (run first of all by `proven_present`, so its facts feed the rest;
