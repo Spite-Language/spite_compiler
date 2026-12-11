@@ -7,8 +7,8 @@
 #
 # - Each program is built in a fresh copy of its folder, the same folder for both compilers, so paths written into a
 #   build are the same, inside a copy of the repositories as they sit side by side (spite_spec/tests/<name>, the
-#   library, spite_documentation), so the links in comments resolve. The copy holds the test's flags.txt flags plus --build, and the library is
-#   ../spite_standard_library (unless the flags name their own).
+#   library, spite_documentation), so the links in comments resolve. Each is built with its flags.txt flags plus
+#   --build and that copy of ../spite_standard_library (unless the flags name their own library).
 # - A test whose flags say --check builds nothing and is left out. One that neither compiler builds is counted apart.
 # - --tests=<prefix>,... keeps the tests whose folder name starts with one of the prefixes; --no-compiler leaves the
 #   compiler's own build out (a quick run). --jobs=N builds N programs at once (default 2).
