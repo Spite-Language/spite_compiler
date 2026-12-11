@@ -4,7 +4,11 @@ The one place a build's mode is decided ([DEVELOPMENT_BUILDS.md](../../DEVELOPME
 D4531): the plan is made from the flags, and it chooses which passes and proofs run and the settings each is given.
 A pass or proof never tests the mode itself.
 
-- `build_plan.spite`: the entry, `BuildPlan(flags)`. `kind` is one of `release`, `check` (`--check`), `development`
+- `build_plan.spite`: the entry, `BuildPlan(flags)`. The build has one plan, `CommandLine.plan`: `command_line` decides
+  it from the flags (`decide`) once they are read and again once the program's `Build` is read (and the compile server
+  when it names the reload address), and hands that one plan on: `Symbols` and `HighIntermediaryRepresentation` take
+  it as a parameter (the symbol table's `plan`, the building context's `plan`, which the lowering reads through the
+  high program). No stage makes a plan of its own. `kind` is one of `release`, `check` (`--check`), `development`
   (`--development`, `--hot-reload`, `--repl`, `--repl-port`), `reload` (a reload compile or the compile server) and
   `typed_line` (a reload with a REPL session). Beside it, what the stages not moved yet still ask (steps 2b and 2c of
   spite_compiler#860): `holds` (an inspectable build, D1384), `swaps` (a build that swaps code), `has_a_session`,
