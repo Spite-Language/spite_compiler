@@ -196,7 +196,10 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   A write of a value of the narrowed type leaves the proof true, whichever object it reached. What a call may assign is decided by the attribute's
   class and name: a constructor's writes to its own object and writes to an object made in the same function, before
   it is stored, copied, passed, called on, taken with a function or returned (for a local made before a loop, before
-  the loop if the body hands it on), are not writes to anything a proof reads (`Assignments.hand_on`, which marks the write `is_to_a_fresh_object`); a wait writes nothing in a program that makes no `Concurrent` or
+  the loop if the body hands it on), are not writes to anything a proof reads (`Assignments.hand_on`, which marks the write `is_to_a_fresh_object`);
+  nor, for what a call reaches, is a constructor's write through an attribute of its own object that nothing but its
+  default ever gives a value, and that default a new object (`var workshop = Workshop()`, then `workshop.hero = this`):
+  that object is made by the same construction, after any proof the caller holds (`MadeOnce`, `Assignments.writes_through_what_it_made`; spite_compiler#848). A call the constructor makes on that object, a setter's included (`workshop.hero = this` through `set_hero`), reaches what the callee calls, but its writes to its own object are writes to the new object (`Assignments.key_on_what_it_made`, read again as `<function>@made`); a wait writes nothing in a program that makes no `Concurrent` or
   `Parallel`, and anything in one that does; a call through a function value reaches only the functions that can
   flow into what it calls ([A call through a function value reaches what flows into it](#a-call-through-a-function-value-reaches-what-flows-into-it), `Assignments.call_a_value`; a call inside an `Observer` whose `subscribe` is never built reaches nothing, since nothing was ever stored for it to call: `HighProgram.observers_nothing_subscribes_to`), and a function that only calls its parameters reaches the functions each caller passes it; a
   foreign call reaches the functions handed to a `ForeignCallback` (`Assignments.note_a_callback`), which C may call
@@ -222,13 +225,16 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   message names the function that writes when it is not the one called; a shrink reached through other functions
   names the shortest chain of them (`Assignments.chain_to_a_writer`, a breadth-first walk of the call graph to a
   writer of the watched key, leaving out the standard library's own functions): "'item_outer_height(...)', through 'Game.counted' and 'Game.trim', inside this loop may
-  shrink what it reads, ...".
+  shrink what it reads, ...". A step reached through a function value an attribute holds names that attribute and where
+  the program set it, when an assignment or a setter call in the built program set it to that function
+  (`WhereFunctionValuesAreSet.place_set`): "'pause(...)', through 'on_pause' (set to 'Program.close_stream' at
+  program/program.spite:6) and 'Streams.close', may assign '_stream' again, ...".
 - **Lives in**: the pass `proofs/narrowings_kept_across_calls` (its own folder), run on the high representation
   once every function is built. The builder records each narrowed read
   (`high_intermediary_representation/narrowed_read.spite`, `reads.spite`: `note_a_narrowed_read`) with the calls
   built since its check (`statements.spite`: `log_the_calls_of`); what a call may assign is
   `high_intermediary_representation/assignments.spite` read for narrowings (`read_for_narrowings`).
-- **Checked by**: tests/receiver_call_effects, tests/same_name_call_effects, tests/foreign_callback_keeps_proofs,
+- **Checked by**: tests/a_constructors_own_made_attribute_keeps_a_proof, tests/a_constructors_call_on_what_it_made_keeps_a_proof, conformance/a_constructors_attribute_given_elsewhere_breaks_a_proof, tests/receiver_call_effects, tests/same_name_call_effects, tests/foreign_callback_keeps_proofs,
   tests/value_call_reaches_functions_taken_later,
   tests/narrowing_kept_across_harmless_call, tests/copy_right_before_a_loop_is_kept;
   conformance/call_in_loop_right_after_the_check_undoes_narrowing,
@@ -298,6 +304,24 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
 - **Checked by**: tests/function_value_reach, tests/function_value_reach_through_a_watcher,
   conformance/function_value_reach_flows_there, conformance/function_value_handed_to_a_function_that_calls_it,
   tests/value_call_reaches_functions_taken_later.
+
+### An accessor the compiler writes is called where its attribute is written and read
+
+- **Status**: built (batch hf1, spite_compiler#769, D4185), for [A call through a function value reaches what flows
+  into it](#a-call-through-a-function-value-reaches-what-flows-into-it).
+- **Rule**: the `set_x` and `get_x` the compiler writes for an attribute run at every write and read of `x`, which
+  every flow already follows as the write and the read themselves, and nothing else calls them with what it was not
+  handed: a call by name is an ordinary call, and a run-time `call()` on a function that takes arguments stops. So
+  one the program never calls by name is not a function nobody calls. A class's `.functions` lists them, which builds
+  them; before, each one built that way counted as called from nowhere, its function-typed parameter took every
+  function value, and that poisoned the attribute it writes: in Slop, `Button.on_drag_start` then reached every
+  function taking a `Vector2<Float>`, and `Routing.follow_drag` was refused past `tell_drag_start`.
+- **Falls back**: one handed to C, a setter or getter the class writes itself and every other function nobody calls
+  keep the rules above.
+- **Lives in**: `model/program_model.spite` (`is_an_accessor_the_compiler_writes`), asked by
+  `function_value_reach.spite` (`note_unseen_callers`), `kept_lists.spite` (`escape_the_unseen`) and
+  `proofs/constant_text_holders` (`taint_an_unseen_entry`).
+- **Checked by**: tests/listed_accessors_keep_a_narrowing, Slop's checks/physics_check.
 
 ### A function value handed to a call is called only where the call calls it
 
@@ -2465,6 +2489,30 @@ refuses nothing (D1781).
   band makes keeps its index, read from the high representation), tests/set_shared_between_bands (a set made
   before the loop and searched by every band keeps its plain `contains`).
 
+### A list used only as a queue
+
+- **Status**: built (spite_compiler#828).
+- **Rule**: the walk of [a list used only as a set](#a-list-used-only-as-a-set), with its families of places, also
+  notes how each family is called. A family is used only as a queue when some call takes from its front
+  (`remove_first`), when every call on its lists is `append`, `count`, `is_empty`, `remove_first`, `first`,
+  `get_at` or `clear` (any other function of `List`, `==` and the `equals` a list is given included, reads or
+  writes its items by position from the first, so it leaves the family as written), when none of its lists is
+  tainted (the same rule as for sets: a foreign call, a function value, an unfollowed call through a `type`, a
+  union or a shape, the receiver of a function taken as a value), when no list or dictionary holds its lists as
+  items (the functions of `List` and `Dictionary` are not walked, and one of them, `contains` or `equals` of the
+  outer list, would read an inner list from its first slot), and when no code that may run at once with other code
+  takes from it, clears it or appends to it (what runs at once is the set proof's; a list a band's pass made
+  itself does not count, as for sets). Reading from code run at once is left to the rule that already holds for
+  the plain list.
+- **Buys**: [a list used as a queue keeps where it starts](OPTIMIZATIONS.md#a-list-used-as-a-queue-keeps-where-it-starts):
+  it marks each `count`, `is_empty`, `remove_first`, `first`, `get_at` and `clear` of the family
+  (`Call.is_on_a_queue`). `append` is not marked: it writes past the last item, as written.
+- **Falls back**: the list as written, each `remove_first` moving every item behind it; nothing is refused.
+- **Lives in**: `proofs/set_lists` (`Places.is_a_queue`, `Proof.note_a_queue_use`), read by the high pass
+  `queued_lists` right after `indexed_lists`.
+- **Checked by**: tests/a_list_used_as_a_queue_takes_from_its_front (a million pops take linear time, a queue of
+  objects lets go of each, and a list read by `each` or held in another list answers as before).
+
 ## Threads and locks
 
 The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, for the counts,
@@ -2749,7 +2797,7 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
 - **Lives in**: the proof `proofs/alone_counts`, registered last among the high passes, which marks
   `HighFunction.runs_alone`; the lowering (`counting.spite`) counts plainly where `FunctionLoweringState.counts_alone`
   holds, and `lowering/alone_counts.spite` checks the calls it wrote; the copies are
-  `generators/windows_x64/alone_copies.spite`, written by the emitter after every other function.
+  `low_intermediary_representation/alone_copies.spite`, written by the emitter after every other function.
 - **Checked by**: tests/plain_counts_alone (a function only the program's thread runs lets go of a class the bands
   count without a locked count, while one the bands call too keeps its locked counts; read from the low
   representation), tests/set_searched_in_bands, tests/band_passes (the same output on every run).
