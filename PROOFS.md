@@ -1318,8 +1318,8 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
 ### A condition known while compiling is an error
 
 - **Status**: built (D1746).
-- **Rule**: outside a generic class and a walk, an `if` or `while` whose condition the builder decides while
-  compiling, and a `fallback` that folds false, are refused: the condition is always true or always false, so writing
+- **Rule**: outside a generic class, a walk and a copy made for what a call hands (a `Class` or `type` argument, a
+  known function; spite_compiler#849), an `if` or `while` whose condition the builder decides while compiling, and a `fallback` that folds false, are refused: the condition is always true or always false, so writing
   it tells a reader nothing. A condition that reads a `Build` field is kept, since the field is set from the command
   line and choosing the branch is its purpose; the literal `while true` is refused like any other (a loop states
   the condition it runs under). A
@@ -1332,7 +1332,7 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
 - **Lives in**: `statements.spite` (`note_a_decided_condition`, from `build_if`, `build_while` and `build_assert`),
   judged by `proofs/proven_checks`; `reads.spite` counts each `Build` read it folds (`folded_build_read`).
 - **Checked by**: conformance/decided_if_true, conformance/decided_if_false, conformance/decided_while,
-  conformance/decided_assert_false; tests/decided_conditions_kept.
+  conformance/decided_assert_false; tests/decided_conditions_kept, tests/class_or_type_copies_keep_both_tests.
 
 ### A `crash` that folds false is a compile error
 
