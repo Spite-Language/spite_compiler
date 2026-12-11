@@ -37,7 +37,7 @@ A proof that only judges (it records no fact a later stage reads) is registered 
 `rules_after_building`, `switch_cover`, `vector_fit`, `every_attribute_is_read`, `every_preload_is_read` and
 `narrowings_fit`. `--check`, a release build, and every compile a reload runs check them all, in their order
 (`Proofs.run`). A build that starts a development program (`--hot-reload`, `--repl`, `--repl-port`, not a reload's
-own compile: `Inspection.starts_a_development_program`) runs only the others (`run_unless_judged_later`), so the program
+own compile: `BuildPlan.starts_a_development_program`) runs only the others (`run_unless_judged_later`), so the program
 starts without waiting for the judges. The compile server checks the judges on the program it holds, once it has
 built it (`Server.judged_at_the_start`), and what they refuse is printed on the program's console, as the checks after
 a swap are (D4439). Every other proof records something the translation reads (presence, ranges, sites, setup lists,
@@ -1316,7 +1316,7 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
 - **Not refused**: a `crash` in a branch that never runs; one under an `if`, a `while` or a `switch` case not decided while compiling, or after a `return`, a
   `fallback` or a `crash` under one, since the function can run without reaching it, and it stays a `crash` that halts at run time; one in a function the
   program does not reach, in every build. The refusal is this proof's and never the builder's, so a function built only
-  because an inspectable build keeps it (`CommandLine.Inspection`), or called only from a branch a late fact drops, is not refused.
+  because an inspectable build keeps it (`BuildPlan.holds`), or called only from a branch a late fact drops, is not refused.
 - **Reach**: `proofs/folded_crashes/reach.spite`, walked only once a `crash` is found, so a program with none pays nothing:
   from the entries, what tree shaking protects and the constructors of singletons, through `HighOptimizationPasses.References`, without the branch a decided
   condition drops. A function value in a reflection table's fill is not followed, so a function only `call_function()` runs
@@ -1403,7 +1403,7 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   (`is_stateful` of a program class), a class object read from a list, an attribute that is not
   [only given by its defaults](#an-attribute-only-its-defaults-give-a-class-object-holds-it) or a parameter of a
   function that is not a copy for one class, and any build
-  that keeps everything (`CommandLine.Inspection`) read the object at run time, as before.
+  that keeps everything (`BuildPlan.holds`) read the object at run time, as before.
 - **Lives in**: the proof `proofs/steady_class_objects`, registered among the high passes right before
   `class_object_reads` (`HighProgram.steady_class_object_values`).
 - **Checked by**: tests/class_object_reads_fold, tests/class_object_read_in_a_drop_at_exit, tests/reflection_names_fold,
@@ -1433,7 +1433,7 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   that no function but the fills reaches through those, transitively through the fills that are reached, never runs.
 - **Buys**: such a fill is not compiled, nor what only it called (`high_optimization_passes/unread_fills`).
 - **Falls back**: a fill reached from a function that is dropped later stays; builds that keep everything
-  (`CommandLine.Inspection`) keep every fill.
+  (`BuildPlan.holds`) keep every fill.
 - **Lives in**: `high_optimization_passes/unread_fills`.
 - **Checked by**: tests/unread_fills_are_left_out, tests/class_object_reads_fold, tests/enum_reflection.
 
@@ -1464,7 +1464,7 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   every class object does.
 - **Buys**: no test, claim or wait at a read, no fill nesting inside another, and no allocation of the object itself
   (`high_optimization_passes/static_class_objects`, `low_intermediary_representation/lowering/static_class_objects.spite`).
-- **Falls back**: builds that keep everything (`CommandLine.Inspection`) fill on first read.
+- **Falls back**: builds that keep everything (`BuildPlan.holds`) fill on first read.
 - **Lives in**: `high_optimization_passes/static_class_objects`.
 - **Checked by**: tests/static_class_objects, tests/class_object_read_in_a_drop_at_exit, tests/threaded_class_objects.
 

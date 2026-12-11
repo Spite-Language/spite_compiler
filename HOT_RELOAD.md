@@ -306,7 +306,8 @@ piece read more is judged then.
 A build that swaps code is a plain translation (spite_compiler#727): what the code of one function is must follow
 from its own text and the declarations it reads, never from what another function's body does, so that a reload
 can translate a changed function alone. Every study whose answer would carry a fact from one body into another's
-code gives its general answer instead (`HighProgram.translates_alone`): no parameter is taken without a count
+code gives its general answer instead (the plan's `translates_alone`, `compiler/build_plan`, which registers the
+passes below differently or not at all): no parameter is taken without a count
 (`taken_parameters`), no object is embedded in or lent to its holder (`embedded_attributes`, `lent_attributes`),
 no list stores its items inline (`inline_items`), no chain is fused and no loop banded (`fused_chains`,
 `banded_loops`), no making leaves out a default by what the code after it writes (`replaced_defaults` keeps only
