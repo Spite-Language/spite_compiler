@@ -168,6 +168,11 @@ goes when the constructor replaces both. Each constructor's left-out defaults co
 making that class is quiet, so a tier of objects that each hold the next, and each replace what they hold, makes
 nothing it replaces at any depth. The compiler asks again until nothing more can be left out.
 
+The answer for a class depends only on the class and what its making reaches, never on the order the classes are
+asked in or on another class's question: a function refused only because the question already runs it (a recursion)
+is refused for that question alone, and asked afresh by the next one (spite_compiler#783). Two identical classes in
+one program both get their copy of the defaults (tests/identical_classes_both_leave_out_replaced_defaults).
+
 **A singleton a default uses first:** making a singleton can be seen, so a default left out still uses every
 singleton it would have used, in the same order and at the same place among the other defaults: its object is not
 made, and the singleton's first use stays. The default is not quiet at all if it holds on to the singleton in any
