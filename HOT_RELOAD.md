@@ -131,7 +131,10 @@ then also holds the session `Spite.Session` and the console `Spite.ReadEvaluateP
 (`spite_standard_library/common/spite/read_evaluate_print_loop.spite`, and `windows/spite/` for reading the input
 without waiting). The start of the program hands the entry instance to the session and starts the console, every
 check point asks the console whether a whole line waits, and once the constructor returns the console reads and
-runs lines until the input ends.
+runs lines until the input ends. A typed line's value is shown through `Console.Debuggable`, and a null through
+`Null`'s own functions (D4370), so a build with a session counts `Null` among the classes it makes
+(`Builder.make_what_a_shown_null_needs`): a line that shows a nullable value then makes no class the program never
+made, and the compile server answers it without a full compile (`tests/repl_shows_a_new_class_without_a_compile`).
 
 Each line is a reload. The console writes `<program>.reload_session`: a `var\t<name>\t<type>` line for each
 `var` the session keeps, `func\t<count>` and that many lines for each typed function, `load\t<path>` for a file
