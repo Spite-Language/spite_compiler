@@ -121,6 +121,21 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   conformance/while_and_item_written_in_the_body, conformance/while_and_call_in_the_body,
   conformance/while_and_write_through_another_object.
 
+### A chain of `or` reads each left side once
+
+- **Status**: built (batch bq1, spite_compiler#850), for [Every side of an `and` narrows](#every-side-of-an-and-narrows).
+- **Rule**: the right side of each link of `a or b or c ...` sees the opposite of everything to its left, and those
+  facts are the facts of the link below plus the opposite of that link's own right side. The builder remembers the
+  facts it read for the last left side (`Context.negated_reading`) and a link whose left side is that one takes them
+  instead of reading the whole chain again, so a chain of n links is read in n steps, not n squared: the 32768-link
+  `or` of tests/a_function_of_more_than_32768_blocks_is_built read its left sides again at every link.
+- **Falls back**: read again from the source when anything could differ: the facts were read into a state that
+  already held some, the scope's innermost narrowings changed, or a path was rechecked since.
+- **Lives in**: `building/negated_reading.spite`, `statements.spite` (`read_the_negated_left`,
+  `remember_a_negated_reading`), `operators.spite` (`right_condition_of`).
+- **Checked by**: tests/a_function_of_more_than_32768_blocks_is_built (its time), tests/leaving_or_narrows,
+  conformance/while_or_proves_nothing.
+
 ### An `if` that leaves proves the rest
 
 - **Status**: built.
@@ -305,23 +320,27 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   conformance/function_value_reach_flows_there, conformance/function_value_handed_to_a_function_that_calls_it,
   tests/value_call_reaches_functions_taken_later.
 
-### An accessor the compiler writes is called where its attribute is written and read
+### An accessor is called where its attribute is written and read
 
-- **Status**: built (batch hf1, spite_compiler#769, D4185), for [A call through a function value reaches what flows
+- **Status**: built (batch hf1, spite_compiler#769, D4185, for the ones the compiler writes; batch bq1,
+  spite_compiler#851, D4640, for the ones the class writes), for [A call through a function value reaches what flows
   into it](#a-call-through-a-function-value-reaches-what-flows-into-it).
-- **Rule**: the `set_x` and `get_x` the compiler writes for an attribute run at every write and read of `x`, which
-  every flow already follows as the write and the read themselves, and nothing else calls them with what it was not
-  handed: a call by name is an ordinary call, and a run-time `call()` on a function that takes arguments stops. So
-  one the program never calls by name is not a function nobody calls. A class's `.functions` lists them, which builds
-  them; before, each one built that way counted as called from nowhere, its function-typed parameter took every
-  function value, and that poisoned the attribute it writes: in Slop, `Button.on_drag_start` then reached every
-  function taking a `Vector2<Float>`, and `Routing.follow_drag` was refused past `tell_drag_start`.
-- **Falls back**: one handed to C, a setter or getter the class writes itself and every other function nobody calls
-  keep the rules above.
-- **Lives in**: `model/program_model.spite` (`is_an_accessor_the_compiler_writes`), asked by
+- **Rule**: an attribute's `set_x` and `get_x`, the ones the compiler writes and the ones the class writes alike, run
+  at every write and read of `x`, which every flow already follows as the write and the read themselves, and nothing
+  else calls them with what it was not handed: a call by name is an ordinary call, and a run-time `call()` on a
+  function that takes arguments stops. So one the program never calls by name is not a function nobody calls. A
+  class's `.functions` lists them, which builds them; before, each one built that way counted as called from nowhere,
+  its function-typed parameter took every function value, and that poisoned the attribute it writes: in Slop,
+  `Button.on_drag_start` then reached every function taking a `Vector2<Float>`, and `Routing.follow_drag` was refused
+  past `tell_drag_start`. A setter the class writes that only stores is compiled as the plain write, so it too was
+  never called and poisoned its attribute the same way (#851).
+- **Falls back**: one handed to C, a template's stand-in (`set_attribute`) and every other function nobody calls keep
+  the rules above.
+- **Lives in**: `model/program_model.spite` (`is_an_accessor_its_attribute_calls`), asked by
   `function_value_reach.spite` (`note_unseen_callers`), `kept_lists.spite` (`escape_the_unseen`) and
   `proofs/constant_text_holders` (`taint_an_unseen_entry`).
-- **Checked by**: tests/listed_accessors_keep_a_narrowing, Slop's checks/physics_check.
+- **Checked by**: tests/listed_accessors_keep_a_narrowing, tests/listed_written_setter_keeps_a_narrowing, Slop's
+  checks/physics_check.
 
 ### A function value handed to a call is called only where the call calls it
 
@@ -1314,8 +1333,8 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
 ### A condition known while compiling is an error
 
 - **Status**: built (D1746).
-- **Rule**: outside a generic class and a walk, an `if` or `while` whose condition the builder decides while
-  compiling, and a `fallback` that folds false, are refused: the condition is always true or always false, so writing
+- **Rule**: outside a generic class, a walk and a copy made for what a call hands (a `Class` or `type` argument, a
+  known function; spite_compiler#849), an `if` or `while` whose condition the builder decides while compiling, and a `fallback` that folds false, are refused: the condition is always true or always false, so writing
   it tells a reader nothing. A condition that reads a `Build` field is kept, since the field is set from the command
   line and choosing the branch is its purpose; the literal `while true` is refused like any other (a loop states
   the condition it runs under). A
@@ -1328,7 +1347,7 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
 - **Lives in**: `statements.spite` (`note_a_decided_condition`, from `build_if`, `build_while` and `build_assert`),
   judged by `proofs/proven_checks`; `reads.spite` counts each `Build` read it folds (`folded_build_read`).
 - **Checked by**: conformance/decided_if_true, conformance/decided_if_false, conformance/decided_while,
-  conformance/decided_assert_false; tests/decided_conditions_kept.
+  conformance/decided_assert_false; tests/decided_conditions_kept, tests/class_or_type_copies_keep_both_tests.
 
 ### A `crash` that folds false is a compile error
 

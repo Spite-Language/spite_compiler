@@ -30,7 +30,7 @@ like "is this call ever reached" or "may this value be null" has no answer on th
   `build`, the variable, evaluation, return, `if` and `fallback`; `building/assignments.spite` the writes;
   `building/loops.spite` the `while`, the renewal of lists and the loop checks; `building/switches.spite` the `switch`;
   `building/class_test_copies.spite` the `then` of an `if` on an `or` of class tests of one path, built once per class;
-  `building/crashes.spite` the `crash` and the site it is recorded under; `building/reports.spite` the programs that
+  `building/crashes.spite` the `crash` and the site it is recorded under; `building/negated_reading.spite` the facts the last left side of an `or` chain gave, which the next link takes; `building/reports.spite` the programs that
   print a crash's and a fallback's report.
   `building/values.spite` is the entry of the values builder: `Values(context)` keeps `value_of` (the exhaustive `switch`
   over the written expressions) and the helpers several concerns use. Its concerns take the `Context` and the `Values`
