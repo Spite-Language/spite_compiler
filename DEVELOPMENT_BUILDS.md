@@ -3,8 +3,9 @@
 How a `--hot-reload`, `--repl` or `--check` build starts from a shared cache and loads lazily, and why its answers
 are the release build's answers (spite_compiler#860, D4530). This is a design; what is built so far is step 2a, the
 build plan (`compiler/build_plan/`, spite_compiler#862: the plan chooses the proof and pass lists, and no pass or proof
-tests the mode), and step 3, the store and the file entry (`compiler/cache/`, its `contract.md`). The rows it asks for
-are D4531-D4539 in mortaros_spite/DECISIONS.md, and step 3's are D4550-D4555.
+tests the mode), step 3, the store and the file entry (`compiler/cache/`, its `contract.md`), and step 4's first form
+(spite_compiler#866: machine code on a function's first call, `compiler/development/`). The rows it asks for are
+D4531-D4539 in mortaros_spite/DECISIONS.md, step 3's are D4550-D4555 and step 4's D4570-D4579.
 
 His rule, the one every part below is checked against: "we can have different performances in them, but absolutely
 cant have different results".
@@ -176,6 +177,78 @@ records, compute whole-program answers from summaries, link a small executable.
 
 Step 4 is eager on purpose. It is what makes compile errors, and every answer that reads bodies, the release
 build's answers, before the program runs (section 4). Open question 1 asks whether he wants it lazy as well.
+
+### How a start runs today (step 4)
+
+A `--hot-reload` (or `--repl`) run on Windows that is not `--build` starts through its compile server
+(`BuildPlan.starts_through_the_server`). The run writes `compile_server.cmd`, whose first line runs the compiler
+with `--writes-the-start`, its error stream into `<name>.development_start_said`, and waits:
+
+1. The server builds the program and proves it as the run would have (fixes are left unwritten), lowers every
+   function, and works out what is written whole (below).
+2. It writes the executable with every other function's body left to its first call, the functions and crash
+   maps, `<name>.reload_host` and the kept build, then listens and writes `<name>.development_start`.
+3. The run prints what the server said and runs the executable attached, as before; the server answers saves,
+   typed lines and first calls.
+
+When the server ends without writing `<name>.development_start` (a compile error, or a fix to write), the batch
+writes `<name>.development_start_ended`, and the run builds and runs the program itself exactly as before, so
+errors and fixes are told the same way. `--build`, `--check`, Linux and release builds never start this way.
+
+### What is written whole at the start
+
+`Development.Link` (`compiler/development/link.spite`) writes these whole, with everything they call, along the
+calls, function addresses and thread starts the lowering found:
+
+- the compiler's own functions (names starting with `_`, which the routines call and which run while the program
+  ends), the fault reports (`Spite.Fault.`), the reloader (`Spite.ReloadPoint`, `Spite.HotReload`) and its check
+  point, the first-call answer, the deferred and freeing functions and what runs
+  before the entry;
+- what `_start` calls before it starts the reload point, since no first call can be answered before then;
+- the last session's start profile (`<program>/.spite/start_profile`: the functions first-called in the first
+  10 seconds).
+
+Every other built function is listed in `compiled_on_first_call`: it gets its `jmp [slot]`, then a call of the
+first-call stub, and its slot starts at its own body. It has no `lowered` line in the reload host, so a save or a
+first call writes it.
+
+### One first call at a time
+
+The stub (`Generators.WindowsX64.FirstCalls`, one routine in the routines area) keeps every register, takes
+`first_call.lock` for its thread, and calls the generated `ReloadPoint.first_call` with the function's start. That
+asks the compile server (`first <room> <start> id=<id>`), which writes the function and what it calls, along the
+calls, up to 2000 functions, as one reload library (`CommandLine.CompileServer.FirstCalls`); the program swaps it in
+and keeps its manifest. Another thread waits on the lock and then finds the function already written (the server
+answers `compiled`); the same thread asking again while it holds the lock stops the program. The stub checks the
+slot was written, gives the lock back, puts every register back and jumps to the function's new body.
+
+A program run on its own, not by `spite --hot-reload`, finds no compile server at its first call. It stops at once
+and says it runs only beside its compile server, instead of waiting for one.
+
+### A second process takes the code the first one took
+
+A program can start itself again: the test runner runs each test in a new process of the same executable. That
+process starts with every slot on its stub, while the server's manifest already counts the code the first process
+took as written. Every library lands at a fixed place in the reload room, so the server keeps each library it wrote
+by the room address it was asked for. A question from an address that already holds a library is answered `behind`
+with that library. The process swaps it in without keeping its manifest, since the manifest on disk is already
+newer, and asks again from its next address. In the end, it has taken every library the first process took, in
+the same order. Then it asks like any other process.
+
+### A reload leaves a waiting function waiting
+
+A reload compares lowered code to choose what it writes, and then compares machine code. A waiting function has
+only its stub's machine code, so every waiting function that the reload lowers would look changed. A reload of a
+save or a typed line therefore leaves every waiting function waiting. Its first call takes the code of that moment.
+The `rebuilt` list names only the classes whose running code changed.
+
+### The kept build is written whole
+
+While the server has answered only first calls, it holds the start's lowering, and writes a first call's functions
+from it instead of lowering them again. When the program ends and the server rests, it writes the whole executable
+from that lowering, every function with its machine code, with its manifest and kept build: the next start of the
+same build runs it at once, as a kept build did before, and asks for nothing. A save or a typed line forgets the
+start's lowering; then a first call lowers its functions again as a save does, and the kept build stays as it is.
 
 ### What waits for the first call
 
