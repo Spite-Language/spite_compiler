@@ -131,7 +131,10 @@ then also holds the session `Spite.Session` and the console `Spite.ReadEvaluateP
 (`spite_standard_library/common/spite/read_evaluate_print_loop.spite`, and `windows/spite/` for reading the input
 without waiting). The start of the program hands the entry instance to the session and starts the console, every
 check point asks the console whether a whole line waits, and once the constructor returns the console reads and
-runs lines until the input ends.
+runs lines until the input ends. A typed line's value is shown through `Console.Debuggable`, and a null through
+`Null`'s own functions (D4370), so a build with a session counts `Null` among the classes it makes
+(`Builder.make_what_a_shown_null_needs`): a line that shows a nullable value then makes no class the program never
+made, and the compile server answers it without a full compile (`tests/repl_shows_a_new_class_without_a_compile`).
 
 Each line is a reload. The console writes `<program>.reload_session`: a `var\t<name>\t<type>` line for each
 `var` the session keeps, `func\t<count>` and that many lines for each typed function, `load\t<path>` for a file
@@ -192,12 +195,14 @@ runs that code, so only the rest is allocated, emitted and compared. A call into
 through the manifest like any call into the running program (`Fixups.fix_a_call` leaves it to the reload library),
 and a function written again whose `$alone` copy the program runs gets that copy written again too.
 
-## A fix in a build that swaps code goes on in the same run
+## A fix in a development build restarts the compile
 
-A plain build that fixes a file (D1833) runs itself again, so what it builds is the file as written. A build that
-swaps code writes the fix and goes on in the same run with what it already built (D3747): the fixes are checks that
-prove nothing and locals nothing reads, so the code is the same, and the manifest digests the files as they are once
-fixed. Starting `--hot-reload` from any shell therefore never depends on running itself again through `cmd`.
+A build that fixes a file (D1833) runs itself again, so what it builds is the file as written, and a fix the first
+fix exposes (a walk rewritten into `items.count(is_cheap)` leaves `total` declared only to be returned) or a refusal
+of the fixed code is told as a release build tells it. A `--hot-reload`, `--repl` or reload compile does the same
+(D4600, under D4530; it replaced D3747's going on with what the first compile built, which told only the first
+round). Only the compile server, which serves until the program ends, writes a fix and goes on: its next reload reads
+the fixed file.
 
 ## A changed default reaches the objects already made
 
