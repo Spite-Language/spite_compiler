@@ -1,9 +1,10 @@
 # Development builds
 
 How a `--hot-reload`, `--repl` or `--check` build starts from a shared cache and loads lazily, and why its answers
-are the release build's answers (spite_compiler#860, D4530). This is a design; what is built so far is step 3, the
-store and the file entry (`compiler/cache/`, its `contract.md`). The rows it asks for are D4531-D4539 in
-mortaros_spite/DECISIONS.md, and step 3's are D4550-D4555.
+are the release build's answers (spite_compiler#860, D4530). This is a design; what is built so far is step 2a, the
+build plan (`compiler/build_plan/`, spite_compiler#862: the plan chooses the proof and pass lists, and no pass or proof
+tests the mode), and step 3, the store and the file entry (`compiler/cache/`, its `contract.md`). The rows it asks for
+are D4531-D4539 in mortaros_spite/DECISIONS.md, and step 3's are D4550-D4555.
 
 His rule, the one every part below is checked against: "we can have different performances in them, but absolutely
 cant have different results".

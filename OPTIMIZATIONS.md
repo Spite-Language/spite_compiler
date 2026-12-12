@@ -1859,7 +1859,7 @@ build every function of the class. The default of a field read and replaced by t
 itself, so it does not stop that, and it is [no comparer candidate](#a-placeholder-default-is-no-comparer-candidate).
 
 A program that reads no reflection makes none of these classes, so it is unchanged. Builds that keep everything
-(`CommandLine.Inspection`) keep the slots too.
+(`BuildPlan.holds`) keep the slots too.
 
 ## The call declarations nothing asks are left out
 
@@ -1870,7 +1870,7 @@ class object names `Spite.CallDeclaration`, its `Argument` and their lists, even
 runs just before the layout is made (`layouts_by_use`), once the unread fields and untouched attributes have gone: when no built function of any other class makes, calls, holds or is handed one of them, and
 no attribute still laid out holds one (a write of an absent field in `_attribute_defaults`, which goes later anyway, does not count, and the empty list it would write goes now), those classes and their functions leave the program, so they take no class
 number and the program is byte for byte what it was before the classes existed. A program that reads
-`.call_declarations` keeps them. Builds that keep everything (`CommandLine.Inspection`) keep them too.
+`.call_declarations` keeps them. Builds that keep everything (`BuildPlan.holds`) keep them too.
 
 ## Untouched attributes have no slot
 

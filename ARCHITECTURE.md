@@ -18,6 +18,8 @@ Every stage folder is a class, and its own file named for the folder (`proofs/pr
 `run` does the stage. `compiler/compiler.spite` only makes each stage and calls its `run`, in this order:
 
     command_line                           the settings, the program they name, the last build removed
+    build_plan                             once the program's `Build` is read: the plan, which chooses the proofs and
+                                           passes below and the settings each is given (no stage tests the mode)
     mapping                                the program's folders; then validators/mapping
     symbols                                the entry class and every class it names, a class at a time as names ask
                                            for it, each read through abstract_syntax_tree's `run` (lexed, parsed,
@@ -73,12 +75,14 @@ registered:
 | high_optimization_passes | `HighOptimizationPass` | `optimized(HighIntermediaryRepresentation.HighProgram)` |
 | low_optimization_passes | `LowOptimizationPass` | `optimized(LowIntermediaryRepresentation.LoweredProgram)` |
 
-The entry class registers its passes in its own setup, in order, with `register(pass)`, each made there and never
-changed; `run` runs them in that order. That setup is the stage's list: there is no `every_pass.spite` or
-`every_proof.spite` (D1924). Since the setup only makes passes and registers them, `proofs/setup_lists`
-knows the list and `high_optimization_passes/setup_list_calls` writes `run` as one direct call per pass, so a stage
-costs nothing over a hand-written sequence. `register` crashes once `run` has started. A high pass's entry is its folder's `pass.spite`
-(class `Pass`), which the stage registers; a low pass's entry class is named for the folder and is what the stage registers,
+The build's plan chooses the passes (`build_plan/`, [DEVELOPMENT_BUILDS.md](DEVELOPMENT_BUILDS.md#the-rule), D4531):
+`build_plan/proof_list.spite`, `high_pass_list.spite` and `low_pass_list.spite` each register, in their own setup, in
+order, with the stage's `register(pass)`, the passes the plan runs, each made there and never changed; the stage's
+`run` runs them in that order. That setup is the stage's list: there is no `every_pass.spite` or `every_proof.spite`
+(D1924). A pass that one plan runs and another does not is left out of the list, never skipped by a test of the
+mode inside the pass; a pass that a plan runs differently is a second entry beside it or is handed a setting when it
+is made (`build_plan/contract.md`). `register` crashes once `run` has started. A high pass's entry is its folder's `pass.spite`
+(class `Pass`), which the list registers; a low pass's entry class is named for the folder and is what the list registers,
 and a low pass whose work is per function keeps that work in its `pass.spite` (`Pass(function)`), its entry class running it over every selected function (`LoweredProgram.is_selected`: every
 function, except between the late inlining and `EveryFunction`, where only the functions the late inlining changed).
 A pass that needs more than the representation reads it from the representation: the high passes and proofs read
@@ -409,9 +413,9 @@ folders and flags that exist. The size of every file is held by `validators/abst
 | helper | next to what uses it: beside the one pass or proof that reads it; in the stage folder when several passes read it (`high_optimization_passes/references.spite`, `low_optimization_passes/machine.spite`); on the representation when proofs share it (`high_intermediary_representation/writes.spite`); in the tree's folder when rules and fixes share it (`abstract_syntax_tree/unused_names`). A pass may run another pass's `Pass` (`known_headers`, `partial_evaluation`), which is no helper (D1925) |
 | other | `diagnostics`, `model`, `folder_layout`, `generators/<target>`, what the stages share: no stage of their own, so no layout beyond the emitter's; `cache` (its `contract.md`), the machine-wide store that sits at stage boundaries, which no stage knows it reads from ([DEVELOPMENT_BUILDS.md](DEVELOPMENT_BUILDS.md#2-the-cache)) |
 
-The passes and proofs are registered in the constructor of their stage's entry class, in order; that constructor takes
-the place of an `every_pass.spite` or `every_proof.spite`, since `proofs/setup_lists` reads a setup and the constructor is
-the list a pass folder is added to (D1924).
+The passes and proofs are registered in the constructor of the plan's list for their stage (`build_plan/`), in order;
+that constructor takes the place of an `every_pass.spite` or `every_proof.spite`, and is the list a pass folder is
+added to (D1924).
 
 ## The lowering of a function
 
