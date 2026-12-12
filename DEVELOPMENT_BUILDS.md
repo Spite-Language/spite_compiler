@@ -1,8 +1,9 @@
 # Development builds
 
 How a `--hot-reload`, `--repl` or `--check` build starts from a shared cache and loads lazily, and why its answers
-are the release build's answers (spite_compiler#860, D4530). This is a design: nothing here is built yet. The rows it
-asks for are D4531-D4539 in mortaros_spite/DECISIONS.md.
+are the release build's answers (spite_compiler#860, D4530). This is a design; what is built so far is step 3, the
+store and the file entry (`compiler/cache/`, its `contract.md`). The rows it asks for are D4531-D4539 in
+mortaros_spite/DECISIONS.md, and step 3's are D4550-D4555.
 
 His rule, the one every part below is checked against: "we can have different performances in them, but absolutely
 cant have different results".
@@ -129,7 +130,7 @@ Inside a compiler's tree:
 
     objects/ab/abcdef0123...        one file per entry, named by its key; never changed once written
     records/cd/cdef4567...          one file per early key: the questions asked and their answers
-    temporary/<process id>-<n>      files being written
+    temporary/<session>-<n>         files being written (a random name per session)
     last_used                       touched once per session; the sweep reads it
 
 The program's own folder keeps only small session state in `.spite/`: a list of `path, size, modified time, digest`
@@ -446,7 +447,7 @@ that delivers each is named here. Issue texts for filing are in work/batch_dc1_e
 | 2a | `build_plan/`: the plan decides once; pass and proof lists per plan; groups A and B's pass and proof skips leave the passes | 1 | 3, 4 | none slower | count 228 down by about 60 |
 | 2b | layout, emitter and allocation implementations behind contracts (`packed`/`movable`, `direct`/`slotted`, `registers`/`frame_slots`) | 2a | 2c, 3, 5 | none slower | count down by about 50 |
 | 2c | `development/`: session wiring, live hooks out of the desugarer, reloader setup, reload plan's outputs and proofs | 2a | 2b, 3, 5 | none slower | count to 0 with 2b |
-| 3 | `cache/` store and the file entry (parse plus per-file desugar), used by every plan | 1 | 2a-2c, 4 | reading time of Slop and of the game, cold and warm | part of #693 (cache passes between builds), #695 begun (proven equal: check 4) |
+| 3 (built) | `cache/` store and the file entry (tokens and tree as parsed; the desugar asks other classes, so it waits for step 6's recorded answers), used by every plan | 1 | 2a-2c, 4 | reading time of Slop and of the game, cold and warm | part of #693 (cache passes between builds), #695 begun (proven equal: check 4) |
 | 4 | lazy back end: a development start links runtime, entry and stubs; first calls are compiled by the compile server, prefetched along the call graph, on all threads | 2a (2b helps) | 3, 5 | Slop small program start; game start once building finishes | #753's remaining direction (the program and server already talk), most of #803 |
 | 5 | pure functions: per-function numbering, per-function crash sites, class ids, data labels and texts joined at link | 1 | 2b, 2c, 4 | none slower | needed by 6 and 7; open question 2 |
 | 6 | interface and typed-body entries with recorded answers; per-file checks; judges and cross-call facts incremental from summaries; `--check` on the cache | 3, 5, #853 | 7 | `--check` targets in section 6 | #695, #693 |
