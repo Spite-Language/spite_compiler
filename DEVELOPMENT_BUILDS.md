@@ -435,8 +435,8 @@ The read also found inconsistencies the plan removes by construction: `split_cla
 3. **No stage names the mode.** `scripts/no_mode_in_stages.sh` counts tests of `Inspection.`, `hot_reload`, `repl`,
    `development`, `swaps`, `holds`, `translates_alone` and the names the stages hold the mode in, outside
    `build_plan/` and `command_line/` (its header has the rule). The count may only go down; by the script's rule it
-   starts at 260 (the appendix's 228 plus the predicates wrapping `Inspection` and lines the read missed) and ends
-   at 0.
+   starts at 260 (the appendix's 228 plus the predicates wrapping `Inspection` and lines the read missed), is 188
+   after step 2a, and ends at 0.
 4. **Cache on equals cache off.** Each check above runs once with an empty cache and once with a warm one.
 
 ## 10. Steps
