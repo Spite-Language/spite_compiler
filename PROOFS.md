@@ -37,7 +37,7 @@ A proof that only judges (it records no fact a later stage reads) is registered 
 `rules_after_building`, `switch_cover`, `vector_fit`, `every_attribute_is_read`, `every_preload_is_read` and
 `narrowings_fit`. `--check`, a release build, and every compile a reload runs check them all, in their order
 (`Proofs.run`). A build that starts a development program (`--hot-reload`, `--repl`, `--repl-port`, not a reload's
-own compile: `Inspection.starts_a_development_program`) runs only the others (`run_unless_judged_later`), so the program
+own compile: `BuildPlan.starts_a_development_program`) runs only the others (`run_unless_judged_later`), so the program
 starts without waiting for the judges. The compile server checks the judges on the program it holds, once it has
 built it (`Server.judged_at_the_start`), and what they refuse is printed on the program's console, as the checks after
 a swap are (D4439). Every other proof records something the translation reads (presence, ranges, sites, setup lists,
@@ -120,6 +120,21 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   conformance/while_and_written_around_an_inner_loop, conformance/while_and_earlier_link_written,
   conformance/while_and_item_written_in_the_body, conformance/while_and_call_in_the_body,
   conformance/while_and_write_through_another_object.
+
+### A chain of `or` reads each left side once
+
+- **Status**: built (batch bq1, spite_compiler#850), for [Every side of an `and` narrows](#every-side-of-an-and-narrows).
+- **Rule**: the right side of each link of `a or b or c ...` sees the opposite of everything to its left, and those
+  facts are the facts of the link below plus the opposite of that link's own right side. The builder remembers the
+  facts it read for the last left side (`Context.negated_reading`) and a link whose left side is that one takes them
+  instead of reading the whole chain again, so a chain of n links is read in n steps, not n squared: the 32768-link
+  `or` of tests/a_function_of_more_than_32768_blocks_is_built read its left sides again at every link.
+- **Falls back**: read again from the source when anything could differ: the facts were read into a state that
+  already held some, the scope's innermost narrowings changed, or a path was rechecked since.
+- **Lives in**: `building/negated_reading.spite`, `statements.spite` (`read_the_negated_left`,
+  `remember_a_negated_reading`), `operators.spite` (`right_condition_of`).
+- **Checked by**: tests/a_function_of_more_than_32768_blocks_is_built (its time), tests/leaving_or_narrows,
+  conformance/while_or_proves_nothing.
 
 ### An `if` that leaves proves the rest
 
@@ -305,23 +320,27 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   conformance/function_value_reach_flows_there, conformance/function_value_handed_to_a_function_that_calls_it,
   tests/value_call_reaches_functions_taken_later.
 
-### An accessor the compiler writes is called where its attribute is written and read
+### An accessor is called where its attribute is written and read
 
-- **Status**: built (batch hf1, spite_compiler#769, D4185), for [A call through a function value reaches what flows
+- **Status**: built (batch hf1, spite_compiler#769, D4185, for the ones the compiler writes; batch bq1,
+  spite_compiler#851, D4640, for the ones the class writes), for [A call through a function value reaches what flows
   into it](#a-call-through-a-function-value-reaches-what-flows-into-it).
-- **Rule**: the `set_x` and `get_x` the compiler writes for an attribute run at every write and read of `x`, which
-  every flow already follows as the write and the read themselves, and nothing else calls them with what it was not
-  handed: a call by name is an ordinary call, and a run-time `call()` on a function that takes arguments stops. So
-  one the program never calls by name is not a function nobody calls. A class's `.functions` lists them, which builds
-  them; before, each one built that way counted as called from nowhere, its function-typed parameter took every
-  function value, and that poisoned the attribute it writes: in Slop, `Button.on_drag_start` then reached every
-  function taking a `Vector2<Float>`, and `Routing.follow_drag` was refused past `tell_drag_start`.
-- **Falls back**: one handed to C, a setter or getter the class writes itself and every other function nobody calls
-  keep the rules above.
-- **Lives in**: `model/program_model.spite` (`is_an_accessor_the_compiler_writes`), asked by
+- **Rule**: an attribute's `set_x` and `get_x`, the ones the compiler writes and the ones the class writes alike, run
+  at every write and read of `x`, which every flow already follows as the write and the read themselves, and nothing
+  else calls them with what it was not handed: a call by name is an ordinary call, and a run-time `call()` on a
+  function that takes arguments stops. So one the program never calls by name is not a function nobody calls. A
+  class's `.functions` lists them, which builds them; before, each one built that way counted as called from nowhere,
+  its function-typed parameter took every function value, and that poisoned the attribute it writes: in Slop,
+  `Button.on_drag_start` then reached every function taking a `Vector2<Float>`, and `Routing.follow_drag` was refused
+  past `tell_drag_start`. A setter the class writes that only stores is compiled as the plain write, so it too was
+  never called and poisoned its attribute the same way (#851).
+- **Falls back**: one handed to C, a template's stand-in (`set_attribute`) and every other function nobody calls keep
+  the rules above.
+- **Lives in**: `model/program_model.spite` (`is_an_accessor_its_attribute_calls`), asked by
   `function_value_reach.spite` (`note_unseen_callers`), `kept_lists.spite` (`escape_the_unseen`) and
   `proofs/constant_text_holders` (`taint_an_unseen_entry`).
-- **Checked by**: tests/listed_accessors_keep_a_narrowing, Slop's checks/physics_check.
+- **Checked by**: tests/listed_accessors_keep_a_narrowing, tests/listed_written_setter_keeps_a_narrowing, Slop's
+  checks/physics_check.
 
 ### A function value handed to a call is called only where the call calls it
 
@@ -455,7 +474,7 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   before its source changes is allowed
   ([failure.md](../spite_documentation/failure.md#nothing-fails-silently)).
   A path holding a written call is never a copy's source, since writing it again calls again; a copy through a getter keeps a value when the getter may have an effect, or when a call or a write before the read may assign what it reads (`kept_copies.spite`: `getter_may_change_under`), and one through a getter that only reads is a copy like any other.
-  A local whose source (an attribute, or one along its path) a call or a write through any object may change between the copy and a read of the local keeps a value, so it is not a copy: the builder records those reads as `NarrowedRead`s with their `copy_line`, and `proven_checks` asks the question `narrowings_kept_across_calls` asks, plus one of its own: a call handed an object on the path keeps the copy in every program ([A call handed what holds a path may change it](#a-call-handed-what-holds-a-path-may-change-it)). In a file other programs load too (a package's, the library's), a call between the copy and a read that may run code another program supplies (a function value, a callback, a wait) keeps it, since what that code assigns depends on the program (#711).
+  A local whose source (an attribute, or one along its path) a call or a write through any object may change between the copy and a read of the local keeps a value, so it is not a copy: the builder records those reads as `NarrowedRead`s with their `copy_line`, and `proven_checks` asks the question `narrowings_kept_across_calls` asks, plus one of its own: a call handed an object on the path keeps the copy in every program ([A call handed what holds a path may change it](#a-call-handed-what-holds-a-path-may-change-it)). In a file other programs load too (a package's, a loaded folder's, the library's), any call between the copy and a read (a getter read there included) keeps it, while a copy with no call before its read, through a getter or not, stays the error (`conformance/library_copy_to_narrow`), since what a call reaches and assigns depends on the program loading the file (#711, #809).
   The fix renames every use of the copy, and a copy of a copy names the first source: each `Fixes.Renaming` also renames a path an earlier one wrote that starts at its name, and rewrites the source of a later one in the same function that does (`fixes.spite`: `rename_every_use`).
 - **Buys**: one name per value.
 - **Falls back**: refused, "'watcher' only copies 'tracker' so it can be narrowed: narrow 'tracker' itself ('fallback
@@ -465,7 +484,8 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   refused by `validators/high_intermediary_representation/proven_check`.
 - **Checked by**: conformance/copy_to_narrow, conformance/library_copy_to_narrow, conformance/copy_to_narrow_conditions,
   conformance/copy_to_narrow_not_leaving, conformance/copy_to_narrow_of_a_copy, conformance/copy_to_narrow_of_a_kept_copy; tests/narrowing_snapshot_copy, tests/copy_of_a_getter_with_an_effect_is_kept,
-  tests/copy_of_a_path_holding_a_call_is_kept, tests/copy_of_a_getter_before_a_change_is_kept, conformance/namespace_nullable.
+  tests/copy_of_a_path_holding_a_call_is_kept, tests/copy_of_a_getter_before_a_change_is_kept, conformance/namespace_nullable,
+  tests/a_loaded_file_is_judged_the_same_whoever_loads_it.
 
 ### A literal that converts is a `T`
 
@@ -480,11 +500,13 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   own model of objects; it stops, and the value stays the run-time `T?` it is declared, at anything only a run can do:
   a foreign call other than `strtod`/`strtof` of `ucrtbase.dll`, a singleton, a write through a `this` it did not
   make, a function value, a reflected class, a `stop`, an arithmetic that would halt or overflow, a read past a
-  buffer, or more than 1 000 000 steps for one literal (20 000 000 for all the literals in the program's own
-  classes). A literal in a library class, the standard library's own or one the compiler writes there (a reflected
-  class's `source_files` and `source_directories` paths, in `Spite.Class._fill`), counts only its own 1 000 000, so
-  how many literals the program has and how long its folder's paths are never leave one unproven, which no program
-  could narrow (spite_compiler#798). A local holding a literal is not
+  buffer, or more than 1 000 000 steps for one literal (20 000 000 for all the literals written in the program's own
+  classes). A literal in a library class counts only its own 1 000 000 (spite_compiler#798). A literal the compiler
+  makes up (a reflected class's `source_files` and `source_directories` paths) counts no steps at all, in any class:
+  its text is where the program's folder sits, so no budget may depend on it (spite_compiler#801). The program's
+  20 000 000 are spent only by text the program wrote, so its literals are proven the same wherever its folder sits.
+  A literal is remembered by its conversion, its text and the budget it ran under, so a program literal past the
+  program's budget never leaves the compiler's path with the same text unproven. A local holding a literal is not
   a literal, an interpolated text is not one, and neither is text joined with `+`. A check of one such value is the
   "already narrowed" error of the next section.
 - **Lives in**: `proofs/literal_conversions` (run first of all by `proven_present`, so its facts feed the rest;
@@ -1311,8 +1333,8 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
 ### A condition known while compiling is an error
 
 - **Status**: built (D1746).
-- **Rule**: outside a generic class and a walk, an `if` or `while` whose condition the builder decides while
-  compiling, and a `fallback` that folds false, are refused: the condition is always true or always false, so writing
+- **Rule**: outside a generic class, a walk and a copy made for what a call hands (a `Class` or `type` argument, a
+  known function; spite_compiler#849), an `if` or `while` whose condition the builder decides while compiling, and a `fallback` that folds false, are refused: the condition is always true or always false, so writing
   it tells a reader nothing. A condition that reads a `Build` field is kept, since the field is set from the command
   line and choosing the branch is its purpose; the literal `while true` is refused like any other (a loop states
   the condition it runs under). A
@@ -1325,7 +1347,7 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
 - **Lives in**: `statements.spite` (`note_a_decided_condition`, from `build_if`, `build_while` and `build_assert`),
   judged by `proofs/proven_checks`; `reads.spite` counts each `Build` read it folds (`folded_build_read`).
 - **Checked by**: conformance/decided_if_true, conformance/decided_if_false, conformance/decided_while,
-  conformance/decided_assert_false; tests/decided_conditions_kept.
+  conformance/decided_assert_false; tests/decided_conditions_kept, tests/class_or_type_copies_keep_both_tests.
 
 ### A `crash` that folds false is a compile error
 
@@ -1340,7 +1362,7 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
 - **Not refused**: a `crash` in a branch that never runs; one under an `if`, a `while` or a `switch` case not decided while compiling, or after a `return`, a
   `fallback` or a `crash` under one, since the function can run without reaching it, and it stays a `crash` that halts at run time; one in a function the
   program does not reach, in every build. The refusal is this proof's and never the builder's, so a function built only
-  because an inspectable build keeps it (`CommandLine.Inspection`), or called only from a branch a late fact drops, is not refused.
+  because an inspectable build keeps it (`BuildPlan.holds`), or called only from a branch a late fact drops, is not refused.
 - **Reach**: `proofs/folded_crashes/reach.spite`, walked only once a `crash` is found, so a program with none pays nothing:
   from the entries, what tree shaking protects and the constructors of singletons, through `HighOptimizationPasses.References`, without the branch a decided
   condition drops. A function value in a reflection table's fill is not followed, so a function only `call_function()` runs
@@ -1427,7 +1449,7 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   (`is_stateful` of a program class), a class object read from a list, an attribute that is not
   [only given by its defaults](#an-attribute-only-its-defaults-give-a-class-object-holds-it) or a parameter of a
   function that is not a copy for one class, and any build
-  that keeps everything (`CommandLine.Inspection`) read the object at run time, as before.
+  that keeps everything (`BuildPlan.holds`) read the object at run time, as before.
 - **Lives in**: the proof `proofs/steady_class_objects`, registered among the high passes right before
   `class_object_reads` (`HighProgram.steady_class_object_values`).
 - **Checked by**: tests/class_object_reads_fold, tests/class_object_read_in_a_drop_at_exit, tests/reflection_names_fold,
@@ -1457,7 +1479,7 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   that no function but the fills reaches through those, transitively through the fills that are reached, never runs.
 - **Buys**: such a fill is not compiled, nor what only it called (`high_optimization_passes/unread_fills`).
 - **Falls back**: a fill reached from a function that is dropped later stays; builds that keep everything
-  (`CommandLine.Inspection`) keep every fill.
+  (`BuildPlan.holds`) keep every fill.
 - **Lives in**: `high_optimization_passes/unread_fills`.
 - **Checked by**: tests/unread_fills_are_left_out, tests/class_object_reads_fold, tests/enum_reflection.
 
@@ -1488,7 +1510,7 @@ the syntax tree that need the built program run as the proof `proofs/rules_after
   every class object does.
 - **Buys**: no test, claim or wait at a read, no fill nesting inside another, and no allocation of the object itself
   (`high_optimization_passes/static_class_objects`, `low_intermediary_representation/lowering/static_class_objects.spite`).
-- **Falls back**: builds that keep everything (`CommandLine.Inspection`) fill on first read.
+- **Falls back**: builds that keep everything (`BuildPlan.holds`) fill on first read.
 - **Lives in**: `high_optimization_passes/static_class_objects`.
 - **Checked by**: tests/static_class_objects, tests/class_object_read_in_a_drop_at_exit, tests/threaded_class_objects.
 
@@ -2717,7 +2739,10 @@ The rules are in [concurrency.md](../spite_documentation/concurrency.md) and, fo
   through a shape, a wait or a handle, recursion, and a function the compiler supplies outside that list. A block
   that only ends the program (a `crash` and its report) is not studied: the pass may halt (D1747).
   A `contains` of a shared list stays a read: [a list used only as a set](#a-list-used-only-as-a-set) keeps no
-  index for a list that code run at once searches, unless the pass made that list itself.
+  index for a list that code run at once searches, unless the pass made that list itself. In a loop over a list's
+  positions the pass may also write its own slot of the walked list, and, for a [walk given a named
+  function](OPTIMIZATIONS.md#a-walk-given-a-named-function-runs-in-bands) that is a `map`, its own slot of the
+  answer list the compiler made just before the loop (`set_at` at the counter): no other code holds that list yet.
 - **Buys**: [bands](OPTIMIZATIONS.md#a-loop-whose-passes-write-only-their-own-item-runs-in-bands) for a pass that
   makes objects, lists and texts per element and writes any attribute of its element.
 - **Missing** (spite_compiler#411): writes through objects the element alone reaches (a run-time walk that every

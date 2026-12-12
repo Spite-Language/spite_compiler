@@ -4,6 +4,7 @@ var environment = Environment()
 var settings_file = SettingsFile()
 var gathering = Diagnostics.Gathering()
 var compiling_build = Build()
+var cache = Cache()
 
 var folder = ""
 var flags = Dictionary<String, String>()
@@ -16,6 +17,7 @@ var program_name = ""
 var only_checks = false
 var reloads = false
 var reload_host: Model.ReloadHost? = null
+var plan = BuildPlan(flags)
 
 func run() {
     var settings = Settings()
@@ -37,8 +39,11 @@ func run() {
         flags["development"] = "true"
     }
     only_checks = flags["check"] == "true"
-    reloads = flags.contains("reload_at") or flags.contains("compile_server")
+    var asks_for_code = flags.contains("reload_at") or flags.contains("compile_server")
+    reloads = asks_for_code and flags["writes_the_start"] != "true"
+    plan.decide(flags)
     choose_the_standard_library()
+    open_the_cache()
     if not reloads and not only_checks and not may_start_the_kept_build() {
         remove_the_last_build()
     }
@@ -46,8 +51,16 @@ func run() {
 
 # ../../HOT_RELOAD.md#a-run-starts-from-the-kept-build
 func may_start_the_kept_build(): Boolean {
-    var inspection = Inspection()
-    return inspection.swaps(flags) and runs_the_program()
+    return plan.swaps and runs_the_program()
+}
+
+# ../../DEVELOPMENT_BUILDS.md#where-it-lives
+func open_the_cache() {
+    var compiler = program.executable_path()
+    fallback compiler
+    var root = CacheRoot()
+    var folder = root.folder()
+    cache.open(folder, compiler, program_folder)
 }
 
 # ../../../spite_documentation/compiler.md#where-the-standard-library-comes-from
@@ -87,6 +100,7 @@ func take_the_build(model: Model.ProgramModel) {
         flags["development"] = "true"
     }
     only_checks = flags["check"] == "true"
+    plan.decide(flags)
     var command_line_rules = Validators.CommandLine.EveryRule()
     command_line_rules.check(flags)
     if reloads {
@@ -144,6 +158,26 @@ func runs_the_program(): Boolean {
 
 # ../../HOT_RELOAD.md#the-manifest
 func read_the_reload_host() {
+    read_the_host()
+    crash reload_host
+    note_the_changed_files(reload_host)
+}
+
+# ../../DEVELOPMENT_BUILDS.md#one-first-call-at-a-time
+func read_the_running_host() {
+    read_the_host()
+    crash reload_host
+    var written = reload_host.file_paths.filter(is_written_by_the_program)
+    var unchanged = List<String>()
+    gathering.note_a_reload(unchanged, written)
+}
+
+func is_written_by_the_program(path: String): Boolean {
+    var library = Mapping.LibraryFile()
+    return not library.is_typed_code(path)
+}
+
+func read_the_host() {
     var path = beside_the_executable("reload_host")
     var manifest_path: Path? = path
     crash manifest_path
@@ -156,7 +190,6 @@ func read_the_reload_host() {
     var reader = ReloadHostReader()
     var host = reader.read(text)
     reload_host = host
-    note_the_changed_files(host)
 }
 
 # ../../../spite_documentation/repl.md#a-reload-that-breaks-what-the-running-code-rests-on
@@ -226,7 +259,16 @@ func executable_path(): String {
         return given
     }
     var build = build_folder()
-    return "{build}/{program_name}.exe"
+    var ending = executable_ending()
+    return "{build}/{program_name}{ending}"
+}
+
+# ../../../spite_documentation/compiler.md#build-options
+func executable_ending(): String {
+    if flags["target_operating_system"] == "windows" {
+        return ".exe"
+    }
+    return ""
 }
 
 func build_folder(): String {

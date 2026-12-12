@@ -168,6 +168,11 @@ goes when the constructor replaces both. Each constructor's left-out defaults co
 making that class is quiet, so a tier of objects that each hold the next, and each replace what they hold, makes
 nothing it replaces at any depth. The compiler asks again until nothing more can be left out.
 
+The answer for a class depends only on the class and what its making reaches, never on the order the classes are
+asked in or on another class's question: a function refused only because the question already runs it (a recursion)
+is refused for that question alone, and asked afresh by the next one (spite_compiler#783). Two identical classes in
+one program both get their copy of the defaults (tests/identical_classes_both_leave_out_replaced_defaults).
+
 **A singleton a default uses first:** making a singleton can be seen, so a default left out still uses every
 singleton it would have used, in the same order and at the same place among the other defaults: its object is not
 made, and the singleton's first use stays. The default is not quiet at all if it holds on to the singleton in any
@@ -234,8 +239,8 @@ make a `Customer` and a `List<Line>` makes neither
 The trimmed defaults are decided by the high pass `high_optimization_passes/replaced_defaults`, which records them
 for the lowering.
 
-A build that swaps code (`--hot-reload`, `--repl`) leaves them out too, by the shape of the code alone: no making is
-run to its end, a singleton is never left out, and every attribute counts as read. It asks again on every reload
+A build that swaps code (`--hot-reload`, `--repl`) leaves them out the same way, except that no making leaves out a
+default by what the code after it writes. It asks again on every reload
 ([HOT_RELOAD.md](HOT_RELOAD.md#a-reload-asks-again-which-defaults-a-constructor-leaves-out), spite_compiler#802).
 
 ## A making that runs to its end on what it makes is quiet
@@ -311,7 +316,8 @@ it in 12% less time than before the split, and builds it in 3% less.
 **When it applies:** to an attribute no built function reads or writes, other than the defaults of its own class
 reading it through `this`, whose default is quiet by the rules above and reads only what is left out with it, when
 every default that reads it is left out by that constructor. Its slot stays and holds null, which nothing reads and
-letting go of the object skips.
+letting go of the object skips. A build that swaps code leaves it out too, and a reload that starts
+reading it makes it in every live object first ([HOT_RELOAD.md](HOT_RELOAD.md#a-reload-makes-a-default-it-reads-again)).
 
 **When it does not apply:**
 
@@ -319,7 +325,6 @@ letting go of the object skips.
   included, or a default that stays reading it (for that constructor: another constructor may make it);
 - it is the name of a member of any shape, since a read through a shape or a struct handed to a foreign call does not
   name the class;
-- a build that can be inspected or reloaded, which can read any attribute later;
 - the classes whose layout others rely on (`Buffer`, `String`, `ForeignCallback`, `Spite.*`) and the attributes the
   lowering reads by name.
 
@@ -1854,7 +1859,7 @@ build every function of the class. The default of a field read and replaced by t
 itself, so it does not stop that, and it is [no comparer candidate](#a-placeholder-default-is-no-comparer-candidate).
 
 A program that reads no reflection makes none of these classes, so it is unchanged. Builds that keep everything
-(`CommandLine.Inspection`) keep the slots too.
+(`BuildPlan.holds`) keep the slots too.
 
 ## The call declarations nothing asks are left out
 
@@ -1865,7 +1870,7 @@ class object names `Spite.CallDeclaration`, its `Argument` and their lists, even
 runs just before the layout is made (`layouts_by_use`), once the unread fields and untouched attributes have gone: when no built function of any other class makes, calls, holds or is handed one of them, and
 no attribute still laid out holds one (a write of an absent field in `_attribute_defaults`, which goes later anyway, does not count, and the empty list it would write goes now), those classes and their functions leave the program, so they take no class
 number and the program is byte for byte what it was before the classes existed. A program that reads
-`.call_declarations` keeps them. Builds that keep everything (`CommandLine.Inspection`) keep them too.
+`.call_declarations` keeps them. Builds that keep everything (`BuildPlan.holds`) keep them too.
 
 ## Untouched attributes have no slot
 
@@ -5711,6 +5716,8 @@ driver first calls `<function>$band<n>$held_alone(start, end, ...)`, which walks
 reachable from it along attributes and list items that can lead to what is written, and asks that each object is
 held exactly once (`_item_held_once`, `_is_held_once`, one load each). Any object held twice runs the whole loop in
 order. Only what can lead to a write is walked: a pass that writes only its blocks never walks the instructions.
+Every class that walk would visit is read before any walk is built, so a loop whose walk would have to follow an
+attribute it cannot walk (a union or a function value) runs in order instead.
 
 **What a program can observe:** the time, and the same output and bytes. A pass that crashes reports its band's
 frames; when several would crash, the one reported may be another than the first in the list's order. Not in
@@ -5719,6 +5726,46 @@ frames; when several would crash, the one reported may be another than the first
 **When it does not band**, `--optimization-report` lists the loop under "Loops run in order" with what refused it
 (`` a loop over the positions of a `List<Shape>` runs in order: it writes into a `List<Integer>` it does not own (in
 `List_of_Integer._reserve`, reached from `Worker.tallied`) ``). Only loops of this shape that weigh enough for bands are listed.
+
+## A walk given a named function runs in bands
+
+`particles.each(settle)`, `particles.each_with_index(place)`, `var energies = particles.map(measured)`,
+`map_with_index`, and the same four on a `Range` (`(0..count - 1).each(show)`) run in bands when the compiler can
+prove the calls independent, by the proof a [loop over a list's positions](#a-loop-over-a-lists-positions-whose-passes-write-only-what-they-alone-reach-runs-in-bands)
+uses. There is no parallel form to write and nothing to declare: the program writes the walk, and when the proof
+fails it runs in order, as written (D184, D1758; spite_compiler#777, #778).
+
+```spite
+var energies = particles.map(measured)
+particles.each(settle)
+```
+
+**What has to hold.** The function passed is named where the walk is written (`measured`, `simulator.measure`),
+not a local holding a function value, and it takes exactly the element (and the index, for the `_with_index`
+forms) and answers exactly what the list collects. The walked list is a library `List` whose elements are a class
+of the program or a number, or a `Range`. Each call of the function is then a pass of a loop over the positions,
+and the whole position-loop rule applies to it: it writes only what it alone reaches, reads anything nothing in
+the walk writes, takes no `fallback`, and weighs enough for bands.
+
+**What the compiler writes** (`high_optimization_passes/banded_loops/passed_walks.spite`). The walk is written out
+as that loop, in the high representation only: the list and the function's receiver are read once into names of
+their own (`walk$list1`, `walk$receiver1`), as the call read them once, and each position reads its element
+(`_read_value`, or for a range `_value_at`, `from + position * step`, a function the compiler writes on `Range`)
+and calls the function directly. A `map` makes its answer list first and fills it to the walk's count with the
+first element's answer, computed in order; each later position then writes its answer into its own slot
+(`set_at`), the only write outside the pass the proof allows besides the walked list's own slot. That loop is
+handed to the position-loop banding, and only when it bands does it replace the call; otherwise the call to the
+library's `each` or the compiler's `_map_to_` stays exactly as it was.
+
+**When it pays.** As for any loop over positions: the function must weigh 256 or more, and the walk runs in bands
+only from the count at which the work per band reaches a million (and never under 64 elements). Below it the driver
+runs the positions in order.
+
+**What a program can observe:** the time, and the same output and the same list. A crash reports its band's frames,
+and of two calls that would crash either may be the one reported. When it does not band, `--optimization-report`
+lists the walk under "Loops run in order" with what refused it (`` a `map` over a `List<Shape>` runs in order: it
+writes into a `List<Integer>` it does not own (in `List_of_Integer._reserve`, reached from `Worker.tallied`) ``).
+Not in `--hot-reload`, `--repl` or `--development` builds, and not in the standard library.
 
 ## A fixed-point loop revisits only the passes whose inputs changed
 

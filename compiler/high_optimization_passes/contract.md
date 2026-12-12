@@ -1,9 +1,15 @@
 # high_optimization_passes
 
-The passes that transform the high representation, in the order `high_optimization_passes.spite` registers them.
+The passes that transform the high representation, in the order `build_plan/high_pass_list.spite` registers them for
+the build's plan; no pass tests the mode itself.
 
-- `high_optimization_passes.spite`: the entry, which registers each pass and proof in its setup and runs them in order.
-- `<pass>/pass.spite`: one pass, class `Pass`, with `optimized(HighIntermediaryRepresentation.HighProgram)`.
+- `high_optimization_passes.spite`: the entry, whose `register` the plan's list calls and whose `run` runs the passes in order.
+- `<pass>/pass.spite`: one pass, class `Pass`, with `optimized(HighIntermediaryRepresentation.HighProgram)`. A pass
+  that a plan runs differently has a second entry beside it, which the plan registers instead
+  (`unsubscribed_observers/held_owners.spite`, `constant_texts/made_each_time.spite`,
+  `taken_parameters/nothing_taken.spite`), or is handed a setting when it is made: `folded_lookups`
+  (`folds_the_steps`), `banded_loops` (`follows_element_passes`), `untouched_attributes` (`shrinks_every_class`) and
+  `replaced_defaults` (`trims_each_constructor_alone`, `reads_every_attribute`), as `build_plan/contract.md` lists.
 - `proving.spite`: `Proving(proof)`, which registers a proof among the passes.
 - `rewriting.spite` and `function_building.spite`: the two kits a pass that rewrites or builds functions uses.
 - `references.spite`: what a call reached, read by the passes that drop functions.
