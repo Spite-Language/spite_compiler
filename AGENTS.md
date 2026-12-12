@@ -59,6 +59,34 @@ is decided; the programs of [spite_spec](https://github.com/Spite-Language/spite
 - A fresh clone building from an old seed is not a goal. The installed compiler builds the next one, which becomes the installed one (`scripts/bootstrap.sh`); there are no stepping stones (D1887).
 - The compiler's source is the program `compiler/` (`compiler/compiler.spite`), with `spite/` beside it, which it loads for its settings (spite_compiler#718): build in `compiler/`, `../.spite/spite.exe --build --executable-path=../.spite/spite_next.exe`.
 - Build once per batch of changes (about twelve minutes, on one core), then run [spite_spec](https://github.com/Spite-Language/spite_spec) (see `README.md`).
+
+## Trains (D4651)
+
+Quota goes to reading and writing code, not to machine time: a build that runs for half an hour costs almost no
+tokens, while every extra agent, report and wake-up does. So changes land in trains, and a train is one batch by
+default.
+
+- **One agent, issues in order.** One agent takes the train's issues one after another in one worktree set
+  (`work/<train>`, branch `<train>`), with one commit per issue (`Closes Spite-Language/<repo>#N` when it is fully
+  done, `Part of` and a comment on the issue when not).
+- **One build, one proof, at the end.**
+  - The compiler is built once, to its fixed point, after the last issue.
+  - The proof runs once:
+    - the whole spec suite on Windows;
+    - `--documentation`;
+    - the benchmarks and release identity;
+    - the large programs the train touches.
+  - The same suite runs on Linux at the same time.
+  - Re-run only what failed, never the whole proof for one fix.
+- **A failing issue does not stop the train.** Revert the commit that breaks the proof, land the rest, and move that
+  issue to the next train with a comment saying why.
+- **Land directly.** A clean train merges to `master`, installs the new compiler, pushes every repository and closes
+  its issues; there is no second merge-and-prove round. Then remove the worktrees and branches.
+- **Split only for wall time.** Parallel batches are for a blocker that must land sooner than serial work allows
+  (hot reload, what the render library waits on), or for work that needs two machines at once. Each such batch
+  builds once and runs only its own subset, and the train proves them together once.
+- **Watch, don't poll.** Long builds and suites run in the background and report when they end; nobody wakes to
+  check on them.
 - A change here or in [spite_standard_library](https://github.com/Spite-Language/spite_standard_library) that changes
   what a program writes, what it answers or an error's words updates, in the same push, the program that
   holds it (`spite_spec/tests/` or `conformance/`) and the docs page that teaches it ([spite_documentation](https://github.com/Spite-Language/spite_documentation),
