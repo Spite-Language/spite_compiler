@@ -9,6 +9,8 @@
 #   build are the same, inside a copy of the repositories as they sit side by side (spite_spec/tests/<name>, the
 #   library, spite_documentation), so the links in comments resolve. Each is built with its flags.txt flags plus
 #   --build and that copy of ../spite_standard_library (unless the flags name their own library).
+# - Both compilers run from the same path, a hard link compilers/<name>/spite.exe (with its .functions), because a
+#   --hot-reload or --repl build writes the path of the compiler that built it into the program, to call it again.
 # - A test whose flags say --check builds nothing and is left out. One that neither compiler builds is counted apart.
 # - --tests=<prefix>,... keeps the tests whose folder name starts with one of the prefixes; --no-compiler leaves the
 #   compiler's own build out (a quick run). --jobs=N builds N programs at once (default 2).
@@ -57,8 +59,17 @@ build_with() {
     if [ "$which" = new ]; then
         compiler=$new
     fi
-    (cd "$project" && "$compiler" "$@" > "$folder/built/$name.$which.log" 2>&1)
+    # one path for both compilers: a swap build holds the path of the compiler that made it
+    local runner=$folder/compilers/$name
+    rm -rf "${runner:?}"
+    mkdir -p "$runner"
+    ln "$compiler" "$runner/spite.exe" || cp "$compiler" "$runner/spite.exe"
+    if [ -f "${compiler%.exe}.functions" ]; then
+        ln "${compiler%.exe}.functions" "$runner/spite.functions" || cp "${compiler%.exe}.functions" "$runner/spite.functions"
+    fi
+    (cd "$project" && "$runner/spite.exe" "$@" > "$folder/built/$name.$which.log" 2>&1)
     local status=$?
+    rm -rf "${runner:?}"
     mkdir -p "$folder/built/$which"
     rm -rf "${folder:?}/built/$which/$name"
     if [ -d "$project/.spite/build" ]; then
