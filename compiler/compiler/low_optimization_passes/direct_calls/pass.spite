@@ -2,10 +2,15 @@
 
 var program = LowIntermediaryRepresentation.LoweredProgram()
 var operands = LowOptimizationPasses.Operands()
+var flow = LowOptimizationPasses.Flow()
 var every_function = Dictionary<String, LowIntermediaryRepresentation.LowFunction>()
 var known = List<String>()
 var unknown = List<Boolean>()
 var changed_keys = List<String>()
+var addressed = Dictionary<String, Boolean>()
+var entry_endings = ["", "$held", "$held_or_skipped"]
+var most_functions = 2
+var original_block_count = 0
 
 func Pass(starting_program: LowIntermediaryRepresentation.LoweredProgram) {
     program = starting_program
@@ -13,11 +18,26 @@ func Pass(starting_program: LowIntermediaryRepresentation.LoweredProgram) {
 
 func transformed() {
     program.lowered_functions.each(note_a_function)
+    program.lowered_functions.each(note_the_addresses)
     program.lowered_functions.each(call_directly_in)
 }
 
 func note_a_function(function: LowIntermediaryRepresentation.LowFunction) {
     every_function[function.key] = function
+}
+
+func note_the_addresses(function: LowIntermediaryRepresentation.LowFunction) {
+    var block_index = 0
+    while block_index < function.blocks.count {
+        var block = function.blocks[block_index]
+        block.instructions.each(note_an_address)
+        block_index = block_index + 1
+    }
+}
+
+func note_an_address(instruction: Compiler.Instruction) {
+    fallback instruction.class == LowIntermediaryRepresentation.Instructions.FunctionAddress
+    addressed[instruction.function] = true
 }
 
 func call_directly_in(function: LowIntermediaryRepresentation.LowFunction) {
@@ -36,6 +56,7 @@ func call_directly_in(function: LowIntermediaryRepresentation.LowFunction) {
         changed = follow_the_addresses(function)
     }
     var replaced = false
+    original_block_count = function.blocks.count
     var block_index = 0
     while block_index < function.blocks.count {
         var block = function.blocks[block_index]
@@ -46,6 +67,9 @@ func call_directly_in(function: LowIntermediaryRepresentation.LowFunction) {
             if direct {
                 block.instructions[position] = direct
                 replaced = true
+            } else if test_which_it_is(function, block_index, position) {
+                replaced = true
+                position = block.instructions.count
             }
             position = position + 1
         }
@@ -150,10 +174,134 @@ func direct_call_for(instruction: Compiler.Instruction): Compiler.Instruction? {
 
 func direct_call(calling: LowIntermediaryRepresentation.Instructions.CallAt): Compiler.Instruction? {
     var address = calling.address
-    fallback address >= 0 and unknown[address] != true
-    var key = known[address]
-    crash key.class == String
-    fallback not key.is_empty
+    fallback address >= 0
+    if unknown[address] != true {
+        var key = known[address]
+        crash key.class == String
+        fallback not key.is_empty
+        return direct_call_to(calling, key)
+    }
+    var entries = entries_that_reach(calling)
+    fallback entries.count == 1 and entries.first
+    return direct_call_to(calling, entries.first)
+}
+
+# ../../../documentation/optimizations.md#a-call-through-one-of-two-functions-tests-which-it-is
+func entries_that_reach(calling: LowIntermediaryRepresentation.Instructions.CallAt): List<String> {
+    var entries = List<String>()
+    var index = 0
+    while index < calling.reaching_functions.count {
+        var key = calling.reaching_functions[index]
+        var ending_index = 0
+        while ending_index < entry_endings.count {
+            var entry = "{key}{entry_endings[ending_index]}"
+            if addressed.contains(entry) {
+                entries.append(entry)
+            }
+            ending_index = ending_index + 1
+        }
+        index = index + 1
+    }
+    return entries
+}
+
+# ../../../documentation/optimizations.md#a-call-through-one-of-two-functions-tests-which-it-is
+func test_which_it_is(
+    function: LowIntermediaryRepresentation.LowFunction,
+    block_index: Integer,
+    position: Integer,
+): Boolean {
+    var block = function.blocks[block_index]
+    crash block
+    var calling = block.instructions[position]
+    crash calling
+    fallback calling.class == LowIntermediaryRepresentation.Instructions.CallAt
+    fallback calling.address >= 0 and unknown[calling.address] == true
+    var entries = entries_that_reach(calling)
+    fallback entries.count == most_functions
+    var first_entry = entries[0]
+    var second_entry = entries[1]
+    crash first_entry.class == String
+    crash second_entry.class == String
+    var first_call = direct_call_to(calling, first_entry)
+    var second_call = direct_call_to(calling, second_entry)
+    fallback first_call and second_call
+    var first_index = function.blocks.count
+    var after_index = first_index + 2
+    var first_block = block_like(block)
+    var second_block = block_like(block)
+    var after = block_like(block)
+    var onward = LowIntermediaryRepresentation.Instructions.Jump(after_index)
+    first_block.instructions.append(first_call)
+    first_block.instructions.append(onward)
+    var second_onward = LowIntermediaryRepresentation.Instructions.Jump(after_index)
+    second_block.instructions.append(second_call)
+    second_block.instructions.append(second_onward)
+    move_the_rest(block, position, after, block_index)
+    function.blocks.append(first_block)
+    function.blocks.append(second_block)
+    function.blocks.append(after)
+    var first_address = function.register_count
+    var is_the_first = first_address + 1
+    function.register_count = function.register_count + 2
+    known.append(first_entry)
+    unknown.append(false)
+    known.append("")
+    unknown.append(true)
+    var found = LowIntermediaryRepresentation.Instructions.FunctionAddress(first_address, first_entry)
+    block.instructions.append(found)
+    var compared = LowIntermediaryRepresentation.Instructions.Compare(
+        is_the_first,
+        'equal',
+        calling.address,
+        first_address,
+        true,
+    )
+    block.instructions.append(compared)
+    var test = LowIntermediaryRepresentation.Instructions.Branch(is_the_first, first_index, first_index + 1)
+    block.instructions.append(test)
+    return true
+}
+
+func block_like(block: LowIntermediaryRepresentation.LowBlock): LowIntermediaryRepresentation.LowBlock {
+    var made = LowIntermediaryRepresentation.LowBlock()
+    made.place = block.place
+    made.is_rare = block.is_rare
+    return made
+}
+
+func move_the_rest(
+    block: LowIntermediaryRepresentation.LowBlock,
+    position: Integer,
+    after: LowIntermediaryRepresentation.LowBlock,
+    block_index: Integer,
+) {
+    var kept = List<Compiler.Instruction>()
+    var index = 0
+    while index < block.instructions.count {
+        var instruction = block.instructions[index]
+        if index < position {
+            kept.append(instruction)
+        } else if index > position {
+            after.instructions.append(instruction)
+        }
+        index = index + 1
+    }
+    block.instructions = kept
+    var falls = true
+    if after.instructions.last {
+        falls = not flow.ends_the_block(after.instructions.last)
+    }
+    if falls and block_index + 1 < original_block_count {
+        var onward = LowIntermediaryRepresentation.Instructions.Jump(block_index + 1)
+        after.instructions.append(onward)
+    }
+}
+
+func direct_call_to(
+    calling: LowIntermediaryRepresentation.Instructions.CallAt,
+    key: String,
+): LowIntermediaryRepresentation.Instructions.Call? {
     var callee = every_function[key]
     fallback callee
     fallback not callee.is_resumable and callee.parameter_count == calling.arguments.count

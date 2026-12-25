@@ -189,20 +189,19 @@ while the program runs ([metaprogramming.md](metaprogramming.md)).
 The same walks let a library or a framework check your code against its architecture while compiling. A rule is
 ordinary Spite: walk the classes of a folder, read a question each one answers, and `crash` where the answer is
 wrong. A `crash` whose condition is decided while compiling and is false is a compile error, not a run-time
-surprise. This rule says that every class in `component/` holds plain values of a known size only, so no lists
-and no references:
+surprise. This rule says that every class in `system/` has a function `update`:
 
 ```gdscript
-func check_component(component: Class) {
-    crash component.is_fixed_size
+func check_system(system: Class) {
+    crash system.has_function("update")
 }
 ```
 
-`Component.nested_classes.each(check_component)`, called once, walks them all. Add `var items = List<String>()` to
-`component/inventory.spite` and the program no longer builds:
+`System.nested_classes.each(check_system)`, called once, walks them all. Add a `system/weather.spite` with no `update`
+and the program no longer builds:
 
 ```
-game.spite:10: error: 'crash component.is_fixed_size' always halts: its condition is decided while compiling and is false, ... (in Game.check_component_for_inventory)
+game.spite:10: error: 'crash system.has_function("update")' always halts over Game.System.Weather: its condition is decided while compiling and is false, ... (in Game.check_system)
 ```
 
 The error names the rule and the class that broke it, and it costs nothing at run time. A framework can hold you to

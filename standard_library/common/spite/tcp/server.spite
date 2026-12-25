@@ -83,11 +83,15 @@ func _next_heard(idle_limit: Duration): Tcp.Connection? {
         _drop_the_silent(idle_limit)
         fallback not closed
         var ready = _next_ready(idle_limit)
-        fallback ready != -2
-        if ready == _waiting.count {
+        fallback ready.class == Long
+        if ready == handle {
             _take_in_a_client()
-        } else if ready >= 0 {
+        } else if ready != -1 {
             heard = _heard_from(ready)
+        }
+        if heard and heard._is_ending {
+            heard._throw_away_what_came()
+            heard = null
         }
     }
     return heard
@@ -119,8 +123,7 @@ func _let_go_of(client: Tcp.Connection) {
     }
 }
 
-func _next_ready(idle_limit: Duration): Integer {
-    var count = _waiting.count
+func _next_ready(idle_limit: Duration): Long? {
     var handles = List<Long>()
     if _listens_first {
         handles.append(handle)
@@ -128,7 +131,9 @@ func _next_ready(idle_limit: Duration): Integer {
     var index = 0
     while index < _waiting.count {
         var waiting = _waiting[index]
-        handles.append(waiting.handle)
+        if not waiting._is_being_read {
+            handles.append(waiting.handle)
+        }
         index = index + 1
     }
     if not _listens_first {
@@ -140,37 +145,47 @@ func _next_ready(idle_limit: Duration): Integer {
     }
     var ready = _first_readable(handles, patience)
     _count_the_time_listened()
-    if ready >= 0 and _listens_first {
-        ready = ready - 1
-        if ready < 0 {
-            ready = count
-        }
+    fallback ready != -2
+    if ready < 0 {
+        return -1
     }
-    if ready >= 0 {
-        _listens_first = ready != count
-    }
-    return ready
+    crash handles[ready].class == Long
+    _listens_first = handles[ready] != handle
+    return handles[ready]
 }
 
 func _take_in_a_client() {
     if not _waiting.is_empty and _waiting.count - _most_unfinished >= _most_kept {
         _drop_waiting(0)
     }
-    var client = accept()
+    var client = _accept_now()
     fallback client
     _wait_for(client)
 }
 
-func _heard_from(index: Integer): Tcp.Connection? {
+# https://github.com/mortaro/spite/blob/master/documentation/concurrency.md#a-wait-in-a-frame-does-not-hold-the-frame
+func _heard_from(ready: Long): Tcp.Connection? {
+    var index = 0
+    while index < _waiting.count {
+        var client = _waiting[index]
+        if client.handle == ready {
+            return _heard_at(index)
+        }
+        index = index + 1
+    }
+    return null
+}
+
+func _heard_at(index: Integer): Tcp.Connection? {
     var client = _waiting[index]
     crash client
-    if client._is_ending {
-        client._throw_away_what_came()
-        return null
+    fallback not client._is_being_read
+    if not client._is_ending {
+        client._is_being_read = true
+        client._hear_at(_listened_for)
+        _waiting.remove_at(index)
+        _waiting.append(client)
     }
-    _waiting.remove_at(index)
-    _waiting.append(client)
-    client._hear_at(_listened_for)
     return client
 }
 

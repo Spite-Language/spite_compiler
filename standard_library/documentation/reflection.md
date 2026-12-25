@@ -54,7 +54,6 @@ You write a class's name to get its `Class`, or ask an object: `Pet` or `rex.cla
 | `Pet.is_singleton` | whether there is only one object of it |
 | `Pet.is_list`, `Pet.is_dictionary`, `Pet.is_enum` | whether it is a `List`, a `Dictionary`, an enum |
 | `Pet.is_optional` | whether it is written with a `?` |
-| `Pet.is_fixed_size` | whether it holds only numbers, `Boolean`s, enums and texts |
 | `Pet.is_stateful` | whether one of its functions changes it, or changes a singleton |
 | `Pet.generics` | for a class such as `List<Integer>`, what it was given: `numbers.class.generics["element_type"]` is `Integer` |
 | `Pet.fingerprint` | a `Long` that stands for the class and stays the same as long as its name does. Save or send it in place of the class |
@@ -78,7 +77,7 @@ var console = Console()
 
 func ClassFacts() {
     console.print(Pet.name, Pet.name_with_outer_classes)
-    console.print(Pet.is_singleton, Pet.is_list, Pet.is_enum, Pet.is_optional, Pet.is_fixed_size)
+    console.print(Pet.is_singleton, Pet.is_list, Pet.is_enum, Pet.is_optional)
     var numbers = [1, 2]
     var element = numbers.class.generics["element_type"]
     console.print(numbers.class.is_list, element)
@@ -87,7 +86,7 @@ func ClassFacts() {
 ```
 ```output
 Pet ClassFacts.Pet
-false false false false true
+false false false false
 true Integer
 false
 ```
@@ -124,15 +123,14 @@ func ToyShop() {
     var files = Tools.Hammer.source_files
     var folders = ToyShop.source_directories
     console.print(files.count, folders.count)
-    var fits = Tools.Hammer.fits_vector()
-    console.print(Tools.Hammer.is_dictionary, Tools.Hammer.is_stateful, fits)
+    console.print(Tools.Hammer.is_dictionary, Tools.Hammer.is_stateful)
 }
 ```
 ```output
 1 [Phase]
 ToyShop.Tools.Hammer Tools
 1 1
-false false true
+false false
 ```
 
 ## Ask it something
@@ -144,7 +142,6 @@ false false true
 | `Pet.argument_count("bark")` | how many arguments that function takes. **Stops the program** if there is no such function |
 | `Pet.function_waits("load")` | whether that function may wait, for a file or the network |
 | `a.shares_same_generic_template(b)` | whether both are made from the same class, as `List<Integer>` and `List<String>` are |
-| `a.fits_vector()` | the same as `is_fixed_size` |
 
 In the text for these functions, `<` and `>` stand for any part of a name: `has_function("update_<phase>")` is true for a class with
 `update_camera`.

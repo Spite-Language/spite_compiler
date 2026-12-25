@@ -16,6 +16,7 @@ var making = Dictionary<Integer, LowIntermediaryRepresentation.MadeSite>()
 
 var _tag_room = 8
 var _in_the_frame = 2
+var _count_offset = 8
 
 func Pass(starting_function: LowIntermediaryRepresentation.LowFunction) {
     function = starting_function
@@ -450,7 +451,7 @@ func place_an_allocation(allocate: LowIntermediaryRepresentation.Instructions.Al
         function.framed_sites.append(allocate.making)
         making[root] = allocate.making
     }
-    if mode == 3 or mode == 4 {
+    if mode == 3 or mode == 4 or mode == facts.counted_in_the_frame {
         var size = facts.allocation_sizes[root]
         crash size.class == Integer
         var room = room_of(allocate, size)
@@ -749,6 +750,11 @@ func place_a_retain(retain: LowIntermediaryRepresentation.Instructions.Retain) {
         placed.append(retain)
         return
     }
+    if mode == facts.counted_in_the_frame {
+        var raised_count = move_the_count_in_the_frame(retain.object, 'add')
+        crash raised_count >= 0
+        return
+    }
     var root = facts.root_of(retain.object)
     fallback mode == 1 and facts.plain[root] != true
     var field = facts.count_field_of(root)
@@ -788,6 +794,11 @@ func place_a_call(call: LowIntermediaryRepresentation.Instructions.Call): Boolea
     }
     var root = facts.root_of(object)
     note_a_proven_drop(call, mode)
+    if mode == facts.counted_in_the_frame {
+        var count = move_the_count_in_the_frame(object, 'subtract')
+        free_the_parts_at_zero(root, object, count, call)
+        return true
+    }
     fallback mode == 1 and facts.plain[root] != true
     return count_down(root, call)
 }
@@ -798,6 +809,9 @@ func note_a_proven_drop(call: LowIntermediaryRepresentation.Instructions.Call, m
     var proof = "lives in the frame, uncounted, and goes with it"
     if mode == 1 {
         proof = "lives in registers: its count is a register, and its parts go when it reaches zero"
+    }
+    if mode == facts.counted_in_the_frame {
+        proof = "lives in the frame with its count, and its parts go when it reaches zero"
     }
     if mode == 2 {
         proof = "lives in registers: every copy is a move, so it needs no count"
@@ -830,6 +844,44 @@ func count_down(root: Integer, call: LowIntermediaryRepresentation.Instructions.
         false,
     )
     placed.append(subtracted)
+    free_the_parts_at_zero(root, -1, count, call)
+    placing.remove_at(field)
+    return true
+}
+
+# ../../../documentation/optimizations.md#each-place-that-makes-an-object-has-its-own-room
+func move_the_count_in_the_frame(
+    object: Integer,
+    operator: LowIntermediaryRepresentation.Instructions.Arithmetic.Operator,
+): Integer {
+    var count = new_register()
+    var read = LowIntermediaryRepresentation.Instructions.Load(count, object, _count_offset, 'bits_64', true, "", false)
+    placed.append(read)
+    var one = new_register()
+    var made_one = LowIntermediaryRepresentation.Instructions.Constant(one, 1)
+    placed.append(made_one)
+    var moved = new_register()
+    var moving = LowIntermediaryRepresentation.Instructions.Arithmetic(
+        moved,
+        operator,
+        count,
+        one,
+        'bits_64',
+        true,
+        false,
+    )
+    placed.append(moving)
+    var written = LowIntermediaryRepresentation.Instructions.Store(object, _count_offset, moved, 'bits_64', "", false)
+    placed.append(written)
+    return moved
+}
+
+func free_the_parts_at_zero(
+    root: Integer,
+    object: Integer,
+    count: Integer,
+    call: LowIntermediaryRepresentation.Instructions.Call,
+) {
     var zero = new_register()
     var made_zero = LowIntermediaryRepresentation.Instructions.Constant(zero, 0)
     placed.append(made_zero)
@@ -854,9 +906,7 @@ func count_down(root: Integer, call: LowIntermediaryRepresentation.Instructions.
         var index = 0
         while index < children.count {
             var child = children[index]
-            var child_field = facts.field_of(root, child)
-            crash child_field >= 0
-            var held = shared_register(child_field)
+            var held = held_part(root, object, child, freeing)
             var arguments = List<Integer>()
             arguments.append(held)
             var released = LowIntermediaryRepresentation.Instructions.Call(-1, "_release", arguments, -1, false)
@@ -869,8 +919,23 @@ func count_down(root: Integer, call: LowIntermediaryRepresentation.Instructions.
     freeing.instructions.append(onward)
     placed = List<Compiler.Instruction>()
     placing_block = continuing_index
-    placing.remove_at(field)
-    return true
+}
+
+func held_part(
+    root: Integer,
+    object: Integer,
+    offset: Integer,
+    freeing: LowIntermediaryRepresentation.LowBlock,
+): Integer {
+    if object < 0 {
+        var field = facts.field_of(root, offset)
+        crash field >= 0
+        return shared_register(field)
+    }
+    var held = new_register()
+    var read = LowIntermediaryRepresentation.Instructions.Load(held, object, offset, 'bits_64', true, "", false)
+    freeing.instructions.append(read)
+    return held
 }
 
 func count_down_known(

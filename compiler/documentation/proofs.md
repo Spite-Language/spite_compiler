@@ -1935,19 +1935,6 @@ program on under its own name, is never judged.
 - **Checked by**: conformance/a_getter_called_in_a_copy_is_read_there, conformance/union_named_outside,
   conformance/a_getter_read_in_a_copy_beside_another_getter.
 
-### Whether a class fits a vector
-
-- **Status**: partly built.
-- **Rule**: every attribute is a number, a Boolean, a text, an enum, a symbol, a singleton or a `T?` of those; no
-  `drop()`; no function uses `this` as a value; not a generic template. `fits_vector()`, `is_fixed_size` and
-  `any_attribute_fits_vector` fold.
-- **Buys**: a branch chosen while compiling.
-- **Falls back**: the question answers `false`.
-- **Lives in**: `constraints.spite` (`fits_a_vector`, with `uses_this_as_a_value`, and `is_kept_inline` for each
-  attribute), asked while building by `reads.spite` and `fills.spite` (`is_fixed_size`).
-- **Checked by**: tests/folded_checks, tests/folded_lends, tests/lent_list_elements,
-  tests/reflection_objects; conformance/folded_crash.
-
 ### Whether a function writes a parameter
 
 - **Status**: built.
@@ -2037,8 +2024,9 @@ one that does something, so its line stays as written.
 statements in order, a branch's only when every branch that goes on makes them, a loop's body only when its condition
 is always true, and never the right side of an `and` or an `or`. A `return`, a `crash` written in the function, and a
 call that may reach the system's end of the program are ways out, so what follows them is not certain; a call through
-a function value is one when some function the program takes as a value may end the program (a list's change
-observers are called that way on every `append`), and a call through a `type` is one when a class that
+a function value is one when a function that [flows into that value](#a-call-through-a-function-value-reaches-what-flows-into-it)
+may end the program, so `names.each(stop)` hides no cycle that never calls `stop` (mortaro/spite#1471). The values are followed only
+when a cycle would be told without them, so most builds never pay for it. And a call through a `type` is one when a class that
 fills the type answers it with such a call (`console.print(count)` converts through `Printable`, which only `Integer`
 fills here, so a cycle through it stays certain). The report of a failed `crash` in a function
 it calls is no such way: it ends the program only as a failure, never as the way back, so `console.print` before the
@@ -2330,8 +2318,7 @@ every build.
   fill handed that parameter. Where that is a whole number, a decimal, a text, `null` or another class object, it is
   known while compiling. The facts are proven from the built program at each compile, never taken from the library
   ([reflection.md](../../documentation/reflection.md#the-spite-classes)).
-- **Buys**: a call of a function that only answers such an attribute (`get_name`, `get_is_singleton`, a value's text,
-  `fits_vector`), on a class object written in the code, on another such answer (`Monster.outer_class.name`) or on a
+- **Buys**: a call of a function that only answers such an attribute (`get_name`, `get_is_singleton`, a value's text), on a class object written in the code, on another such answer (`Monster.outer_class.name`) or on a
   local given one and never assigned again, is the attribute's value, with no test of the object's slot and no fill
   (`high_optimization_passes/class_object_reads`).
 - **Keeps the order**: a class object is let go at exit, after the program's own singletons
@@ -2436,9 +2423,8 @@ every build.
   in the frame is an address no other object has while it lives, so the comparison answers as it would on the heap,
   and an object compared is placed only in the frame, never in registers, where it would have no address.
 - **Buys**: no allocation, no count.
-- **Missing**: the fresh result of a function that is not inlined goes to the heap; an object whose class lets go
-  of attributes is placed only in registers, never in the frame, but a `Buffer`, which is placed in the frame and
-  lets go of its own bytes; `.memory.section` answering `'stack'`.
+- **Missing**: the fresh result of a function that is not inlined goes to the heap; an object that may be `null`
+  goes to the heap; `.memory.section` answering `'stack'`.
 - **Falls back**: a heap object.
 - **Lives in**: the low proof `proofs/objects_in_the_frame`, run on the low representation after inlining and
   compile-time evaluation (and again after the late inlining, on the functions it changed): it follows each object
@@ -2681,15 +2667,15 @@ every build.
 
 ### A function value its callee only calls lives in the frame
 
-- **Status**: partly built (only through inlining and known closures, D1043).
-- **Rule**: a function value passed to a function whose every mention of it is a call lives in the caller's frame,
-  uncounted ([functions_and_operators.md](../../documentation/functions_and_operators.md)).
-- **Missing**: the "only calls it" proof over the callee, so a callee not inlined gets a counted heap value.
+- **Status**: built.
+- **Rule**: a function value passed to a function whose every mention of it is a call lives in the caller's frame
+  ([functions_and_operators.md](../../documentation/functions_and_operators.md)), also when it is one of several picked
+  while running: [each place that makes one has its own room](optimizations.md#each-place-that-makes-an-object-has-its-own-room).
 - **Falls back**: a heap function value with a counted receiver.
 - **Lives in**: indirectly, `compile_time_evaluation/partial_evaluation.spite` (an optimisation, which calls a
   known closure directly) and the low proof `proofs/objects_in_the_frame` (a closure object the inlined callee only
-  calls never leaves the caller).
-- **Checked by**: tests/function_value_in_frame, tests/held_value_functions, tests/function_values.
+  calls never leaves the caller; `kept_parameters.spite` asks a callee that is not inlined).
+- **Checked by**: tests/each_place_that_makes_an_object_has_its_own_room, tests/function_value_in_frame, tests/held_value_functions, tests/function_values.
 
 ### A back reference read holds its object
 
@@ -4113,7 +4099,9 @@ The rules are in [concurrency.md](../../documentation/concurrency.md) and, for t
   through its item, can reach (`Writes.held_types`, followed through attributes, list items, union members and
   shape fillers); a block that only ends the program counts every class it names.
 - **Buys**: [plain counts](optimizations.md#plain-counts-where-no-other-thread-counts-a-class) for every other
-  class whose objects' class is known where they are counted.
+  class whose objects' class is known where they are counted, for a union or a `type` no member or filler of which
+  another thread counts, and for function values where no code on another thread names one
+  (`HighProgram.thread_counts_function_values`).
 - **Falls back**: an atomic count wherever the class is not known while compiling, or another thread may count it, and
   everywhere [in a build that swaps code](hot_reload.md#a-build-that-swaps-code-counts-with-a-lock).
 - **Lives in**: `proofs/no_thread_counts`, registered among the high passes right after `singleton_locks`, whose

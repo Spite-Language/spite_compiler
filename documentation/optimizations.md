@@ -124,7 +124,7 @@ an import of a thread function. The pool is made at the first piece of work the 
 ### Conditions decided while compiling
 
 A condition the compiler can answer while compiling is answered then, and only the branch taken is built: a `Build`
-field, a question about a class (`$type.is_fixed_size`, whether a function waits, how many arguments it takes), a
+field, a question about a class (`$type.is_singleton`, whether a function waits, how many arguments it takes), a
 class test the value's type answers, and `not`, `and` and `or` over them. The branch not taken is not in the program,
 and in a generic class it is not even required to compile for that class: in `Store<String>` the
 `value * 2` below is never built, so it is never refused.

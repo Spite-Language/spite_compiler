@@ -1008,43 +1008,6 @@ func CodegenClassName() {
 a column of String
 ```
 
-### Asking whether a class is fixed size
-
-`$component_type.is_fixed_size` is true for a class that holds only numbers, `Boolean`s, enums and texts:
-
-```gdscript title=fits_vector_doc/store.spite
-generic $component_type
-
-var inline = $component_type.is_fixed_size
-
-func describe(): String {
-    var kept = List<$component_type>()
-    var kept_count = kept.count
-    if $component_type.is_fixed_size {
-        return "fixed size, {kept_count} so far"
-    }
-    return "grows, {kept_count} so far"
-}
-```
-```gdscript title=fits_vector_doc/fits_vector_doc.spite entry
-var console = Console()
-
-func FitsVectorDoc() {
-    var points = Store<Vector3<Float>>()
-    var point_answer = points.describe()
-    var lists = Store<List<Integer>>()
-    var list_answer = lists.describe()
-    console.print(points.inline, point_answer)
-    console.print(lists.inline, list_answer)
-}
-```
-```output
-true fixed size, 0 so far
-false grows, 0 so far
-```
-
-An engine uses this to decide where a component goes ([memory.md](memory.md#a-row-of-items-for-one-call)).
-
 ## Function wrappers
 
 A wrapper runs around every call of a function, and the function knows nothing about it. A package can use this to count calls, to log them or to send
